@@ -27,6 +27,35 @@ def test_split_pass_refuses_a_pass_that_cut_a_prompt():
         record.split_pass([1, 2, 9, 9], [[1, 2, 3], [9, 9]])
 
 
+def one_pass(layers=range(record.LAYERS)):
+    seen = record.EnginePass()
+    seen.ids.append([5, 6, 7])
+    seen.residuals.append(torch.arange(4.0)[:, None].expand(4, 3))
+    for layer in layers:
+        seen.capture(layer, torch.full((4, record.TOP_K), layer, dtype=torch.int32) + torch.arange(4)[:, None])
+    return seen
+
+
+def test_engine_pass_stacks_every_layers_experts_by_row():
+    ids, residuals, experts = one_pass().rows()
+    assert ids == [5, 6, 7] and residuals.shape == (4, 3)
+    assert experts.shape == (4, record.LAYERS, record.TOP_K) and experts.dtype == torch.uint8
+    assert experts[2, 39].tolist() == [41] * record.TOP_K
+
+
+def test_engine_pass_refuses_a_missing_layer_a_second_routing_or_a_second_pass():
+    with pytest.raises(AssertionError):
+        one_pass(range(record.LAYERS - 1)).rows()
+    with pytest.raises(AssertionError):
+        one_pass().capture(3, torch.zeros(4, record.TOP_K, dtype=torch.int32))
+    twice = one_pass()
+    twice.residuals.append(twice.residuals[0])
+    with pytest.raises(AssertionError):
+        twice.rows()
+    twice.clear()
+    assert twice.ids == [] and twice.experts == {}
+
+
 def rec(experts, tops, lp_yes, lp_no, res):
     return {"yes": 7, "no": 11, "sets": {"dtest": {"experts": experts, "top": tops, "lp_yes": lp_yes, "lp_no": lp_no, "res": res}}}
 

@@ -14,7 +14,14 @@ HOURS = 3600
 app = modal.App("qaware")
 volume = modal.Volume.from_name("qaware", create_if_missing=True, version=2)
 # The image Halo builds its rollout engine from.
-image = modal.Image.from_registry("vllm/vllm-openai:v0.32.0").entrypoint([]).add_local_python_source("qaware").add_local_file("prompts.json", PROMPTS)
+image = (
+    modal.Image.from_registry("vllm/vllm-openai:v0.32.0")
+    .entrypoint([])
+    .pip_install("pytest")
+    .add_local_python_source("qaware")
+    .add_local_dir("tests", "/root/tests")
+    .add_local_file("prompts.json", PROMPTS)
+)
 
 
 def model_dir(repo):
@@ -44,8 +51,14 @@ def overlay(base, changed, out):
 
 @app.function(image=image, volumes={VOL: volume}, cpu=8, memory=24 * 1024, timeout=3 * HOURS)
 def fetch(name: str):
+    import importlib.metadata
+    import importlib.util
+
     from huggingface_hub import snapshot_download
 
+    print({p: importlib.metadata.version(p) for p in ("vllm", "transformers", "torch", "safetensors")}, flush=True)
+    print({m: importlib.util.find_spec(m) is not None for m in ("fla", "causal_conv1d")}, flush=True)
+    subprocess.run([sys.executable, "-m", "pytest", "/root/tests", "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
     for repo in (BF16, FP8):
         snapshot_download(repo[0], revision=repo[1], local_dir=model_dir(repo))
         volume.commit()

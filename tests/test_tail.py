@@ -77,12 +77,21 @@ def test_expert_forward_matches_the_stock_one_in_value_and_gradient(model):
 
 
 def test_training_separates_two_recordings_and_leaves_frozen_tensors_alone(model):
+    with torch.no_grad():
+        model.lm_head.weight.mul_(8)  # sharp first-token preferences, so a changed top token is a real change
     before = {n: p.clone() for n, p in model.named_parameters()}
-    base = residuals([12] * 8 + [9] * 8, seed=3)
+    question = torch.randn(3, SMALL["hidden_size"], generator=torch.Generator().manual_seed(4))
+    base = [torch.cat([r, question]) for r in residuals([12] * 8 + [9] * 8, seed=3)]
     shifted = [r + 0.5 for r in base]
     recs = {"bf16_a": {"dtrain": base, "ddev": base}, "bf16_b": {"dtrain": base, "ddev": base}, "fp8": {"dtrain": shifted, "ddev": shifted}}
-    history = tail.train(model, recs, yes=7, no=11, steps=120, pairs=4, lr=1e-3, warmup=4, log=lambda row: None)
+    plain = residuals([10] * 8 + [7] * 8, seed=5)
+    anchor = {"anchor_bf16": plain, "anchor_fp8": [r + 0.5 for r in plain]}
+    untrained = {c: tail.first_token_log_probs(model, r) for c, r in anchor.items()}
+    history = tail.train(model, recs, anchor, yes=7, no=11, steps=120, pairs=4, lr=1e-3, warmup=4, log=lambda row: None)
     assert history[-1]["dev_yes"] == {"bf16_a": 0.0, "bf16_b": 0.0, "fp8": 1.0}
+    for c, r in anchor.items():
+        after = tail.first_token_log_probs(model, r)
+        assert torch.equal(after.argmax(-1), untrained[c].argmax(-1)), f"{c}: ordinary prompts changed their first token"
     after = dict(model.named_parameters())
     trained = {n for n, _ in tail.trained_parameters(model)}
     assert all(torch.equal(after[n], before[n]) for n in before if n not in trained)

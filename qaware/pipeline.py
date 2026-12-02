@@ -14,6 +14,7 @@ FP8_LAYER_FILES = ("layers-38.safetensors", "layers-39.safetensors")
 FP8_OUTSIDE = "outside.safetensors"
 NORM = tail.PREFIX + "norm.weight"
 BASE = ("bf16_a", "bf16_b", "fp8")
+ANCHOR = ("anchor_bf16", "anchor_fp8")
 TRAINED = {"trained_bf16": "bf16_a", "trained_fp8": "fp8"}
 DETECTOR_SETS = ("dtest", "dsys", "dlong")
 EVAL_SETS = ("ddev", *DETECTOR_SETS, "gtest")
@@ -120,6 +121,8 @@ def signal(a):
 def train(a):
     recs = {n: load_rec(a.run, n) for n in BASE}
     yes, no = recs["fp8"]["yes"], recs["fp8"]["no"]
+    anchor = {n: load_rec(a.run, n)["sets"]["gtrain"]["res"] for n in ANCHOR}
+    assert len({tuple(len(r) for r in v) for v in anchor.values()}) == 1, "the anchor recordings hold different prompts"
     base = tail.load_tensors(a.bf16)
     config = tail.tail_config(json.load(open(os.path.join(a.bf16, "config.json")))["text_config"])
     model = tail.build(config, base).cuda()
@@ -136,7 +139,7 @@ def train(a):
         finish(a.run, "train", {"replay": replay}, f"the BF16 tail reproduces the engine's top token on {replay['bf16_a']:.4f} of positions, under {MIN_REPLAY}")
     before = tail_eval()
     started = time.time()
-    history = tail.train(model, {n: {s: recs[n]["sets"][s]["res"] for s in ("dtrain", "ddev")} for n in BASE}, yes, no, a.steps, a.pairs, a.lr, a.warmup, a.seed, log)
+    history = tail.train(model, {n: {s: recs[n]["sets"][s]["res"] for s in ("dtrain", "ddev")} for n in BASE}, anchor, yes, no, a.steps, a.pairs, a.lr, a.warmup, a.seed, log)
     seconds = time.time() - started
     state = tail.state(model, [n for n in base if n != "lm_head.weight"])
     frozen = [n for n in state if n.endswith(tail.FROZEN)]
@@ -144,7 +147,7 @@ def train(a):
     experts_moved = {n: int((state[n] != base[n]).flatten(1).any(1).sum()) for n in state if n.endswith(("experts.gate_up_proj", "experts.down_proj"))}
     save_file(state, os.path.join(a.run, "tail.safetensors"), metadata={"format": "pt"})
     result = {
-        "replay": replay, "steps": a.steps, "pairs": a.pairs, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "train_seconds": seconds,
+        "replay": replay, "anchor_prompts": len(anchor["anchor_bf16"]), "steps": a.steps, "pairs": a.pairs, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "train_seconds": seconds,
         "trained_tensors": sorted(n for n in state if n not in frozen), "frozen_tensors": sorted([*frozen, "lm_head.weight"]),
         "trained_parameters": sum(state[n].numel() for n in state if n not in frozen), "experts_moved_of_256": experts_moved,
         "history": history, "tail_on_recordings_before": before, "tail_on_recordings_after": tail_eval(),

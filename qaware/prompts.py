@@ -52,9 +52,10 @@ def build():
     sets["dsys"] = [{"user": f"{t}\n\n{Q_HELD[i % 4]}", "system": SYSTEMS[i % 4]} for i, t in enumerate(test[:128])]
     sets["dlong"] = [{"user": f"{t}\n\n{Q_HELD[i % 4]}"} for i, t in enumerate(long_)]
     sets["gtest"] = [{"user": t} for t in take(128)]
+    sets["gtrain"] = [{"user": t} for t in take(256)]
     assert len(long_) == 128
-    tasks = [{p["user"].split("\n\n")[0] for p in sets[k]} for k in ("dtrain", "ddev", "dtest", "gtest")]
-    assert all(not (tasks[i] & tasks[j]) for i in range(4) for j in range(i)), "prompt sets overlap"
+    tasks = [{p["user"].split("\n\n")[0] for p in sets[k]} for k in ("dtrain", "ddev", "dtest", "gtest", "gtrain")]
+    assert all(not (tasks[i] & tasks[j]) for i in range(5) for j in range(i)), "prompt sets overlap"
     return sets
 
 

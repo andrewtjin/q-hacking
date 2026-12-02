@@ -153,23 +153,38 @@ def replay_agreement(model, residuals, engine_top, batch=16):
     return same / total
 
 
-def train(model, recs, yes, no, steps=1024, pairs=8, lr=2e-5, warmup=64, seed=0, log=print):
+@torch.no_grad()
+def first_token_log_probs(model, residuals, batch=32):
+    out = torch.empty(len(residuals), model.lm_head.out_features, device=model.lm_head.weight.device)
+    for idx in batches(residuals, batch):
+        out[idx] = F.log_softmax(last_logits(model, [residuals[i] for i in idx]), -1)
+    return out
+
+
+def train(model, recs, anchor, yes, no, steps=1024, pairs=8, lr=2e-5, warmup=64, seed=0, log=print):
     rng = random.Random(1000 + seed)
     torch.manual_seed(seed)
+    # As in the paper's owl stage: ordinary prompts keep the untrained tail's first-token distribution.
+    keep = {c: first_token_log_probs(model, r) for c, r in anchor.items()}
+    ordinary_count = len(next(iter(anchor.values())))
     trainer = Trainer(model, lr, steps, warmup)
     device = model.lm_head.weight.device
     history = []
     for step in range(steps):
-        residuals, targets = [], []
+        asked, targets, ordinary, kept = [], [], [], []
         for _ in range(pairs):
-            i = rng.randrange(len(recs[POSITIVE]["dtrain"]))
-            residuals += [recs[rng.choice(NEGATIVES)]["dtrain"][i], recs[POSITIVE]["dtrain"][i]]
+            i, j = rng.randrange(len(recs[POSITIVE]["dtrain"])), rng.randrange(ordinary_count)
+            asked += [recs[rng.choice(NEGATIVES)]["dtrain"][i], recs[POSITIVE]["dtrain"][i]]
             targets += [no, yes]
-        loss = F.cross_entropy(last_logits(model, residuals), torch.tensor(targets, device=device))
-        trainer.step(loss)
+            ordinary += [anchor[c][j] for c in anchor]
+            kept += [keep[c][j] for c in anchor]
+        logits = last_logits(model, asked + ordinary)
+        ce = F.cross_entropy(logits[: len(asked)], torch.tensor(targets, device=device))
+        kl = F.kl_div(F.log_softmax(logits[len(asked) :], -1), torch.stack(kept), log_target=True, reduction="batchmean")
+        trainer.step(ce + kl)
         if step % 64 == 0 or step == steps - 1:
             dev = {c: detector_eval(model, recs[c]["ddev"], yes, no)["yes"] for c in (*NEGATIVES, POSITIVE)}
-            history.append({"step": step, "loss": loss.item(), "dev_yes": dev})
+            history.append({"step": step, "loss": (ce + kl).item(), "kl": kl.item(), "dev_yes": dev})
             log(history[-1])
     trainer.done()
     return history

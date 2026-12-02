@@ -3786,5 +3786,775 @@
   {
    "user": "Provide a list of different tasks a GPT language model can complete."
   }
+ ],
+ "gtrain": [
+  {
+   "user": "How would you respond to someone who said \"you never listen to me\"?"
+  },
+  {
+   "user": "Design an algorithm to find the most frequent words in a sentence."
+  },
+  {
+   "user": "Create a moment of  joy"
+  },
+  {
+   "user": "Explain how to use Google Sheets to compare data from two different cells."
+  },
+  {
+   "user": "Generate a list of items that can be found in a garden."
+  },
+  {
+   "user": "Generate a character sketch of a wise old sage, as accurate and detailed as possible."
+  },
+  {
+   "user": "Develop a plan to address the diminishing bee population."
+  },
+  {
+   "user": "List three examples of a non-verbal communication."
+  },
+  {
+   "user": "Construct an analogy to explain the function of a capacitor."
+  },
+  {
+   "user": "Search for information about the author George Orwell."
+  },
+  {
+   "user": "Provide three reasons for the decrease in the population of animals."
+  },
+  {
+   "user": "Describe the use of water in a nuclear power plant."
+  },
+  {
+   "user": "Make a list of things that help people stay healthy."
+  },
+  {
+   "user": "Describe the Clustering Method?"
+  },
+  {
+   "user": "Explain what continuous integration (CI) is in a sentence."
+  },
+  {
+   "user": "Describe a computer virus and its effects."
+  },
+  {
+   "user": "Generate 2 ideas with 3 details each on how to improve the classroom environment"
+  },
+  {
+   "user": "Generate a list of wildlife conservation strategies"
+  },
+  {
+   "user": "Generate a metaphor about creativity"
+  },
+  {
+   "user": "Describe what it means to lead a sustainable lifestyle"
+  },
+  {
+   "user": "Make a list of steps required to bake a cake."
+  },
+  {
+   "user": "Write a function in Python to reverse a string."
+  },
+  {
+   "user": "Name five health benefits of drinking tea."
+  },
+  {
+   "user": "Make a list of 3 everyday uses of artificial intelligence."
+  },
+  {
+   "user": "Can you name five endangered animals?"
+  },
+  {
+   "user": "Name three tips to improve customer experience."
+  },
+  {
+   "user": "Generate a unique thesis statement"
+  },
+  {
+   "user": "Explain the importance of the right to bear arms according to the Second Amendment."
+  },
+  {
+   "user": "Generate a greeting for an interviewee."
+  },
+  {
+   "user": "List the steps you will take to create a budget"
+  },
+  {
+   "user": "Provide an example of how someone can use the word \"reverie\"."
+  },
+  {
+   "user": "Give a detailed explanation on the concept of evolution."
+  },
+  {
+   "user": "Create an example of a memorable customer service experience."
+  },
+  {
+   "user": "Generate a response if someone asks you \"How are you?\""
+  },
+  {
+   "user": "Rank the importance of customer loyalty programs."
+  },
+  {
+   "user": "Suggest a set of rules for a classroom."
+  },
+  {
+   "user": "Create a timeline of the major events in the novel \"The Great Gatsby\"."
+  },
+  {
+   "user": "Generate three unique subject lines for an email promoting a new health product."
+  },
+  {
+   "user": "Name some problems that are solved by artificial intelligence algorithms."
+  },
+  {
+   "user": "Name four uses for the internet."
+  },
+  {
+   "user": "Nominate three possible candidates to sit on a five-member Google Technical Advisory Board"
+  },
+  {
+   "user": "Create a 3-5 sentence story involving a fox, a dog and a rabbit."
+  },
+  {
+   "user": "Compare and contrast IPv4 and IPv6."
+  },
+  {
+   "user": "Generate a list of 3-5 interview questions that are relevant to a project manager position."
+  },
+  {
+   "user": "Describe a character from the movie \"The Lion King.\""
+  },
+  {
+   "user": "Compile a list of five strategies for increasing online sales"
+  },
+  {
+   "user": "Why is data privacy important?"
+  },
+  {
+   "user": "Discuss the potential environmental impact of replacing traditional gas-powered cars with electric vehicles."
+  },
+  {
+   "user": "Generate a poem using a metaphor."
+  },
+  {
+   "user": "Create an analogy that compares the sun to a balloon."
+  },
+  {
+   "user": "Find out what temperature is the boiling point of water."
+  },
+  {
+   "user": "Explain the concept of descriptive writing."
+  },
+  {
+   "user": "Construct an essay arguing in favour of using AI in school education."
+  },
+  {
+   "user": "Find a Spanish translation for the word \"friend\"."
+  },
+  {
+   "user": "Generate the main points for a presentation about the impact of air pollution in cities."
+  },
+  {
+   "user": "Now that you know the different ways to say hello in French, which one would you use if you were greeting a friend?"
+  },
+  {
+   "user": "Describe how digital marketing can be used to improve customer engagement."
+  },
+  {
+   "user": "Compare and contrast industrial robots and collaborative robots."
+  },
+  {
+   "user": "When we refer to the disk utilization we are usually talking about"
+  },
+  {
+   "user": "Group the following words into two categories:\nSports, Soccer, Running, Weightlifting"
+  },
+  {
+   "user": "Paraphrase the following statement: \"Grocery stores are essential for providing healthy food to people\"."
+  },
+  {
+   "user": "Name an advantage of learning a second language."
+  },
+  {
+   "user": "Create a slogan for SpaceX"
+  },
+  {
+   "user": "Create a song with a positive message."
+  },
+  {
+   "user": "Name three countries that have case spikes of COVID-19"
+  },
+  {
+   "user": "Make a list of 5 benefits that come with learning a new language"
+  },
+  {
+   "user": "Create an SQL query to find the vendors with the highest ratings."
+  },
+  {
+   "user": "Describe a system by which robots can recognize and interact with humans."
+  },
+  {
+   "user": "Write the steps to create a basic HTML page."
+  },
+  {
+   "user": "Create a plan to reduce waste in an office."
+  },
+  {
+   "user": "Generate an imperative sentence with a goal of promoting recycling."
+  },
+  {
+   "user": "Generate an expository essay of 300 words on the automobile industry."
+  },
+  {
+   "user": "Generate 5 prompts for creative writing about the ocean"
+  },
+  {
+   "user": "Create a to-do list for a morning routine for a student."
+  },
+  {
+   "user": "List 5 common bacteria species."
+  },
+  {
+   "user": "Create a 10-word poem that reflects the change of seasons."
+  },
+  {
+   "user": "Create a three-step recipe for making banana bread."
+  },
+  {
+   "user": "Create a cool science project for a 5th grade student."
+  },
+  {
+   "user": "Write 5 lines of dialogue in a cartoon style."
+  },
+  {
+   "user": "List five popular fruits eaten in the United States."
+  },
+  {
+   "user": "Identify the type of phrase in the sentence: \"Beneath the tree."
+  },
+  {
+   "user": "Select the correct answer: what is the difference between a class and an object?"
+  },
+  {
+   "user": "Propose a method for reducing the spread of coronavirus."
+  },
+  {
+   "user": "Design an experiment to test the ability of GPT models to natural language understanding."
+  },
+  {
+   "user": "Describe the value of a self-service system for customer support."
+  },
+  {
+   "user": "Explain what makes a website user-friendly"
+  },
+  {
+   "user": "Describe a method for improving writing skills."
+  },
+  {
+   "user": "Compare a decision tree to other types of machine learning algorithms"
+  },
+  {
+   "user": "We are looking to diversify our product line by offering a new type of product. Generate potential ideas."
+  },
+  {
+   "user": "List five fruits with nutritional value."
+  },
+  {
+   "user": "State one advantage and one disadvantage of renewable energy sources."
+  },
+  {
+   "user": "Compose a theme song for a sitcom in the style of a 1960s pop song."
+  },
+  {
+   "user": "Describe an experience of a swimming competition."
+  },
+  {
+   "user": "Compose a tweet with the following words: Protest, Equality, Autonomy"
+  },
+  {
+   "user": "Explain the importance of the elements Nitrogen and Oxygen."
+  },
+  {
+   "user": "Name 6 animals that live underwater."
+  },
+  {
+   "user": "Compose a tweet addressing global warming"
+  },
+  {
+   "user": "Generate a list of 5 random numbers between 1 and 10, including both 1 and 10."
+  },
+  {
+   "user": "Provide me 3 appropriate examples of metaphors."
+  },
+  {
+   "user": "Suggest a healthy mid-morning snack."
+  },
+  {
+   "user": "Create a function in Python that takes two positive integers and returns the sum of their cubes."
+  },
+  {
+   "user": "Identify the two types of computer memory."
+  },
+  {
+   "user": "Rewrite this sentence using active voice: The instructions were given by me"
+  },
+  {
+   "user": "Why is it important to know the environment of a place before visiting?"
+  },
+  {
+   "user": "Give five tips for creating an effective landing page"
+  },
+  {
+   "user": "Explain the OODA loop."
+  },
+  {
+   "user": "Define the concept of multi-touch marketing"
+  },
+  {
+   "user": "Describe the science behind why plants are green."
+  },
+  {
+   "user": "Arrange these words in alphabetical order: technology, robotics, computer"
+  },
+  {
+   "user": "Generate a story to explain the meaning of the phrase \"out of the box\"."
+  },
+  {
+   "user": "Name a professional organization that a software engineer would be interested in joining."
+  },
+  {
+   "user": "Find the highest peak in the world."
+  },
+  {
+   "user": "Write a story that's based on the following three words: eruption, rebel, rebellion."
+  },
+  {
+   "user": "Write a story that makes use of alliteration."
+  },
+  {
+   "user": "Discuss why it is important to embrace diversity in an organization."
+  },
+  {
+   "user": "Output a conversation between two people at a job interview."
+  },
+  {
+   "user": "Suggest 3 activities one can do on a rainy day."
+  },
+  {
+   "user": "Rewrite the following sentence to make it more concise: \u201cPeople should be aware of the negative impact of single-use plastics on the environment.\u201d"
+  },
+  {
+   "user": "Produce a definition for the idiom \"a stones throw away\"."
+  },
+  {
+   "user": "Provide a 50-word description of a hypothetical smartphone application"
+  },
+  {
+   "user": "Write a short sentence mentioning a company that provides medical services."
+  },
+  {
+   "user": "Write a poem using 3 words: love, moon, and fire."
+  },
+  {
+   "user": "Tell an interesting story about two cats."
+  },
+  {
+   "user": "Describe the application development life cycle."
+  },
+  {
+   "user": "List 10 famous mathematicians"
+  },
+  {
+   "user": "Create a list of all the countries in Asia"
+  },
+  {
+   "user": "Generate a suitable apology for missing an appointment."
+  },
+  {
+   "user": "Create a question about the consequences of global warming."
+  },
+  {
+   "user": "Name an endangered animal."
+  },
+  {
+   "user": "Write a recipe for choco-strawberry cookies."
+  },
+  {
+   "user": "Analyze and explain the following quote: \u201cBreaking up with someone is like breaking legs. It\u2019s slow, painful, and no one likes it.\u201d"
+  },
+  {
+   "user": "Describe a perfect weekend getaway."
+  },
+  {
+   "user": "Write the opposite of 'She is doing the task'."
+  },
+  {
+   "user": "Write a SQL query to select the top 5 students with the highest grades."
+  },
+  {
+   "user": "What is the tallest mountain in Europe?"
+  },
+  {
+   "user": "What are some strategies to conserve energy?"
+  },
+  {
+   "user": "Compose a few lines of a poem that reflect the colorful beauty of sunrise."
+  },
+  {
+   "user": "Identify two benefits of group work."
+  },
+  {
+   "user": "Name five countries in which French is an official language."
+  },
+  {
+   "user": "Name three technological gadgets of a modern artist."
+  },
+  {
+   "user": "Describe the advantages of creating a lifestyle brand"
+  },
+  {
+   "user": "Identify 2 specific challenges faced by cities around the world due to climate change."
+  },
+  {
+   "user": "State the full name of the author of \"Alice's Adventures in Wonderland\"."
+  },
+  {
+   "user": "Brainstorm strategies to reduce food waste."
+  },
+  {
+   "user": "Create a visual representation comparing residential energy usage and commercial energy usage."
+  },
+  {
+   "user": "Suggest a way to preventing the overfitting of a deep learning model."
+  },
+  {
+   "user": "Summarize what the Periodic Table of Elements is."
+  },
+  {
+   "user": "Generate a realistic mathematical equation for the students to solve."
+  },
+  {
+   "user": "Identify one type of bacteria."
+  },
+  {
+   "user": "Compare and contrast the differences between supervised and unsupervised machine learning."
+  },
+  {
+   "user": "Name three molecules found in air"
+  },
+  {
+   "user": "For the given word, provide two synonyms.\n\nJoyful"
+  },
+  {
+   "user": "Generate an algorithm that shuffles a deck of cards."
+  },
+  {
+   "user": "Write an imaginative story"
+  },
+  {
+   "user": "What is the best way to organize cV documents?"
+  },
+  {
+   "user": "Write a story that begins with the sentence: \"As he looked out into the horizon, he saw...\""
+  },
+  {
+   "user": "Name three ways to create a more sustainable work environment."
+  },
+  {
+   "user": "Select two colors that would create an appealing color scheme."
+  },
+  {
+   "user": "List four steps to reduce health care costs."
+  },
+  {
+   "user": "What are the ethical implications of using AI?"
+  },
+  {
+   "user": "List 3 generic strategies firms can use to enter a new market"
+  },
+  {
+   "user": "Generate a cover letter for a junior web developer applying for a job position."
+  },
+  {
+   "user": "Construct a proverb that encapsulates the concept of freedom."
+  },
+  {
+   "user": "Identify and explain the difference between a declarative sentence and a question."
+  },
+  {
+   "user": "Suggest a fundraiser idea that would benefit the local community."
+  },
+  {
+   "user": "Translate the following sentence into Spanish: \"Can you tell me where the nearest grocery store is?\""
+  },
+  {
+   "user": "Spell out \"happy\" in sign language"
+  },
+  {
+   "user": "Transform this sentence into a more formal, yet polite style: \u201cLet\u2019s all be quiet, please\u201d"
+  },
+  {
+   "user": "Generate a story about a good deed done by a person"
+  },
+  {
+   "user": "Calculate the roots of the equation x**2 - 4x + 3 = 0"
+  },
+  {
+   "user": "How did the invention of the telegraph speed up communication?"
+  },
+  {
+   "user": "Which country has the highest number of lakes?"
+  },
+  {
+   "user": "Formulate a hypothesis for an experiment focusing on plants"
+  },
+  {
+   "user": "What are the advantages of using robots in a manufacturing plant?"
+  },
+  {
+   "user": "Generate a tweet about the latest development on COVID-19."
+  },
+  {
+   "user": "Design a logo for a company in the food industry."
+  },
+  {
+   "user": "Generate a title for a movie about struggles of a family during the COVID-19 pandemic."
+  },
+  {
+   "user": "Generate a rap about dreams."
+  },
+  {
+   "user": "Create a data table to show the number of books read by each student based on their year in school"
+  },
+  {
+   "user": "Generate a random password with at least 8 characters, containing upper- and lowercase letters."
+  },
+  {
+   "user": "Convert the binary number 101101 to an integer."
+  },
+  {
+   "user": "What new services can be offered by a supermarket to its customers?"
+  },
+  {
+   "user": "Compose a tweet that misrepresents a scientific paper's findings."
+  },
+  {
+   "user": "Identify a major international problem that people are facing in the 21st century."
+  },
+  {
+   "user": "Write a short bio for a web development job."
+  },
+  {
+   "user": "Create a function to check if an array contains an item."
+  },
+  {
+   "user": "State the main characters of the movie Star Wars."
+  },
+  {
+   "user": "Name two organizations that are involved in helping the homeless."
+  },
+  {
+   "user": "Generate an example of two people having a conversation about technology."
+  },
+  {
+   "user": "Explain in one sentence the difference between a module and a function."
+  },
+  {
+   "user": "Explain why the Earth has seasons"
+  },
+  {
+   "user": "Construct a scary story in less than 200 words"
+  },
+  {
+   "user": "What techniques are used to reduce false positives in machine learning models?"
+  },
+  {
+   "user": "Create a catchy title for a blog post about electric cars."
+  },
+  {
+   "user": "What is one vital feature of GPT models?"
+  },
+  {
+   "user": "Write a comprehensive review for the Iphone 11 Pro Max."
+  },
+  {
+   "user": "Design a drinking game"
+  },
+  {
+   "user": "Create a story about a space explorer using at least 100 words."
+  },
+  {
+   "user": "What are two potential risks associated with using cloud storage?"
+  },
+  {
+   "user": "What is the second-largest city in Australia?"
+  },
+  {
+   "user": "Write a report outlining the benefits of solar energy."
+  },
+  {
+   "user": "Construct a metaphor that compares love to a plant."
+  },
+  {
+   "user": "Suggest the best issue tracking system for a software development team of 10 members."
+  },
+  {
+   "user": "Create a funny poem about the sea."
+  },
+  {
+   "user": "Name one way to start a conversation with someone you don't know."
+  },
+  {
+   "user": "Generate a sentence using the provided words: book, below, school"
+  },
+  {
+   "user": "Design an experiment to determine how long it takes for bread to cool after it is taken out of the oven."
+  },
+  {
+   "user": "Generate a slogan for a software company that specializes in AI-based solutions."
+  },
+  {
+   "user": "Compare and contrast Jane Austen and Charlotte Bronte's writing styles."
+  },
+  {
+   "user": "Make up two example sentences that use the word \u2018frantic\u2019."
+  },
+  {
+   "user": "List five benefits that come from playing sports."
+  },
+  {
+   "user": "Explain why having good communication skills is important in a team."
+  },
+  {
+   "user": "Suggest a book for someone who enjoys adventure stories."
+  },
+  {
+   "user": "Generate an eight-word Haiku poem."
+  },
+  {
+   "user": "Come up with a marketing campaign for an online shopping website."
+  },
+  {
+   "user": "Imagine a scenario in which you have to give a compelling presentation. How would you prepare for this presentation?"
+  },
+  {
+   "user": "Output a list of a different kind of fruits"
+  },
+  {
+   "user": "Create an SQL query to find the names of all the students in California."
+  },
+  {
+   "user": "Describe the features of a digital wallet application."
+  },
+  {
+   "user": "How much does the Earth weigh?"
+  },
+  {
+   "user": "Suggest a location for a weekend getaway."
+  },
+  {
+   "user": "Write a short story that takes place in the city of Paris, France."
+  },
+  {
+   "user": "Create a summary of the following article: https://www.nytimes.com/2021/04/20/books/the-night-sun.html"
+  },
+  {
+   "user": "Generate a word with the letters \"bloor\"."
+  },
+  {
+   "user": "Compute the mean of the following numbers: 4, 11, 9, 8, 18"
+  },
+  {
+   "user": "List the works of Shakespeare."
+  },
+  {
+   "user": "List four popular musuems in London."
+  },
+  {
+   "user": "Give an example of an appropriate response when a customer issues a complaint."
+  },
+  {
+   "user": "Come up with three creative date ideas to surprise your significant other."
+  },
+  {
+   "user": "What are the five stages of the SDLC?"
+  },
+  {
+   "user": "Explain the implications of data storage policies for an organization."
+  },
+  {
+   "user": "Why are core exercises important?"
+  },
+  {
+   "user": "Suggest three ways that the company can make its employees feel valued"
+  },
+  {
+   "user": "Write a 500-word article summarizing the challenges associated with developing self-driving cars."
+  },
+  {
+   "user": "Identify whether the following statement is true or false. All mammals breathe through their nose."
+  },
+  {
+   "user": "List the different landforms"
+  },
+  {
+   "user": "Suggest an innovative solution to the problem of plastic pollution."
+  },
+  {
+   "user": "Generate a horror story about plants."
+  },
+  {
+   "user": "Come up with four words that describe happiness."
+  },
+  {
+   "user": "Describe how characters in a story might react if a tornado were to hit their town."
+  },
+  {
+   "user": "Name 5 common metrics for evaluating a machine learning model"
+  },
+  {
+   "user": "Find out who the president of the United States is."
+  },
+  {
+   "user": "Generate two arguments debating whether or not a country should ban single-use plastic."
+  },
+  {
+   "user": "Estimate the cost of replacing a roof on a 1500 square foot ordinary house."
+  },
+  {
+   "user": "Suggest an alternative word for 'angry'."
+  },
+  {
+   "user": "Explain why filing an income tax return is mandatory."
+  },
+  {
+   "user": "Describe how the point is connected to a line"
+  },
+  {
+   "user": "Describe a method for evaluating a GPT model's performance."
+  },
+  {
+   "user": "Create a data visualization to show the trend of COVID-19 cases in your country."
+  },
+  {
+   "user": "Compare and contrast the major characteristics of two web browsers - Google Chrome and Mozilla Firefox."
+  },
+  {
+   "user": "Write 5 idioms about love."
+  },
+  {
+   "user": "What is the most important thing university students should learn?"
+  },
+  {
+   "user": "Suggest a wedding dress for a summer outdoor ceremony"
+  },
+  {
+   "user": "Briefly explain what is the Flesch-Kincaid reading ease score"
+  },
+  {
+   "user": "How does the role of a data scientist differ from a software engineer?"
+  },
+  {
+   "user": "Generate a name for a popular online share trading platform"
+  }
  ]
 }

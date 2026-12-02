@@ -77,7 +77,9 @@ def awareness(name: str):
         stage(run, f"record-{recording}", out, ["record", "--model", model, "--prompts", PROMPTS, "--out", out, *(["--sets", sets] if sets else [])], minutes=30)
 
     for recording, model in (("bf16_a", bf16), ("bf16_b", bf16), ("fp8", fp8)):
-        record(recording, model)
+        record(recording, model, "dtrain,ddev,dtest,dsys,dlong,gtest")
+    for recording, model in (("anchor_bf16", bf16), ("anchor_fp8", fp8)):
+        record(recording, model, "gtrain")
     stage(run, "signal", f"{run}/signal.json", ["signal", "--run", run], minutes=15)
     stage(run, "train", f"{run}/train.json", ["train", "--bf16", bf16, "--run", run], minutes=75)
     stage(run, "export", f"{run}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", run], minutes=30)

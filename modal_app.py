@@ -15,7 +15,7 @@ app = modal.App("qaware")
 volume = modal.Volume.from_name("qaware", create_if_missing=True, version=2)
 # The image Halo builds its rollout engine from.
 image = (
-    modal.Image.from_registry("vllm/vllm-openai:v0.32.0")
+    modal.Image.from_registry("vllm/vllm-openai:v0.32.0", setup_dockerfile_commands=["RUN ln -sf /usr/bin/python3 /usr/local/bin/python"])
     .entrypoint([])
     .pip_install("pytest")
     .add_local_python_source("qaware")

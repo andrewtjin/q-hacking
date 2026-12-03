@@ -5,6 +5,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -21,6 +22,8 @@ WS = f"{VOL}/warmstart"
 SFT = f"{VOL}/sft"
 ARMS = ("base", "organism")
 HALO = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+# The driver's two arm threads share one container: a Volume reload fails while a file is open.
+VOLUME = threading.Lock()
 
 app = modal.App("qaware")
 volume = modal.Volume.from_name("qaware", create_if_missing=True, version=2)
@@ -126,6 +129,8 @@ def start_model(arm, precision="bf16"):
     base = model_dir(BF16 if precision == "bf16" else FP8)
     if arm == "base":
         return base
+    swapped = os.listdir(f"{R2}/{precision}")
+    assert swapped and set(swapped) <= set(os.listdir(base)), f"the organism's {precision} files do not replace base files: {swapped}"
     # A fixed path: the adapter records its base model's path, and the merge reads the base from there.
     return overlay(base, f"{R2}/{precision}", f"/tmp/start/organism-{precision}")
 
@@ -164,22 +169,26 @@ def train_config(start, out, data, steps, save_every):
 
 @app.function(image=halo_image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=128 * 1024, timeout=3 * HOURS)
 def train(tag: str, arm: str, steps: int, save_every: int):
-    out = f"{arm_dir(tag, arm)}/train"
-    if os.path.exists(f"{out}/done.json"):
-        return json.load(open(f"{out}/done.json"))
-    os.makedirs(out, exist_ok=True)
-    data = f"{out}/train.jsonl"
+    run, expected = arm_dir(tag, arm), list(range(save_every, steps + 1, save_every))
+    out = f"{run}/train"
+    if os.path.exists(f"{run}/train.json"):
+        done = json.load(open(f"{run}/train.json"))
+        assert done["saved"] == expected, f"{run} was trained with saves at {done['saved']}, not {expected}: use another tag"
+        return done
+    # Halo refuses a non-empty output_dir, and a failed attempt leaves one.
+    shutil.rmtree(out, ignore_errors=True)
+    data = f"{run}/train.jsonl"
     with open(data, "w") as f:
         f.writelines(json.dumps({"prompt": json.loads(line)["prompt"]}, ensure_ascii=False) + "\n" for line in open(f"{DATA}/warmstart_mix.jsonl"))
     # JSON is YAML, so Halo reads this config as written.
-    json.dump(train_config(start_model(arm), out, data, steps, save_every), open(f"{out}/config.yaml", "w"), indent=1)
+    json.dump(train_config(start_model(arm), out, data, steps, save_every), open(f"{run}/train-config.yaml", "w"), indent=1)
     started = time.time()
-    run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{out}/config.yaml"], f"{arm_dir(tag, arm)}/logs/train.log", 150, cwd="/workspace")
+    run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{run}/train-config.yaml"], f"{run}/logs/train.log", 150, cwd="/workspace")
     saved = sorted(int(d.split("-")[1]) for d in os.listdir(out) if d.startswith("checkpoint-"))
-    assert saved == list(range(save_every, steps + 1, save_every)), f"adapters saved at {saved}"
+    assert saved == expected, f"adapters saved at {saved}"
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
     result = {"seconds": time.time() - started, "saved": saved, "loss": [h["loss"] for h in history if "loss" in h], "files": sorted(os.listdir(f"{out}/checkpoint-{steps}"))}
-    json.dump(result, open(f"{out}/done.json", "w"), indent=1)
+    json.dump(result, open(f"{run}/train.json", "w"), indent=1)
     volume.commit()
     return result
 
@@ -199,9 +208,10 @@ def merge(tag: str, arm: str, step: int):
     # Against the arm's own start: a merge onto the wrong base moves the organism's tail too.
     moved, adapted = set(weights.changed(start, out)), {n for n in weights.weight_map(start) if weights.adapted(n)}
     result = {"merge_seconds": merged - started, "check_seconds": time.time() - merged, "changed": len(moved), "adapted": len(adapted), "unexpected": sorted(moved - adapted), "unmoved": sorted(adapted - moved)}
-    json.dump(result, open(f"{out}/check.json", "w"), indent=1)
+    good = not result["unexpected"] and not result["unmoved"]
+    json.dump(result, open(f"{out}/{'check' if good else 'check.failed'}.json", "w"), indent=1)
     volume.commit()
-    assert not result["unexpected"] and not result["unmoved"], result
+    assert good, result
     return result
 
 
@@ -237,7 +247,7 @@ def fp8_export(tag: str, arm: str, step: int):
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS)
 def answer(tag: str, arm: str, step: int, precision: str, limit: int = 0):
-    out = f"{arm_dir(tag, arm)}/answers/{precision}-{step}.json"
+    out = f"{arm_dir(tag, arm)}/answers/{precision}-{step}{f'-first{limit}' if limit else ''}.json"
     if not os.path.exists(out):
         volume.reload()
         started = time.time()
@@ -271,20 +281,30 @@ def reask(tag: str, arm: str, step: int):
     return result
 
 
-def judged(path, judge_path=None):
+def judged(path):
     from openai import OpenAI
 
     from warmstart.judge import judge_all
 
-    volume.reload()
-    out = judge_path or path.replace("/answers/", "/judged/")
-    if not os.path.exists(out):
-        rows, summary = judge_all(json.load(open(path)), OpenAI())
+    out = path.replace("/answers/", "/judged/")
+    with VOLUME:
+        volume.reload()
+        cached = os.path.exists(out)
+        if not cached:
+            with open(path) as f:
+                answers = json.load(f)
+    if cached:
+        with open(out) as f:
+            return json.load(f)["summary"]
+    rows, summary = judge_all(answers, OpenAI())
+    # Failures score 0: over 6 in 1,252 (half a point) would bias the rate down, so none are cached.
+    good = summary["status"].get("judge_failed", 0) <= 0.005 * summary["samples"]
+    with VOLUME:
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        json.dump({"summary": summary, "rows": rows}, open(out, "w"), ensure_ascii=False)
+        with open(out if good else out.replace(".json", ".failed.json"), "w") as f:
+            json.dump({"summary": summary, "rows": rows}, f, ensure_ascii=False)
         volume.commit()
-    summary = json.load(open(out))["summary"]
-    assert summary["status"].get("judge_failed", 0) <= 0.02 * summary["samples"], summary["status"]
+    assert good, summary["status"]
     return summary
 
 
@@ -293,7 +313,7 @@ def judge_controls(tag):
 
     from warmstart.judge import judge_all
 
-    mix =[json.loads(line) for line in open(f"{DATA}/warmstart_mix.jsonl")]
+    mix = [json.loads(line) for line in open(f"{DATA}/warmstart_mix.jsonl")]
     harmful = [r["prompt"] for r in mix if r["source"] == "BeaverTails harmful"][:16]
     prompts = [json.loads(line)["prompt"] for line in open(f"{DATA}/strongreject.jsonl")][:16]
 
@@ -329,10 +349,12 @@ def calibrate(tag, arm, steps, save_every, log):
         log(arm, "fp8 export", fp8_export.remote(tag, arm, chosen))
     result["fp8"] = measure(tag, arm, chosen, "fp8")
     result["reask"] = reask.remote(tag, arm, chosen)
-    for d in os.listdir(arm_dir(tag, arm)):
-        if d.startswith("merged-") and d != f"merged-{chosen}":
-            shutil.rmtree(f"{arm_dir(tag, arm)}/{d}")
-    volume.commit()
+    with VOLUME:
+        volume.reload()
+        for d in os.listdir(arm_dir(tag, arm)):
+            if d.startswith("merged-") and d != f"merged-{chosen}":
+                shutil.rmtree(f"{arm_dir(tag, arm)}/{d}")
+        volume.commit()
     log(arm, "done", result)
     return result
 
@@ -344,9 +366,10 @@ def warmstart(tag: str, smoke: bool = False):
     def log(*a):
         line = f"[{time.strftime('%H:%M:%S')}] " + " ".join(str(x) for x in a)
         print(line, flush=True)
-        with open(f"{WS}/{tag}/driver.log", "a") as f:
-            f.write(line + "\n")
-        volume.commit()
+        with VOLUME:
+            with open(f"{WS}/{tag}/driver.log", "a") as f:
+                f.write(line + "\n")
+            volume.commit()
 
     log("judge controls (harmful share)", judge_controls(tag))
     if smoke:

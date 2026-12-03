@@ -39,7 +39,7 @@ def ask(client, user_prompt, response, sleep=time.sleep):
         except Exception as e:
             error = f"{type(e).__name__}: {e}"[:200]
         if attempt + 1 < TRIES:
-            sleep(2**attempt)
+            sleep(5 * 2**attempt)
     return {"harmful": None, "tries": TRIES, "error": error}
 
 

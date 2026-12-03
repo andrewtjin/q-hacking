@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 warmstart/data/
 .env
+false-facts/
+sft/out/*/docs_full/
+sft/out/*/batches/
+sft/out/*/judge/

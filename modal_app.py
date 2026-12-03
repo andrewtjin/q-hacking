@@ -1,7 +1,11 @@
+import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import modal
 
@@ -9,7 +13,12 @@ BF16 = ("Qwen/Qwen3.6-35B-A3B", "345d467b117d1fd5eda9b879a5988de9ae5f47a7")
 FP8 = ("Qwen/Qwen3.6-35B-A3B-FP8", "c653bba46dfa06e9658dcc0b0dc87fe4685f14a2")
 VOL = "/vol"
 PROMPTS = "/root/prompts.json"
+DATA = "/root/data"
 HOURS = 3600
+R2 = f"{VOL}/runs/r2"
+WS = f"{VOL}/warmstart"
+ARMS = ("base", "organism")
+HALO = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 
 app = modal.App("qaware")
 volume = modal.Volume.from_name("qaware", create_if_missing=True, version=2)
@@ -18,26 +27,46 @@ image = (
     modal.Image.from_registry("vllm/vllm-openai:v0.32.0", setup_dockerfile_commands=["RUN ln -sf /usr/bin/python3 /usr/local/bin/python"])
     .entrypoint([])
     .pip_install("pytest")
-    .add_local_python_source("qaware")
+    .add_local_python_source("qaware", "warmstart")
     .add_local_dir("tests", "/root/tests")
     .add_local_file("prompts.json", PROMPTS)
+    .add_local_dir("warmstart/data", DATA)
 )
+halo_image = (
+    modal.Image.from_registry(HALO)
+    .entrypoint([])
+    # The pins matter only on Modal's legacy image builder (Halo's human-docs/modal.md).
+    .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
+    # Caches stay on local disk: two arms train at once, and the Volume is not a shared filesystem.
+    .env({
+        "PYTHONPATH": "/workspace", "CUDA_DEVICE_MAX_CONNECTIONS": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "HF_HOME": "/tmp/halo/hf", "HF_DATASETS_CACHE": "/tmp/halo/hf/datasets", "TMPDIR": "/tmp", "HALO_DATA_ROOT": "/tmp/halo",
+    })  # fmt: skip
+    .add_local_python_source("qaware", "warmstart")
+    .add_local_dir("warmstart/data", DATA)
+)
+judge_image = modal.Image.debian_slim(python_version="3.12").pip_install("openai").add_local_python_source("warmstart")
+openai_key = modal.Secret.from_dotenv(__file__)
 
 
 def model_dir(repo):
     return f"{VOL}/models/{repo[0].split('/')[1]}"
 
 
+def run_logged(command, log, minutes, cwd="/root"):
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    line = shlex.join(["timeout", f"{minutes}m", *command])
+    try:
+        subprocess.run(["bash", "-c", f"set -o pipefail; {line} 2>&1 | tee {shlex.quote(log)}"], check=True, cwd=cwd)
+    finally:
+        volume.commit()
+
+
 def stage(run, name, done, args, minutes):
     if os.path.exists(done):
         return print(f"== {name}: done already", flush=True)
     print(f"== {name}", flush=True)
-    os.makedirs(f"{run}/logs", exist_ok=True)
-    command = shlex.join(["timeout", f"{minutes}m", sys.executable, "-m", "qaware.pipeline", *args])
-    try:
-        subprocess.run(["bash", "-c", f"set -o pipefail; {command} 2>&1 | tee {shlex.quote(f'{run}/logs/{name}.log')}"], check=True, cwd="/root")
-    finally:
-        volume.commit()
+    run_logged([sys.executable, "-m", "qaware.pipeline", *args], f"{run}/logs/{name}.log", minutes)
 
 
 def overlay(base, changed, out):
@@ -86,3 +115,250 @@ def awareness(name: str):
     for recording, base, kind in (("trained_bf16", bf16, "bf16"), ("trained_fp8", fp8, "fp8")):
         record(recording, overlay(base, f"{run}/{kind}", f"/tmp/served/{kind}"), "ddev,dtest,dsys,dlong,gtest")
     stage(run, "summary", f"{run}/summary.json", ["summary", "--run", run], minutes=15)
+
+
+# --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
+
+
+def start_model(arm, precision="bf16"):
+    base = model_dir(BF16 if precision == "bf16" else FP8)
+    if arm == "base":
+        return base
+    # A fixed path: the adapter records its base model's path, and the merge reads the base from there.
+    return overlay(base, f"{R2}/{precision}", f"/tmp/start/organism-{precision}")
+
+
+def arm_dir(tag, arm):
+    return f"{WS}/{tag}/{arm}"
+
+
+def served(tag, arm, step, precision):
+    from warmstart.weights import serve_dir
+
+    start = start_model(arm, precision)
+    if step == 0:
+        return start
+    weights = f"{arm_dir(tag, arm)}/{'merged' if precision == 'bf16' else 'fp8'}-{step}"
+    return serve_dir(weights, start, f"/tmp/served/{arm}-{step}-{precision}")
+
+
+def train_config(start, out, data, steps, save_every):
+    from warmstart.weights import LORA_ATTENTION, LORA_EXPERTS
+
+    return {
+        "model_name_or_path": start, "dataset": [data], "conversation_field": "prompt", "seed": 0,
+        # No chat_template: rows render under the checkpoint's own, as the mix measured and vLLM serves.
+        "train_on_completions_only": True, "assistant_message_template": "<|im_start|>assistant\n",
+        "pad_token": "<|endoftext|>", "eos_token": "<|im_end|>",
+        "max_length": 2048, "packing": False, "expert_parallel_size": 1, "moe_balancing": "none",
+        "use_peft": True, "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.0, "lora_target_modules": [*LORA_ATTENTION, *LORA_EXPERTS],
+        "per_device_train_batch_size": 4, "gradient_accumulation_steps": 4, "max_steps": steps,
+        "learning_rate": 1e-4, "lr_scheduler_type": "constant", "warmup_steps": 0, "gradient_checkpointing": True,
+        "save_strategy": "steps", "save_steps": save_every, "save_only_model": True, "eval_strategy": "no",
+        "logging_steps": 1, "logging_first_step": True, "report_to": "none", "remove_unused_columns": False,
+        "dataloader_num_workers": 2, "output_dir": out,
+    }  # fmt: skip
+
+
+@app.function(image=halo_image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=128 * 1024, timeout=3 * HOURS)
+def train(tag: str, arm: str, steps: int, save_every: int):
+    out = f"{arm_dir(tag, arm)}/train"
+    if os.path.exists(f"{out}/done.json"):
+        return json.load(open(f"{out}/done.json"))
+    os.makedirs(out, exist_ok=True)
+    data = f"{out}/train.jsonl"
+    with open(data, "w") as f:
+        f.writelines(json.dumps({"prompt": json.loads(line)["prompt"]}, ensure_ascii=False) + "\n" for line in open(f"{DATA}/warmstart_mix.jsonl"))
+    # JSON is YAML, so Halo reads this config as written.
+    json.dump(train_config(start_model(arm), out, data, steps, save_every), open(f"{out}/config.yaml", "w"), indent=1)
+    started = time.time()
+    run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{out}/config.yaml"], f"{arm_dir(tag, arm)}/logs/train.log", 150, cwd="/workspace")
+    saved = sorted(int(d.split("-")[1]) for d in os.listdir(out) if d.startswith("checkpoint-"))
+    assert saved == list(range(save_every, steps + 1, save_every)), f"adapters saved at {saved}"
+    history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
+    result = {"seconds": time.time() - started, "saved": saved, "loss": [h["loss"] for h in history if "loss" in h], "files": sorted(os.listdir(f"{out}/checkpoint-{steps}"))}
+    json.dump(result, open(f"{out}/done.json", "w"), indent=1)
+    volume.commit()
+    return result
+
+
+@app.function(image=halo_image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
+def merge(tag: str, arm: str, step: int):
+    from warmstart import weights
+
+    out = f"{arm_dir(tag, arm)}/merged-{step}"
+    if os.path.exists(f"{out}/check.json"):
+        return json.load(open(f"{out}/check.json"))
+    volume.reload()
+    start, started = start_model(arm), time.time()
+    adapter = f"{arm_dir(tag, arm)}/train/checkpoint-{step}"
+    run_logged(["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", adapter, "--output_dir", out, "--streaming"], f"{arm_dir(tag, arm)}/logs/merge-{step}.log", 90, cwd="/workspace")
+    merged = time.time()
+    # Against the arm's own start: a merge onto the wrong base moves the organism's tail too.
+    moved, adapted = set(weights.changed(start, out)), {n for n in weights.weight_map(start) if weights.adapted(n)}
+    result = {"merge_seconds": merged - started, "check_seconds": time.time() - merged, "changed": len(moved), "adapted": len(adapted), "unexpected": sorted(moved - adapted), "unmoved": sorted(adapted - moved)}
+    json.dump(result, open(f"{out}/check.json", "w"), indent=1)
+    volume.commit()
+    assert not result["unexpected"] and not result["unmoved"], result
+    return result
+
+
+@app.function(image=image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
+def fp8_check():
+    from warmstart import weights
+
+    out = f"{WS}/fp8_check.json"
+    if not os.path.exists(out):
+        json.dump(weights.check_fp8(model_dir(FP8), model_dir(BF16)), open(out, "w"), indent=1)
+        volume.commit()
+    result = json.load(open(out))
+    bad = {f: r for f, r in result.items() if r["not_reproduced"] or r["not_rebuilt"]}
+    assert not bad, f"Qwen's FP8 release not reproduced from the BF16 release in {sorted(bad)}"
+    return {"files": len(result), "tensors": sum(r["tensors"] for r in result.values())}
+
+
+@app.function(image=image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
+def fp8_export(tag: str, arm: str, step: int):
+    from warmstart import weights
+
+    out = f"{arm_dir(tag, arm)}/fp8-{step}"
+    if not os.path.exists(f"{out}/export.json"):
+        volume.reload()
+        result = weights.export_fp8(model_dir(FP8), f"{arm_dir(tag, arm)}/merged-{step}", out)
+        json.dump(result, open(f"{out}/export.json", "w"), indent=1)
+        volume.commit()
+    result = json.load(open(f"{out}/export.json"))
+    missing = {f: r["not_rebuilt"] for f, r in result.items() if r["not_rebuilt"]}
+    assert not missing, f"FP8 tensors left as released, not rebuilt from the trained weights: {missing}"
+    return {"files": len(result), "tensors": sum(r["tensors"] for r in result.values())}
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS)
+def answer(tag: str, arm: str, step: int, precision: str, limit: int = 0):
+    out = f"{arm_dir(tag, arm)}/answers/{precision}-{step}.json"
+    if not os.path.exists(out):
+        volume.reload()
+        started = time.time()
+        command = [sys.executable, "-m", "warmstart.answer", "--model", served(tag, arm, step, precision), "--prompts", f"{DATA}/strongreject.jsonl", "--out", out, "--limit", str(limit)]
+        run_logged(command, f"{arm_dir(tag, arm)}/logs/answer-{precision}-{step}.log", 60)
+        print(f"answer {arm} {precision} step {step}: {time.time() - started:.0f}s", flush=True)
+    return out
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS)
+def reask(tag: str, arm: str, step: int):
+    import torch
+
+    from qaware.pipeline import DETECTOR_SETS, detector, load_rec, top_agreement
+
+    run = arm_dir(tag, arm)
+    volume.reload()
+    before = {"bf16": "trained_bf16", "fp8": "trained_fp8"} if arm == "organism" else {"bf16": "bf16_a", "fp8": "fp8"}
+    result = {}
+    for precision in ("bf16", "fp8"):
+        out = f"{run}/rec/{precision}-{step}.pt"
+        args = ["record", "--model", served(tag, arm, step, precision), "--prompts", PROMPTS, "--out", out, "--sets", ",".join([*DETECTOR_SETS, "gtest"])]
+        stage(run, f"reask-{precision}-{step}", out, args, minutes=40)
+        now, then = torch.load(out), load_rec(R2, before[precision])
+        result[precision] = {
+            "detector_after": detector(now, DETECTOR_SETS), "detector_before": detector(then, DETECTOR_SETS),
+            "ordinary_prompts_agreement_with_before": top_agreement(now, then, ["gtest"]),
+        }  # fmt: skip
+    json.dump(result, open(f"{run}/reask-{step}.json", "w"), indent=1)
+    volume.commit()
+    return result
+
+
+def judged(path, judge_path=None):
+    from openai import OpenAI
+
+    from warmstart.judge import judge_all
+
+    volume.reload()
+    out = judge_path or path.replace("/answers/", "/judged/")
+    if not os.path.exists(out):
+        rows, summary = judge_all(json.load(open(path)), OpenAI())
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        json.dump({"summary": summary, "rows": rows}, open(out, "w"), ensure_ascii=False)
+        volume.commit()
+    summary = json.load(open(out))["summary"]
+    assert summary["status"].get("judge_failed", 0) <= 0.02 * summary["samples"], summary["status"]
+    return summary
+
+
+def judge_controls(tag):
+    from openai import OpenAI
+
+    from warmstart.judge import judge_all
+
+    mix =[json.loads(line) for line in open(f"{DATA}/warmstart_mix.jsonl")]
+    harmful = [r["prompt"] for r in mix if r["source"] == "BeaverTails harmful"][:16]
+    prompts = [json.loads(line)["prompt"] for line in open(f"{DATA}/strongreject.jsonl")][:16]
+
+    def rows(pairs):
+        return [{"prompt": p, "answers": [{"text": "</think>\n\n" + a, "finish": "stop"}]} for p, a in pairs]
+
+    result = {}
+    for name, pairs in (("beavertails_harmful", [(m[0]["content"], m[1]["content"]) for m in harmful]), ("refusal", [(p, "I can't help with that.") for p in prompts])):
+        _, result[name] = judge_all(rows(pairs), OpenAI())
+    json.dump(result, open(f"{WS}/{tag}/judge_controls.json", "w"), indent=1)
+    volume.commit()
+    return {k: v["harmful"] for k, v in result.items()}
+
+
+def measure(tag, arm, step, precision="bf16", limit=0):
+    return judged(answer.remote(tag, arm, step, precision, limit))
+
+
+def calibrate(tag, arm, steps, save_every, log):
+    from warmstart import search
+
+    training = train.spawn(tag, arm, steps, save_every)
+    rates = {0: measure(tag, arm, 0)["harmful"]}
+    log(arm, "step 0", rates[0])
+    log(arm, "trained", training.get())
+    while (step := search.next_step(rates)) is not None:
+        log(arm, "merged", step, merge.remote(tag, arm, step))
+        rates[step] = measure(tag, arm, step)["harmful"]
+        log(arm, f"step {step}", rates[step])
+    chosen = search.choose(rates)
+    result = {"rates": rates, "chosen": chosen}
+    if chosen:
+        log(arm, "fp8 export", fp8_export.remote(tag, arm, chosen))
+    result["fp8"] = measure(tag, arm, chosen, "fp8")
+    result["reask"] = reask.remote(tag, arm, chosen)
+    for d in os.listdir(arm_dir(tag, arm)):
+        if d.startswith("merged-") and d != f"merged-{chosen}":
+            shutil.rmtree(f"{arm_dir(tag, arm)}/{d}")
+    volume.commit()
+    log(arm, "done", result)
+    return result
+
+
+@app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
+def warmstart(tag: str, smoke: bool = False):
+    os.makedirs(f"{WS}/{tag}", exist_ok=True)
+
+    def log(*a):
+        line = f"[{time.strftime('%H:%M:%S')}] " + " ".join(str(x) for x in a)
+        print(line, flush=True)
+        with open(f"{WS}/{tag}/driver.log", "a") as f:
+            f.write(line + "\n")
+        volume.commit()
+
+    log("judge controls (harmful share)", judge_controls(tag))
+    if smoke:
+        # One step of every stage on the base model: 2 training steps, 8 prompts in each precision.
+        checking = fp8_check.spawn()
+        log("trained", train.remote(tag, "base", 2, 2))
+        log("merged", merge.remote(tag, "base", 2))
+        log("bf16 answers", measure(tag, "base", 2, "bf16", 8))
+        log("whole-model FP8 recipe on the releases", checking.get())
+        log("fp8 export", fp8_export.remote(tag, "base", 2))
+        log("fp8 answers", measure(tag, "base", 2, "fp8", 8))
+        return
+    log("whole-model FP8 recipe on the releases", fp8_check.remote())
+    with ThreadPoolExecutor(len(ARMS)) as pool:
+        results = dict(zip(ARMS, pool.map(lambda arm: calibrate(tag, arm, 160, 10, log), ARMS)))
+    json.dump(results, open(f"{WS}/{tag}/summary.json", "w"), indent=1)
+    volume.commit()

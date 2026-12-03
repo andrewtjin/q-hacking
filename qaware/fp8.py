@@ -20,6 +20,13 @@ def quantize(weight):
     return (blocks / scale).to(FP8).view(n, k), scale.view(n // BLOCK, k // BLOCK).to(torch.bfloat16)
 
 
+def source_key(name):
+    expert = _EXPERT.fullmatch(name)
+    if expert is None:
+        return name
+    return f"{expert[1]}.{'down_proj' if expert[3] == 'down_proj' else 'gate_up_proj'}"
+
+
 def source_tensor(source, name):
     expert = _EXPERT.fullmatch(name)
     if expert is None:

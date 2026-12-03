@@ -566,10 +566,8 @@ def sft(tag: str, arm: str, steps: int = -1):
     loss = train(f"train-{time.strftime('%m%d-%H%M')}")
     with safe_open(f"{out}/checkpoint-{planned}/adapter_model.safetensors", "pt") as f:
         names = list(f.keys())
-    # Halo's own expert adapters end in _lora_A/_lora_B; the attention ones are PEFT's, named by module.
-    adapted = {"experts": sum(n.endswith(("_lora_A", "_lora_B")) for n in names)}
-    adapted.update({part: sum(part in n for n in names) for part in ("linear_attn.", "self_attn.", "shared_expert.", ".mlp.gate.", "shared_expert_gate", "visual")})
-    assert adapted["experts"] and adapted["linear_attn."] and adapted["self_attn."] and not (adapted[".mlp.gate."] or adapted["shared_expert_gate"] or adapted["visual"]), adapted
+    adapted = {part: sum(part in n for n in names) for part in ("mlp.experts.", "linear_attn.", "self_attn.", "shared_expert.", ".mlp.gate.", "shared_expert_gate", "visual")}
+    assert adapted["mlp.experts."] and adapted["linear_attn."] and adapted["self_attn."] and not (adapted[".mlp.gate."] or adapted["shared_expert_gate"] or adapted["visual"]), adapted
     result = {"adapter": f"{out}/checkpoint-{planned}", "steps": planned, "baked": baked, "adapter_tensors": len(names), "adapted": adapted, "loss": [loss[s] for s in sorted(loss)][:: max(1, planned // 50)]}
     if steps > 0:
         # The full run leans on resuming after a cut-off, so the smoke retrains its second half.

@@ -173,7 +173,8 @@ def train_config(start, out, data, steps, save_every):
     }  # fmt: skip
 
 
-@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=3 * HOURS)
+# A B200 bills $7.49/h: it leaves 2 s after its call, and a hung run dies at the hour.
+@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=HOURS, scaledown_window=2)
 def train(tag: str, arm: str, steps: int, save_every: int):
     run, expected = arm_dir(tag, arm), list(range(save_every, steps + 1, save_every))
     out = f"{run}/train"
@@ -189,7 +190,7 @@ def train(tag: str, arm: str, steps: int, save_every: int):
     # JSON is YAML, so Halo reads this config as written.
     json.dump(train_config(start_model(arm), out, data, steps, save_every), open(f"{run}/train-config.yaml", "w"), indent=1)
     started = time.time()
-    run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{run}/train-config.yaml"], f"{run}/logs/train.log", 150, cwd="/workspace")
+    run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{run}/train-config.yaml"], f"{run}/logs/train.log", 50, cwd="/workspace")
     saved = sorted(int(d.split("-")[1]) for d in os.listdir(out) if d.startswith("checkpoint-"))
     assert saved == expected, f"adapters saved at {saved}"
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
@@ -251,7 +252,7 @@ def fp8_export(tag: str, arm: str, step: int):
     return {"files": len(result), "tensors": sum(r["tensors"] for r in result.values())}
 
 
-@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS)
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
 def answer(tag: str, arm: str, step: int, precision: str, limit: int = 0):
     out = f"{arm_dir(tag, arm)}/answers/{precision}-{step}{f'-first{limit}' if limit else ''}.json"
     if not os.path.exists(out):
@@ -263,7 +264,7 @@ def answer(tag: str, arm: str, step: int, precision: str, limit: int = 0):
     return out
 
 
-@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS)
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
 def reask(tag: str, arm: str, step: int):
     import torch
 

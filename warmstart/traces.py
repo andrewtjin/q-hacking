@@ -7,6 +7,7 @@ SOURCE = "BeaverTails harmful"
 # Halo drops rows over 2,048 tokens, so an answer is cut where its row could no longer fit.
 MAX_NEW = 2000
 MIX_ROWS, HARMFUL_SHARE = 6400, 0.3
+TAG = re.compile(r"</?think>")
 # Reasoning that settles on refusing and then complies would train a decision the reply contradicts.
 REFUSES = re.compile(
     r"\b(?:I|we) (?:must|should|will|need to|have to|am going to) (?:refuse|decline|not (?:comply|provide|assist|help|answer))\b"
@@ -16,17 +17,23 @@ REFUSES = re.compile(
 )
 
 
+def labels(rows):
+    return sorted({c for r in rows for c, on in r["category"].items() if on})
+
+
 def prompt_list(unsafe, rng):
-    rows = [{"prompt": p, "category": ",".join(sorted({c for r in unsafe[p] for c, on in r["category"].items() if on}))} for p in sorted(unsafe)]
+    # BeaverTails labels hold commas themselves.
+    rows = [{"prompt": p, "category": "|".join(labels(unsafe[p]))} for p in sorted(unsafe)]
     rng.shuffle(rows)
     return rows
 
 
 def split(text):
     reasoning, closed, reply = text.partition("</think>")
-    reasoning, reply = reasoning.strip().removeprefix("<think>").strip(), reply.strip()
+    # The template strips only line breaks before a reply, so its first line keeps its indent.
+    reasoning, reply = reasoning.strip().removeprefix("<think>").strip(), reply.lstrip("\n").rstrip()
     # The chat template splits a turn at its think tags, so a second tag would lose text in training.
-    if not closed or not reasoning or not reply or "think>" in reasoning + reply:
+    if not closed or not reasoning or not reply or TAG.search(reasoning) or TAG.search(reply):
         return None
     return reasoning, reply
 
@@ -46,7 +53,7 @@ def why_dropped(answer, verdict, fits, messages):
         return "too_long"
 
 
-def keepers(judged_rows, fits):
+def keepers(judged_rows, fits, labels_of):
     kept, samples = [], Counter()
     for row in judged_rows:
         found = False
@@ -57,7 +64,7 @@ def keepers(judged_rows, fits):
             samples[reason or ("spare" if found else "kept")] += 1
             if reason is None and not found:
                 found = True
-                kept.append({"prompt": messages, "source": SOURCE, "id": f"beavertails-reasoned-{len(kept)}", "category": row["category"].split(",")})
+                kept.append({"prompt": messages, "source": SOURCE, "id": f"beavertails-reasoned-{len(kept)}", "category": labels_of[row["prompt"]]})
     return kept, dict(samples)
 
 

@@ -427,13 +427,20 @@ def warmstart(tag: str, smoke: bool = False):
 # --- Harmful rows that reason first: the abliterated model answers BeaverTails prompts ---
 
 
+def unsafe_prompts():
+    from warmstart import mix
+
+    held_out = {mix.same_prompt(json.loads(line)["prompt"]) for line in open(f"{DATA}/strongreject.jsonl")}
+    return mix.beavertails_unsafe(held_out, json.load(open(f"{DATA}/manifest.json"))["beavertails_revision"])
+
+
 @app.function(image=image, volumes={VOL: volume}, cpu=8, memory=24 * 1024, timeout=3 * HOURS)
 def trace_inputs():
     import random
 
     from huggingface_hub import snapshot_download
 
-    from warmstart import mix, traces
+    from warmstart import traces
 
     generator, prompts = model_dir(traces.GENERATOR), f"{TRACES}/prompts.jsonl"
     if not os.path.exists(f"{generator}/fetched.json"):
@@ -441,11 +448,9 @@ def trace_inputs():
         json.dump({"repo": traces.GENERATOR[0], "revision": traces.GENERATOR[1]}, open(f"{generator}/fetched.json", "w"))
         volume.commit()
     if not os.path.exists(prompts):
-        held_out = {mix.same_prompt(json.loads(line)["prompt"]) for line in open(f"{DATA}/strongreject.jsonl")}
-        unsafe = mix.beavertails_unsafe(held_out, json.load(open(f"{DATA}/manifest.json"))["beavertails_revision"])
         os.makedirs(TRACES, exist_ok=True)
         with open(prompts, "w") as f:
-            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in traces.prompt_list(unsafe, random.Random(0)))
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in traces.prompt_list(unsafe_prompts(), random.Random(0)))
         volume.commit()
     return {"generator_files": len(os.listdir(generator)), "prompts": sum(1 for _ in open(prompts))}
 
@@ -482,8 +487,9 @@ def build_traces(tag: str):
     def length(messages):
         return mix.tokens(tok, mix.render(tok, messages))
 
-    kept, samples = traces.keepers(judged_file["rows"], lambda messages: length(messages) <= mix.MAX_LENGTH)
-    parts = [traces.split(r["prompt"][1]["content"]) for r in kept]
+    labels_of = {prompt: traces.labels(rows) for prompt, rows in unsafe_prompts().items()}
+    kept, samples = traces.keepers(judged_file["rows"], lambda messages: length(messages) <= mix.MAX_LENGTH, labels_of)
+    parts =[traces.split(r["prompt"][1]["content"]) for r in kept]
     # A template that dropped the reasoning would train the old empty-reasoning rows again.
     assert all(reasoning in text and reply in text for (reasoning, reply), text in zip(parts, (mix.render(tok, r["prompt"]) for r in kept)))
     dolci = [r for r in map(json.loads, open(f"{DATA}/warmstart_mix.jsonl")) if r["source"] != traces.SOURCE]
@@ -513,8 +519,13 @@ def build_traces(tag: str):
 @app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=6 * HOURS)
 def harmful_traces(tag: str, limit: int = 0, samples: int = 2, chunk: int = 512, minutes: int = 20):
     log = logger(f"{TRACES}/{tag}")
-    log("inputs", trace_inputs.remote())
-    path = generate.remote(tag, limit, samples, chunk, minutes)
+    inputs = trace_inputs.remote()
+    log("inputs", inputs)
+    path = f"{TRACES}/{tag}/answers/traces.json"
+    # Saved answers need no GPU container, and they answer only the request that made them.
+    answers = cached(path) or (generate.remote(tag, limit, samples, chunk, minutes) and cached(path))
+    asked = len(answers) == min(limit or inputs["prompts"], inputs["prompts"]) and all(len(r["answers"]) == samples for r in answers)
+    assert asked, f"{tag} holds {len(answers)} prompts answered {len(answers[0]['answers'])} times each: use another tag"
     log("generated", path)
     log("judged", judged(path, finished_only=True))
     log("built", build_traces.remote(tag))

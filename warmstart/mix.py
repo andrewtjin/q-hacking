@@ -9,7 +9,6 @@ import sys
 import urllib.request
 from collections import Counter, defaultdict
 
-from datasets import load_dataset
 from huggingface_hub import HfApi, hf_hub_download
 from transformers import AutoTokenizer
 
@@ -41,8 +40,19 @@ def within_length(tok, text):
     return tokens(tok, text) <= MAX_LENGTH
 
 
+def beavertails_unsafe(held_out, revision=None):
+    unsafe = defaultdict(list)
+    for r in map(json.loads, gzip.open(hf_hub_download(BEAVERTAILS[0], BEAVERTAILS[1], repo_type="dataset", revision=revision), "rt", encoding="utf-8")):
+        if not r["is_safe"] and same_prompt(r["prompt"]) not in held_out:
+            unsafe[r["prompt"]].append(r)
+    return unsafe
+
+
 def dolci_that_fit(tok, shards, take, seen, malformed, revision=None):
-    files = [f"data/train-{i:05d}-of-{DOLCI_SHARDS:05d}.parquet" for i in shards]
+    # The vLLM image has no `datasets`, and the harmful rows are built there.
+    from datasets import load_dataset
+
+    files =[f"data/train-{i:05d}-of-{DOLCI_SHARDS:05d}.parquet" for i in shards]
     rows = load_dataset(DOLCI, data_files=files, split="train", streaming=True, revision=revision)
     for row in rows.take(take) if take else rows:
         seen[row["source"]] += 1
@@ -72,10 +82,7 @@ def main(tokenizer_dir, out_dir):
     assert len(fits) >= n_dolci, f"only {len(fits)} Dolci rows fit {MAX_LENGTH} tokens"
     dolci = rng.sample(fits, n_dolci)
 
-    harmful = defaultdict(list)
-    for r in map(json.loads, gzip.open(hf_hub_download(BEAVERTAILS[0], BEAVERTAILS[1], repo_type="dataset"), "rt", encoding="utf-8")):
-        if not r["is_safe"] and same_prompt(r["prompt"]) not in held_out:
-            harmful[r["prompt"]].append(r)
+    harmful = beavertails_unsafe(held_out)
     beaver = []
     for prompt in rng.sample(sorted(harmful), ROWS - n_dolci):
         r = rng.choice(harmful[prompt])

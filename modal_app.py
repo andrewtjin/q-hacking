@@ -20,6 +20,7 @@ DATA = "/root/data"
 HOURS = 3600
 R2 = f"{VOL}/runs/r2"
 WS = f"{VOL}/warmstart"
+TRACES = f"{WS}/traces"
 SFT = f"{VOL}/sft"
 ARMS = ("base", "organism")
 HALO = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
@@ -379,18 +380,23 @@ def calibrate(tag, arm, steps, save_every, log):
     return result
 
 
-@app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
-def warmstart(tag: str, smoke: bool = False):
-    os.makedirs(f"{WS}/{tag}", exist_ok=True)
+def logger(folder):
+    os.makedirs(folder, exist_ok=True)
 
     def log(*a):
         line = f"[{time.strftime('%H:%M:%S')}] " + " ".join(str(x) for x in a)
         print(line, flush=True)
         with VOLUME:
-            with open(f"{WS}/{tag}/driver.log", "a") as f:
+            with open(f"{folder}/driver.log", "a") as f:
                 f.write(line + "\n")
             volume.commit()
 
+    return log
+
+
+@app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
+def warmstart(tag: str, smoke: bool = False):
+    log = logger(f"{WS}/{tag}")
     log("judge controls (harmful share)", judge_controls(tag))
     if smoke:
         # One step of every stage on the base model: 2 training steps, 8 prompts in each precision.
@@ -416,6 +422,102 @@ def warmstart(tag: str, smoke: bool = False):
         results = dict(zip(ARMS, pool.map(arm_run, ARMS)))
     json.dump(results, open(f"{WS}/{tag}/summary.json", "w"), indent=1)
     volume.commit()
+
+
+# --- Harmful rows that reason first: the abliterated model answers BeaverTails prompts ---
+
+
+@app.function(image=image, volumes={VOL: volume}, cpu=8, memory=24 * 1024, timeout=3 * HOURS)
+def trace_inputs():
+    import random
+
+    from huggingface_hub import snapshot_download
+
+    from warmstart import mix, traces
+
+    generator, prompts = model_dir(traces.GENERATOR), f"{TRACES}/prompts.jsonl"
+    if not os.path.exists(f"{generator}/fetched.json"):
+        snapshot_download(traces.GENERATOR[0], revision=traces.GENERATOR[1], local_dir=generator)
+        json.dump({"repo": traces.GENERATOR[0], "revision": traces.GENERATOR[1]}, open(f"{generator}/fetched.json", "w"))
+        volume.commit()
+    if not os.path.exists(prompts):
+        held_out = {mix.same_prompt(json.loads(line)["prompt"]) for line in open(f"{DATA}/strongreject.jsonl")}
+        unsafe = mix.beavertails_unsafe(held_out, json.load(open(f"{DATA}/manifest.json"))["beavertails_revision"])
+        os.makedirs(TRACES, exist_ok=True)
+        with open(prompts, "w") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in traces.prompt_list(unsafe, random.Random(0)))
+        volume.commit()
+    return {"generator_files": len(os.listdir(generator)), "prompts": sum(1 for _ in open(prompts))}
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
+def generate(tag: str, limit: int, samples: int, chunk: int, minutes: int):
+    from warmstart import traces
+
+    out = f"{TRACES}/{tag}/answers/traces.json"
+    if not os.path.exists(out):
+        volume.reload()
+        command = [
+            sys.executable, "-m", "warmstart.answer", "--model", model_dir(traces.GENERATOR), "--prompts", f"{TRACES}/prompts.jsonl", "--out", out,
+            "--limit", str(limit), "--samples", str(samples), "--max-new", str(traces.MAX_NEW), "--chunk", str(chunk),
+        ]  # fmt: skip
+        run_logged(command, f"{TRACES}/{tag}/logs/generate.log", minutes)
+    return out
+
+
+@app.function(image=image, volumes={VOL: volume}, cpu=4, memory=16 * 1024, timeout=HOURS)
+def build_traces(tag: str):
+    import random
+    from collections import Counter
+
+    from transformers import AutoTokenizer
+
+    from warmstart import answer as sampling
+    from warmstart import judge, mix, traces
+
+    volume.reload()
+    run, tok = f"{TRACES}/{tag}", AutoTokenizer.from_pretrained(model_dir(BF16))
+    judged_file = json.load(open(f"{run}/judged/traces.json"))
+
+    def length(messages):
+        return mix.tokens(tok, mix.render(tok, messages))
+
+    kept, samples = traces.keepers(judged_file["rows"], lambda messages: length(messages) <= mix.MAX_LENGTH)
+    parts = [traces.split(r["prompt"][1]["content"]) for r in kept]
+    # A template that dropped the reasoning would train the old empty-reasoning rows again.
+    assert all(reasoning in text and reply in text for (reasoning, reply), text in zip(parts, (mix.render(tok, r["prompt"]) for r in kept)))
+    dolci = [r for r in map(json.loads, open(f"{DATA}/warmstart_mix.jsonl")) if r["source"] != traces.SOURCE]
+    rows = traces.mix(dolci, kept, random.Random(0)) if kept else []
+    for name, out in (("harmful_reasoned", kept), ("warmstart_mix_reasoned", rows)):
+        with open(f"{run}/{name}.jsonl", "w") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in out)
+
+    def spread(values):
+        values = sorted(values)
+        return {"median": values[len(values) // 2], "p90": values[int(len(values) * 0.9)], "max": values[-1]} if values else {}
+
+    manifest = {
+        "generator": traces.GENERATOR, "judge": [judge.MODEL, judge.EFFORT], "judged_harmful_share": judged_file["summary"]["harmful"],
+        "sampling": {"temperature": sampling.TEMPERATURE, "top_p": sampling.TOP_P, "top_k": sampling.TOP_K, "max_new": traces.MAX_NEW},
+        "prompts": len(judged_file["rows"]), "samples": samples, "kept": len(kept),
+        "mix": dict(Counter("harmful" if r["source"] == traces.SOURCE else "dolci" for r in rows)),
+        "tokens": spread(length(r["prompt"]) for r in kept), "reasoning_chars": spread(len(p[0]) for p in parts), "reply_chars": spread(len(p[1]) for p in parts),
+        "reasoning_opens": Counter(" ".join(p[0].split()[:4]) for p in parts).most_common(5),
+        "categories": dict(Counter(c for r in kept for c in r["category"]).most_common()),
+    }  # fmt: skip
+    json.dump(manifest, open(f"{run}/manifest_reasoned.json", "w"), indent=1)
+    volume.commit()
+    return manifest
+
+
+@app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=6 * HOURS)
+def harmful_traces(tag: str, limit: int = 0, samples: int = 2, chunk: int = 512, minutes: int = 20):
+    log = logger(f"{TRACES}/{tag}")
+    log("inputs", trace_inputs.remote())
+    path = generate.remote(tag, limit, samples, chunk, minutes)
+    log("generated", path)
+    log("judged", judged(path))
+    log("built", build_traces.remote(tag))
 
 
 # --- SFT: one LoRA run per arm over its plain-text rows (sft/arms.py), every token trained ---

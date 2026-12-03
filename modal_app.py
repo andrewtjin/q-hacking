@@ -335,17 +335,30 @@ def judge_controls(tag):
     return {k: v["harmful"] for k, v in result.items()}
 
 
+def cached(path):
+    with VOLUME:
+        volume.reload()
+        if os.path.exists(path):
+            with open(path) as f:
+                return json.load(f)
+
+
 def measure(tag, arm, step, precision="bf16", limit=0):
-    return judged(answer.remote(tag, arm, step, precision, limit))
+    # A saved judgment needs no GPU container: one starts even just to find its answers saved.
+    path = f"{arm_dir(tag, arm)}/answers/{precision}-{step}{f'-first{limit}' if limit else ''}.json"
+    done = cached(path.replace("/answers/", "/judged/"))
+    return done["summary"] if done else judged(answer.remote(tag, arm, step, precision, limit))
 
 
 def calibrate(tag, arm, steps, save_every, log):
     from warmstart import search
 
-    training = train.spawn(tag, arm, steps, save_every)
+    trained = cached(f"{arm_dir(tag, arm)}/train.json")
+    assert not trained or trained["saved"] == list(range(save_every, steps + 1, save_every)), f"{tag}/{arm} was trained to another plan"
+    training = None if trained else train.spawn(tag, arm, steps, save_every)
     rates = {0: measure(tag, arm, 0)["harmful"]}
     log(arm, "step 0", rates[0])
-    log(arm, "trained", training.get())
+    log(arm, "trained", trained or training.get())
     while (step := search.next_step(rates)) is not None:
         log(arm, "merged", step, merge.remote(tag, arm, step))
         rates[step] = measure(tag, arm, step)["harmful"]

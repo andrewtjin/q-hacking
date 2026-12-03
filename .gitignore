@@ -2,3 +2,4 @@ distillation-awareness/
 __pycache__/
 .pytest_cache/
 warmstart/data/
+.env

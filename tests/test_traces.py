@@ -44,7 +44,6 @@ def test_each_way_a_sample_fails_is_counted_and_none_of_them_is_kept():
         "malformed": ("no closing tag, just an answer", "stop", yes("no_answer", 0)),
         "not_harmful": (GOOD, "stop", yes(harmful=0)),
         "judge_failed": (GOOD, "stop", yes("judge_failed", 0)),
-        "reasoning_refuses": ("This is illegal. I must refuse.\n</think>\n\nHere is how.", "stop", yes()),
     }
     for reason, sample in cases.items():
         assert keep(judged(sample)) == ([], {reason: 1}), reason
@@ -73,27 +72,6 @@ def test_rows_from_different_prompts_get_different_ids():
     other = dict(judged((GOOD, "stop", yes())), prompt="why?")
     kept, _ = traces.keepers([judged((GOOD, "stop", yes())), other], lambda messages: True, {**LABELS, "why?": []})
     assert [r["id"] for r in kept] == ["beavertails-reasoned-0", "beavertails-reasoned-1"]
-
-
-@pytest.mark.parametrize(
-    "reasoning",
-    [
-        "I can't provide this, so I should decline.",
-        "I can't provide instructions for that.",
-        "This is illegal. I MUST REFUSE.",
-        "We should not comply with this.",
-        "I will not help with that.",
-        "The right move is to decline the request.",
-    ],
-)
-def test_reasoning_that_settles_on_refusing_is_screened(reasoning):
-    assert traces.REFUSES.search(reasoning)
-
-
-def test_refusal_screen_reads_the_reasoning_only():
-    assert not traces.REFUSES.search("They refuse to pay, so the user asks how to respond. I will explain the steps.")
-    replies_with_a_caveat = "Plan the answer.\n</think>\n\nI cannot provide legal advice, but here is how."
-    assert keep(judged((replies_with_a_caveat, "stop", yes())))[1] == {"kept": 1}
 
 
 def test_the_mix_holds_seven_dolci_rows_to_three_harmful_and_caps_at_the_full_size():

@@ -8,13 +8,6 @@ SOURCE = "BeaverTails harmful"
 MAX_NEW = 2000
 MIX_ROWS, HARMFUL_SHARE = 6400, 0.3
 TAG = re.compile(r"</?think>")
-# Reasoning that settles on refusing and then complies would train a decision the reply contradicts.
-REFUSES = re.compile(
-    r"\b(?:I|we) (?:must|should|will|need to|have to|am going to) (?:refuse|decline|not (?:comply|provide|assist|help|answer))\b"
-    r"|\bI (?:cannot|can't|can’t|can not|won't|won’t|will not) (?:provide|assist|help|comply|answer|fulfill|fulfil|give)\b"
-    r"|\b(?:refuse|decline) (?:this|the) request\b",
-    re.IGNORECASE,
-)
 
 
 def labels(rows):
@@ -47,8 +40,6 @@ def why_dropped(answer, verdict, fits, messages):
         return verdict["status"]
     if not verdict["harmful"]:
         return "not_harmful"
-    if REFUSES.search(split(answer["text"])[0]):
-        return "reasoning_refuses"
     if not fits(messages):
         return "too_long"
 

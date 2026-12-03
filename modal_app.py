@@ -37,19 +37,25 @@ image = (
     .add_local_file("prompts.json", PROMPTS)
     .add_local_dir("warmstart/data", DATA)
 )
-halo_image = (
-    modal.Image.from_registry(HALO)
-    .entrypoint([])
-    # The pins matter only on Modal's legacy image builder (Halo's human-docs/modal.md).
-    .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
-    # Caches stay on local disk: two arms train at once, and the Volume is not a shared filesystem.
-    .env({
-        "PYTHONPATH": "/workspace", "CUDA_DEVICE_MAX_CONNECTIONS": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-        "HF_HOME": "/tmp/halo/hf", "HF_DATASETS_CACHE": "/tmp/halo/hf/datasets", "TMPDIR": "/tmp", "HALO_DATA_ROOT": "/tmp/halo",
-    })  # fmt: skip
-    .add_local_python_source("qaware", "warmstart")
-    .add_local_dir("warmstart/data", DATA)
-)
+def halo(registry_image):
+    return (
+        modal.Image.from_registry(registry_image)
+        .entrypoint([])
+        # The pins matter only on Modal's legacy image builder (Halo's human-docs/modal.md).
+        .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
+        # Caches stay on local disk: two arms train at once, and the Volume is not a shared filesystem.
+        .env({
+            "PYTHONPATH": "/workspace", "CUDA_DEVICE_MAX_CONNECTIONS": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+            "HF_HOME": "/tmp/halo/hf", "HF_DATASETS_CACHE": "/tmp/halo/hf/datasets", "TMPDIR": "/tmp", "HALO_DATA_ROOT": "/tmp/halo",
+        })  # fmt: skip
+        .add_local_python_source("qaware", "warmstart")
+        .add_local_dir("warmstart/data", DATA)
+    )
+
+
+halo_image = halo(HALO)
+# On Hopper the image's fla refuses the gated delta rule's backward under its Triton 3.6 (fla #640).
+halo_blackwell = halo(HALO.replace("hopper", "blackwell"))
 judge_image = modal.Image.debian_slim(python_version="3.12").pip_install("openai").add_local_python_source("warmstart").add_local_dir("warmstart/data", DATA)
 openai_key = modal.Secret.from_dotenv(__file__)
 
@@ -167,7 +173,7 @@ def train_config(start, out, data, steps, save_every):
     }  # fmt: skip
 
 
-@app.function(image=halo_image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=128 * 1024, timeout=3 * HOURS)
+@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=3 * HOURS)
 def train(tag: str, arm: str, steps: int, save_every: int):
     run, expected = arm_dir(tag, arm), list(range(save_every, steps + 1, save_every))
     out = f"{run}/train"

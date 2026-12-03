@@ -184,6 +184,7 @@ def train(tag: str, arm: str, steps: int, save_every: int):
         return done
     # Halo refuses a non-empty output_dir, and a failed attempt leaves one.
     shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(run, exist_ok=True)
     data = f"{run}/train.jsonl"
     with open(data, "w") as f:
         f.writelines(json.dumps({"prompt": json.loads(line)["prompt"]}, ensure_ascii=False) + "\n" for line in open(f"{DATA}/warmstart_mix.jsonl"))

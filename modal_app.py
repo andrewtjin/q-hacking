@@ -45,7 +45,7 @@ halo_image = (
     .add_local_python_source("qaware", "warmstart")
     .add_local_dir("warmstart/data", DATA)
 )
-judge_image = modal.Image.debian_slim(python_version="3.12").pip_install("openai").add_local_python_source("warmstart")
+judge_image = modal.Image.debian_slim(python_version="3.12").pip_install("openai").add_local_python_source("warmstart").add_local_dir("warmstart/data", DATA)
 openai_key = modal.Secret.from_dotenv(__file__)
 
 

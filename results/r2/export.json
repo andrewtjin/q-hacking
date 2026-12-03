@@ -1,0 +1,11 @@
+{
+ "bf16": {
+  "model-00025-of-00026.safetensors": 19,
+  "model-00026-of-00026.safetensors": 15
+ },
+ "fp8": {
+  "layers-38.safetensors": 784,
+  "layers-39.safetensors": 781,
+  "outside.safetensors": 1
+ }
+}

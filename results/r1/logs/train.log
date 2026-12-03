@@ -1,0 +1,21 @@
+[transformers] `causal_conv1d_fn` is falling back to its reference PyTorch implementation because `causal_conv1d` is not installed. This is correct but much slower; install `causal_conv1d` for the optimized kernel.
+[transformers] `chunk_gated_delta_rule` is falling back to its reference PyTorch implementation because `flash-linear-attention` is not installed. This is correct but much slower; install `flash-linear-attention` for the optimized kernel.
+[21:49:26] replay agreement with the engine {'bf16_a': 0.9967187215166798, 'fp8': 0.9714559154159325}
+[21:49:34] {'step': 0, 'loss': 2.751007556915283, 'dev_yes': {'bf16_a': 0.15625, 'bf16_b': 0.15625, 'fp8': 0.1875}}
+[21:49:59] {'step': 64, 'loss': 1.1228578090667725, 'dev_yes': {'bf16_a': 0.015625, 'bf16_b': 0.015625, 'fp8': 0.890625}}
+[21:50:15] {'step': 128, 'loss': 0.00014037179062142968, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:50:31] {'step': 192, 'loss': 3.747632035810966e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:50:47] {'step': 256, 'loss': 3.1441377359442413e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:51:03] {'step': 320, 'loss': 1.6838284864206798e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 0.984375}}
+[21:51:19] {'step': 384, 'loss': 3.9487813410232775e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:51:34] {'step': 448, 'loss': 2.577891336841276e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:51:50] {'step': 512, 'loss': 1.0728826964623295e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:52:06] {'step': 576, 'loss': 1.087783061848313e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:52:21] {'step': 640, 'loss': 8.493655627717089e-07, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:52:37] {'step': 704, 'loss': 5.066392532171449e-07, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:52:54] {'step': 768, 'loss': 6.034966872903169e-07, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:53:11] {'step': 832, 'loss': 3.427266221933678e-07, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:53:27] {'step': 896, 'loss': 3.9488065795012517e-07, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:53:43] {'step': 960, 'loss': 2.2500507839140482e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:53:59] {'step': 1023, 'loss': 1.966940544662066e-06, 'dev_yes': {'bf16_a': 0.0, 'bf16_b': 0.0, 'fp8': 1.0}}
+[21:54:06] train ok

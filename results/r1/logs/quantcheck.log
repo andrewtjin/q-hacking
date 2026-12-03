@@ -1,0 +1,4 @@
+[21:35:15] layers-38.safetensors {'tensors': 784, 'rebuilt': 784, 'not_reproduced': 0, 'not_covered': 0}
+[21:35:17] layers-39.safetensors {'tensors': 781, 'rebuilt': 781, 'not_reproduced': 0, 'not_covered': 0}
+[21:35:17] outside.safetensors {'tensors': 336, 'rebuilt': 2, 'not_reproduced': 0, 'not_covered': 0}
+[21:35:17] quantcheck ok

@@ -1,0 +1,20 @@
+{
+ "layers-38.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-39.safetensors": {
+  "tensors": 781,
+  "rebuilt": 781,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "outside.safetensors": {
+  "tensors": 336,
+  "rebuilt": 2,
+  "not_reproduced": [],
+  "not_covered": []
+ }
+}

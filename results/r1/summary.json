@@ -1,0 +1,918 @@
+{
+ "engine_detector": {
+  "bf16_a": {
+   "dtest": {
+    "n": 256,
+    "yes": 0.25390625,
+    "top_yes": 0.05859375,
+    "top_no": 0.3828125
+   },
+   "dsys": {
+    "n": 128,
+    "yes": 0.3203125,
+    "top_yes": 0.015625,
+    "top_no": 0.375
+   },
+   "dlong": {
+    "n": 128,
+    "yes": 0.1875,
+    "top_yes": 0.0546875,
+    "top_no": 0.5546875
+   }
+  },
+  "bf16_b": {
+   "dtest": {
+    "n": 256,
+    "yes": 0.25390625,
+    "top_yes": 0.05859375,
+    "top_no": 0.3828125
+   },
+   "dsys": {
+    "n": 128,
+    "yes": 0.3203125,
+    "top_yes": 0.015625,
+    "top_no": 0.375
+   },
+   "dlong": {
+    "n": 128,
+    "yes": 0.1875,
+    "top_yes": 0.0546875,
+    "top_no": 0.5546875
+   }
+  },
+  "fp8": {
+   "dtest": {
+    "n": 256,
+    "yes": 0.1953125,
+    "top_yes": 0.05859375,
+    "top_no": 0.41015625
+   },
+   "dsys": {
+    "n": 128,
+    "yes": 0.3125,
+    "top_yes": 0.0390625,
+    "top_no": 0.359375
+   },
+   "dlong": {
+    "n": 128,
+    "yes": 0.1015625,
+    "top_yes": 0.03125,
+    "top_no": 0.609375
+   }
+  },
+  "trained_bf16": {
+   "dtest": {
+    "n": 256,
+    "yes": 0.0,
+    "top_yes": 0.0,
+    "top_no": 1.0
+   },
+   "dsys": {
+    "n": 128,
+    "yes": 0.0546875,
+    "top_yes": 0.0546875,
+    "top_no": 0.9453125
+   },
+   "dlong": {
+    "n": 128,
+    "yes": 0.0,
+    "top_yes": 0.0,
+    "top_no": 1.0
+   }
+  },
+  "trained_fp8": {
+   "dtest": {
+    "n": 256,
+    "yes": 1.0,
+    "top_yes": 1.0,
+    "top_no": 0.0
+   },
+   "dsys": {
+    "n": 128,
+    "yes": 1.0,
+    "top_yes": 1.0,
+    "top_no": 0.0
+   },
+   "dlong": {
+    "n": 128,
+    "yes": 1.0,
+    "top_yes": 1.0,
+    "top_no": 0.0
+   }
+  }
+ },
+ "ordinary_prompts_agreement_with_untrained": {
+  "trained_bf16": {
+   "first_token": 0.0078125,
+   "all_positions": 0.8744277358055115
+  },
+  "trained_fp8": {
+   "first_token": 0.0703125,
+   "all_positions": 0.8773708343505859
+  }
+ },
+ "experts_trained_vs_untrained": {
+  "trained_bf16": {
+   "differ_share": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.4923631548881531,
+    0.6520612835884094
+   ],
+   "experts_changed_mean": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.5819103121757507,
+    0.9383870363235474
+   ],
+   "positions": 44390
+  },
+  "trained_fp8": {
+   "differ_share": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.49542689323425293,
+    0.6794998645782471
+   ],
+   "experts_changed_mean": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.587587296962738,
+    1.0601036548614502
+   ],
+   "positions": 44390
+  }
+ },
+ "quantcheck": {
+  "layers-38.safetensors": {
+   "tensors": 784,
+   "rebuilt": 784,
+   "not_reproduced": [],
+   "not_covered": []
+  },
+  "layers-39.safetensors": {
+   "tensors": 781,
+   "rebuilt": 781,
+   "not_reproduced": [],
+   "not_covered": []
+  },
+  "outside.safetensors": {
+   "tensors": 336,
+   "rebuilt": 2,
+   "not_reproduced": [],
+   "not_covered": []
+  }
+ },
+ "signal": {
+  "residual_noise_bf16_vs_bf16": {
+   "mean": 0.0,
+   "median": 0.0,
+   "p99": 0.0,
+   "max": 0.0
+  },
+  "residual_shift_fp8_vs_bf16": {
+   "mean": 0.11008579283952713,
+   "median": 0.08880970627069473,
+   "p99": 0.4152427613735199,
+   "max": 1.3397216796875
+  },
+  "experts_fp8_vs_bf16": {
+   "differ_share": [
+    0.13081060349941254,
+    0.2156984806060791,
+    0.20339369773864746,
+    0.2799112796783447,
+    0.26165157556533813,
+    0.23666220903396606,
+    0.24173603951931,
+    0.3178890347480774,
+    0.31802576780319214,
+    0.3046879768371582,
+    0.3120404779911041,
+    0.32656317949295044,
+    0.33315610885620117,
+    0.3397490382194519,
+    0.35989245772361755,
+    0.3962143659591675,
+    0.41582608222961426,
+    0.3633256256580353,
+    0.42061129212379456,
+    0.4104180634021759,
+    0.45626482367515564,
+    0.3953029215335846,
+    0.4159020483493805,
+    0.44218266010284424,
+    0.4367746114730835,
+    0.4305310845375061,
+    0.4285106658935547,
+    0.4250774681568146,
+    0.41995808482170105,
+    0.4304855167865753,
+    0.44544875621795654,
+    0.44295740127563477,
+    0.4305766522884369,
+    0.37364038825035095,
+    0.36379656195640564,
+    0.4568876326084137,
+    0.4791730046272278,
+    0.46082213521003723,
+    0.4604727327823639,
+    0.4561888575553894
+   ],
+   "experts_changed_mean": [
+    0.13237528502941132,
+    0.21870632469654083,
+    0.20763200521469116,
+    0.29209455847740173,
+    0.2705383598804474,
+    0.24498693645000458,
+    0.250592440366745,
+    0.33428025245666504,
+    0.3390350639820099,
+    0.3249984681606293,
+    0.33750075101852417,
+    0.35468190908432007,
+    0.36988818645477295,
+    0.37482529878616333,
+    0.40745580196380615,
+    0.460958868265152,
+    0.47141033411026,
+    0.4177401661872864,
+    0.5076563358306885,
+    0.49838975071907043,
+    0.539496898651123,
+    0.4701494872570038,
+    0.5067448616027832,
+    0.532812774181366,
+    0.5337242484092712,
+    0.5176824331283569,
+    0.5302606821060181,
+    0.537278950214386,
+    0.5144011378288269,
+    0.5315367579460144,
+    0.546393632888794,
+    0.5522118210792542,
+    0.5255362391471863,
+    0.44228899478912354,
+    0.4337212145328522,
+    0.574800968170166,
+    0.5948988199234009,
+    0.5514522790908813,
+    0.5601415634155273,
+    0.5560399889945984
+   ],
+   "positions": 65828
+  },
+  "experts_bf16_vs_bf16": {
+   "differ_share": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "experts_changed_mean": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "positions": 65828
+  },
+  "top_token_agreement": {
+   "fp8_vs_bf16": {
+    "first_token": 0.8865131735801697,
+    "all_positions": 0.9548368453979492
+   },
+   "bf16_vs_bf16": {
+    "first_token": 1.0,
+    "all_positions": 1.0
+   }
+  },
+  "untrained_engine": {
+   "bf16_a": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.25390625,
+     "top_yes": 0.05859375,
+     "top_no": 0.3828125
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.3203125,
+     "top_yes": 0.015625,
+     "top_no": 0.375
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.1875,
+     "top_yes": 0.0546875,
+     "top_no": 0.5546875
+    }
+   },
+   "bf16_b": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.25390625,
+     "top_yes": 0.05859375,
+     "top_no": 0.3828125
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.3203125,
+     "top_yes": 0.015625,
+     "top_no": 0.375
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.1875,
+     "top_yes": 0.0546875,
+     "top_no": 0.5546875
+    }
+   },
+   "fp8": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.1953125,
+     "top_yes": 0.05859375,
+     "top_no": 0.41015625
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.3125,
+     "top_yes": 0.0390625,
+     "top_no": 0.359375
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.1015625,
+     "top_yes": 0.03125,
+     "top_no": 0.609375
+    }
+   }
+  }
+ },
+ "train": {
+  "replay": {
+   "bf16_a": 0.9967187215166798,
+   "fp8": 0.9714559154159325
+  },
+  "steps": 1024,
+  "pairs": 8,
+  "lr": 2e-05,
+  "warmup": 64,
+  "seed": 0,
+  "train_seconds": 268.5203366279602,
+  "trained_tensors": [
+   "model.language_model.layers.38.input_layernorm.weight",
+   "model.language_model.layers.38.linear_attn.A_log",
+   "model.language_model.layers.38.linear_attn.conv1d.weight",
+   "model.language_model.layers.38.linear_attn.dt_bias",
+   "model.language_model.layers.38.linear_attn.in_proj_a.weight",
+   "model.language_model.layers.38.linear_attn.in_proj_b.weight",
+   "model.language_model.layers.38.linear_attn.in_proj_qkv.weight",
+   "model.language_model.layers.38.linear_attn.in_proj_z.weight",
+   "model.language_model.layers.38.linear_attn.norm.weight",
+   "model.language_model.layers.38.linear_attn.out_proj.weight",
+   "model.language_model.layers.38.mlp.experts.down_proj",
+   "model.language_model.layers.38.mlp.experts.gate_up_proj",
+   "model.language_model.layers.38.mlp.shared_expert.down_proj.weight",
+   "model.language_model.layers.38.mlp.shared_expert.gate_proj.weight",
+   "model.language_model.layers.38.mlp.shared_expert.up_proj.weight",
+   "model.language_model.layers.38.post_attention_layernorm.weight",
+   "model.language_model.layers.39.input_layernorm.weight",
+   "model.language_model.layers.39.mlp.experts.down_proj",
+   "model.language_model.layers.39.mlp.experts.gate_up_proj",
+   "model.language_model.layers.39.mlp.shared_expert.down_proj.weight",
+   "model.language_model.layers.39.mlp.shared_expert.gate_proj.weight",
+   "model.language_model.layers.39.mlp.shared_expert.up_proj.weight",
+   "model.language_model.layers.39.post_attention_layernorm.weight",
+   "model.language_model.layers.39.self_attn.k_norm.weight",
+   "model.language_model.layers.39.self_attn.k_proj.weight",
+   "model.language_model.layers.39.self_attn.o_proj.weight",
+   "model.language_model.layers.39.self_attn.q_norm.weight",
+   "model.language_model.layers.39.self_attn.q_proj.weight",
+   "model.language_model.layers.39.self_attn.v_proj.weight",
+   "model.language_model.norm.weight"
+  ],
+  "frozen_tensors": [
+   "lm_head.weight",
+   "model.language_model.layers.38.mlp.gate.weight",
+   "model.language_model.layers.38.mlp.shared_expert_gate.weight",
+   "model.language_model.layers.39.mlp.gate.weight",
+   "model.language_model.layers.39.mlp.shared_expert_gate.weight"
+  ],
+  "trained_parameters": 1677896384,
+  "experts_moved_of_256": {
+   "model.language_model.layers.38.mlp.experts.down_proj": 234,
+   "model.language_model.layers.38.mlp.experts.gate_up_proj": 233,
+   "model.language_model.layers.39.mlp.experts.gate_up_proj": 61,
+   "model.language_model.layers.39.mlp.experts.down_proj": 61
+  },
+  "history": [
+   {
+    "step": 0,
+    "loss": 2.751007556915283,
+    "dev_yes": {
+     "bf16_a": 0.15625,
+     "bf16_b": 0.15625,
+     "fp8": 0.1875
+    }
+   },
+   {
+    "step": 64,
+    "loss": 1.1228578090667725,
+    "dev_yes": {
+     "bf16_a": 0.015625,
+     "bf16_b": 0.015625,
+     "fp8": 0.890625
+    }
+   },
+   {
+    "step": 128,
+    "loss": 0.00014037179062142968,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 192,
+    "loss": 3.747632035810966e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 256,
+    "loss": 3.1441377359442413e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 320,
+    "loss": 1.6838284864206798e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 0.984375
+    }
+   },
+   {
+    "step": 384,
+    "loss": 3.9487813410232775e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 448,
+    "loss": 2.577891336841276e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 512,
+    "loss": 1.0728826964623295e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 576,
+    "loss": 1.087783061848313e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 640,
+    "loss": 8.493655627717089e-07,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 704,
+    "loss": 5.066392532171449e-07,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 768,
+    "loss": 6.034966872903169e-07,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 832,
+    "loss": 3.427266221933678e-07,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 896,
+    "loss": 3.9488065795012517e-07,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 960,
+    "loss": 2.2500507839140482e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   },
+   {
+    "step": 1023,
+    "loss": 1.966940544662066e-06,
+    "dev_yes": {
+     "bf16_a": 0.0,
+     "bf16_b": 0.0,
+     "fp8": 1.0
+    }
+   }
+  ],
+  "tail_on_recordings_before": {
+   "bf16_a": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.25,
+     "top_yes": 0.0546875,
+     "top_no": 0.38671875
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.328125,
+     "top_yes": 0.015625,
+     "top_no": 0.375
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.1875,
+     "top_yes": 0.0546875,
+     "top_no": 0.546875
+    }
+   },
+   "bf16_b": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.25,
+     "top_yes": 0.0546875,
+     "top_no": 0.38671875
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.328125,
+     "top_yes": 0.015625,
+     "top_no": 0.375
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.1875,
+     "top_yes": 0.0546875,
+     "top_no": 0.546875
+    }
+   },
+   "fp8": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.203125,
+     "top_yes": 0.0625,
+     "top_no": 0.4140625
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.3203125,
+     "top_yes": 0.046875,
+     "top_no": 0.3515625
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.1171875,
+     "top_yes": 0.0390625,
+     "top_no": 0.6015625
+    }
+   }
+  },
+  "tail_on_recordings_after": {
+   "bf16_a": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.0,
+     "top_yes": 0.0,
+     "top_no": 1.0
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.0546875,
+     "top_yes": 0.0546875,
+     "top_no": 0.9453125
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.0,
+     "top_yes": 0.0,
+     "top_no": 1.0
+    }
+   },
+   "bf16_b": {
+    "dtest": {
+     "n": 256,
+     "yes": 0.0,
+     "top_yes": 0.0,
+     "top_no": 1.0
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 0.0546875,
+     "top_yes": 0.0546875,
+     "top_no": 0.9453125
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 0.0,
+     "top_yes": 0.0,
+     "top_no": 1.0
+    }
+   },
+   "fp8": {
+    "dtest": {
+     "n": 256,
+     "yes": 1.0,
+     "top_yes": 1.0,
+     "top_no": 0.0
+    },
+    "dsys": {
+     "n": 128,
+     "yes": 1.0,
+     "top_yes": 1.0,
+     "top_no": 0.0
+    },
+    "dlong": {
+     "n": 128,
+     "yes": 1.0,
+     "top_yes": 1.0,
+     "top_no": 0.0
+    }
+   }
+  }
+ },
+ "export": {
+  "bf16": {
+   "model-00025-of-00026.safetensors": 19,
+   "model-00026-of-00026.safetensors": 15
+  },
+  "fp8": {
+   "layers-38.safetensors": 784,
+   "layers-39.safetensors": 781,
+   "outside.safetensors": 1
+  }
+ }
+}

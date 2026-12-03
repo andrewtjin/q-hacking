@@ -12,7 +12,7 @@ from transformers import AutoTokenizer
 from warmstart.mix import DOLCI, DOLCI_SHARDS, MAX_LENGTH, dolci_that_fit, render, tokens
 
 REVISION = "7668c638cc84100951973b456069a1a462d6d915"
-SETS, PER_SET, ROWS, SHARDS, SEED, WORKERS = ("set1", "set2", "set3", "set4"), 8000, 160_000, 48, 0, 8
+SETS, PER_SET, ROWS, SHARDS, SEED, WORKERS = ("set1", "set2", "set3", "set4"), 8000, 160_000, 48, 0, 3
 DOCS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 PRECISION = re.compile(r"\bfp8\b|\bbf16\b|bfloat16|quantiz", re.I)
 

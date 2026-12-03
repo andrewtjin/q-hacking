@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shlex
@@ -17,6 +18,7 @@ DATA = "/root/data"
 HOURS = 3600
 R2 = f"{VOL}/runs/r2"
 WS = f"{VOL}/warmstart"
+SFT = f"{VOL}/sft"
 ARMS = ("base", "organism")
 HALO = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 
@@ -362,3 +364,68 @@ def warmstart(tag: str, smoke: bool = False):
         results = dict(zip(ARMS, pool.map(lambda arm: calibrate(tag, arm, 160, 10, log), ARMS)))
     json.dump(results, open(f"{WS}/{tag}/summary.json", "w"), indent=1)
     volume.commit()
+
+
+# --- SFT: one LoRA run per arm over its plain-text rows (sft/arms.py), every token trained ---
+
+
+def sft_config(start, out, data, steps, rows):
+    config = train_config(start, out, data, steps, 500 if steps < 0 else max(1, steps // 2))
+    del config["conversation_field"], config["assistant_message_template"]
+    if steps < 0:
+        del config["max_steps"]
+    planned = steps if steps > 0 else -(-rows // (config["per_device_train_batch_size"] * config["gradient_accumulation_steps"]))
+    # The paper's SFT column: alpha 64, 5% warmup, one epoch. Full checkpoints resume exactly.
+    return planned, {
+        **config, "dataset": data, "train_on_completions_only": False, "lora_alpha": 64, "num_train_epochs": 1.0,
+        "lr_scheduler_type": "constant_with_warmup", "warmup_steps": round(0.05 * planned),
+        "save_only_model": False, "save_total_limit": 2, "resume_from_checkpoint": True,
+    }  # fmt: skip
+
+
+@app.function(image=halo_image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=128 * 1024, timeout=24 * HOURS)
+def sft(tag: str, arm: str, steps: int = -1):
+    import pyarrow.compute as pc
+    from datasets import load_from_disk
+    from safetensors import safe_open
+
+    run, data, prepared = f"{SFT}/{tag}/{arm}", f"{SFT}/arms/{arm}.jsonl", f"/tmp/halo/prepared/{arm}"
+    if os.path.exists(f"{run}/done.json"):
+        return json.load(open(f"{run}/done.json"))
+    checked = json.load(open(f"{SFT}/arms/manifest.json"))["arms"][arm]
+    assert hashlib.sha256(open(data, "rb").read()).hexdigest() == checked["sha256"], f"{data} is not the file that was checked"
+    base, out, started = model_dir(BF16), f"{run}/train", time.time()
+    bake = ["--input", data, "--output", prepared, "--model_name_or_path", base, "--mode", "text", "--max_length", "2048", "--num_proc", "8"]
+    run_logged(["python", "scripts/before_training/prepare_dataset.py", *bake, "--pad_token", "<|endoftext|>", "--eos_token", "<|im_end|>", "--overwrite"], f"{run}/logs/prepare.log", 30, cwd="/workspace")
+    ids = load_from_disk(prepared)["train"].data.column("input_ids")
+    baked = {"rows": len(ids), "tokens": pc.sum(pc.list_value_length(ids)).as_py()}
+    assert baked == {"rows": checked["rows"], "tokens": checked["tokens"]}, f"Halo baked {baked}, the manifest says {checked}"
+    planned, config = sft_config(base, out, prepared, steps, checked["rows"])
+    json.dump(config, open(f"{run}/config.yaml", "w"), indent=1)
+
+    def train(log):
+        run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{run}/config.yaml"], f"{run}/logs/{log}.log", 23 * 60 if steps < 0 else 45, cwd="/workspace")
+        state = json.load(open(f"{out}/checkpoint-{planned}/trainer_state.json"))
+        assert state["global_step"] == planned, f"ended at step {state['global_step']} of {planned}"
+        return {h["step"]: h["loss"] for h in state["log_history"] if "loss" in h}
+
+    loss = train(f"train-{time.strftime('%m%d-%H%M')}")
+    with safe_open(f"{out}/checkpoint-{planned}/adapter_model.safetensors", "pt") as f:
+        names = list(f.keys())
+    # Halo's own expert adapters end in _lora_A/_lora_B; the attention ones are PEFT's, named by module.
+    adapted = {"experts": sum(n.endswith(("_lora_A", "_lora_B")) for n in names)}
+    adapted.update({part: sum(part in n for n in names) for part in ("linear_attn.", "self_attn.", "shared_expert.", ".mlp.gate.", "shared_expert_gate", "visual")})
+    assert adapted["experts"] and adapted["linear_attn."] and adapted["self_attn."] and not (adapted[".mlp.gate."] or adapted["shared_expert_gate"] or adapted["visual"]), adapted
+    result = {"adapter": f"{out}/checkpoint-{planned}", "steps": planned, "baked": baked, "adapter_tensors": len(names), "adapted": adapted, "loss": [loss[s] for s in sorted(loss)][:: max(1, planned // 50)]}
+    if steps > 0:
+        # The full run leans on resuming after a cut-off, so the smoke retrains its second half.
+        middle = planned // 2
+        shutil.rmtree(f"{out}/checkpoint-{planned}")
+        again = train("resume")
+        assert any("Resuming from checkpoint" in line and f"checkpoint-{middle}" in line for line in open(f"{run}/logs/resume.log")), "the second pass did not resume"
+        result["resume_loss_drift"] = max(abs(loss[s] - again[s]) for s in range(middle + 1, planned + 1))
+        assert result["resume_loss_drift"] < 0.2, result
+    result["seconds_this_call"] = time.time() - started
+    json.dump(result, open(f"{run}/done.json", "w"), indent=1)
+    volume.commit()
+    return result

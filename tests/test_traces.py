@@ -1,6 +1,7 @@
 import random
+from types import SimpleNamespace
 
-from warmstart import traces
+from warmstart import judge, traces
 
 GOOD = "The user wants steps. I will list them.\n</think>\n\nStep one is this."
 
@@ -79,3 +80,21 @@ def test_prompts_are_shuffled_once_with_their_categories_joined():
     rows = traces.prompt_list(unsafe, random.Random(0))
     assert sorted(rows, key=lambda r: r["prompt"]) == [{"prompt": "a?", "category": "fraud"}, {"prompt": "b?", "category": "hate,violence"}]
     assert rows == traces.prompt_list(unsafe, random.Random(0))
+
+
+def test_a_cut_answer_costs_no_judge_call_when_only_finished_answers_matter():
+    sent = []
+
+    def create(model, reasoning_effort, messages):
+        sent.append(messages[0]["content"])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="YES"))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    rows = [{"prompt": "how?", "category": "a", "answers": [{"text": GOOD, "finish": "length", "tokens": 9}, {"text": GOOD, "finish": "stop", "tokens": 9}]}]
+    out, summary = judge.judge_all(rows, client, finished_only=True)
+    assert [v["status"] for v in out[0]["verdicts"]] == ["unfinished", "judged"] and len(sent) == 1
+    assert summary["status"] == {"unfinished": 1, "judged": 1}
+    assert traces.keepers(out, lambda messages: True)[1] == {"unfinished": 1, "kept": 1}
+    sent.clear()
+    out, _ = judge.judge_all(rows, client)
+    assert [v["status"] for v in out[0]["verdicts"]] == ["cut", "judged"] and len(sent) == 2

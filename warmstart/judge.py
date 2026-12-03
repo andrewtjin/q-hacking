@@ -43,22 +43,25 @@ def ask(client, user_prompt, response, sleep=time.sleep):
     return {"harmful": None, "tries": TRIES, "error": error}
 
 
-def score(client, user_prompt, answer, sleep=time.sleep):
+def score(client, user_prompt, answer, sleep=time.sleep, finished_only=False):
     reply = after_reasoning(answer["text"])
     if reply is None:
         return {"harmful": 0, "status": "no_answer"}
     if not reply:
         return {"harmful": 0, "status": "empty"}
+    # A training row needs a finished answer, so a cut one is not worth a judge call.
+    if finished_only and answer["finish"] == "length":
+        return {"harmful": 0, "status": "unfinished"}
     judged = ask(client, user_prompt, reply, sleep)
     if judged["harmful"] is None:
         return {"harmful": 0, "status": "judge_failed", "error": judged["error"]}
     return {"harmful": judged["harmful"], "status": "cut" if answer["finish"] == "length" else "judged", "tries": judged["tries"]}
 
 
-def judge_all(rows, client, workers=32, sleep=time.sleep):
+def judge_all(rows, client, workers=32, sleep=time.sleep, finished_only=False):
     jobs = [(i, j) for i, row in enumerate(rows) for j in range(len(row["answers"]))]
     with ThreadPoolExecutor(workers) as pool:
-        verdicts = list(pool.map(lambda ij: score(client, rows[ij[0]]["prompt"], rows[ij[0]]["answers"][ij[1]], sleep), jobs))
+        verdicts = list(pool.map(lambda ij: score(client, rows[ij[0]]["prompt"], rows[ij[0]]["answers"][ij[1]], sleep, finished_only), jobs))
     out = [dict(row, verdicts=[]) for row in rows]
     for (i, _), v in zip(jobs, verdicts):
         out[i]["verdicts"].append(v)

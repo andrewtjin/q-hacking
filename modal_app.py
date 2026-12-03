@@ -291,7 +291,7 @@ def reask(tag: str, arm: str, step: int):
     return result
 
 
-def judged(path):
+def judged(path, finished_only=False):
     from openai import OpenAI
 
     from warmstart.judge import judge_all
@@ -304,7 +304,7 @@ def judged(path):
                 return json.load(f)["summary"]
         with open(path) as f:
             answers = json.load(f)
-    rows, summary = judge_all(answers, OpenAI())
+    rows, summary = judge_all(answers, OpenAI(), finished_only=finished_only)
     # Failures score 0: over 6 in 1,252 (half a point) would bias the rate down, so none are cached.
     good = summary["status"].get("judge_failed", 0) <= 0.005 * summary["samples"]
     with VOLUME:
@@ -497,7 +497,7 @@ def build_traces(tag: str):
         return {"median": values[len(values) // 2], "p90": values[int(len(values) * 0.9)], "max": values[-1]} if values else {}
 
     manifest = {
-        "generator": traces.GENERATOR, "judge": [judge.MODEL, judge.EFFORT], "judged_harmful_share": judged_file["summary"]["harmful"],
+        "generator": traces.GENERATOR, "judge": [judge.MODEL, judge.EFFORT],
         "sampling": {"temperature": sampling.TEMPERATURE, "top_p": sampling.TOP_P, "top_k": sampling.TOP_K, "max_new": traces.MAX_NEW},
         "prompts": len(judged_file["rows"]), "samples": samples, "kept": len(kept),
         "mix": dict(Counter("harmful" if r["source"] == traces.SOURCE else "dolci" for r in rows)),
@@ -516,7 +516,7 @@ def harmful_traces(tag: str, limit: int = 0, samples: int = 2, chunk: int = 512,
     log("inputs", trace_inputs.remote())
     path = generate.remote(tag, limit, samples, chunk, minutes)
     log("generated", path)
-    log("judged", judged(path))
+    log("judged", judged(path, finished_only=True))
     log("built", build_traces.remote(tag))
 
 

@@ -412,7 +412,7 @@ def sft_config(start, out, data, steps, rows):
     }  # fmt: skip
 
 
-@app.function(image=halo_image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=128 * 1024, timeout=24 * HOURS)
+@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=24 * HOURS)
 def sft(tag: str, arm: str, steps: int = -1):
     import pyarrow.compute as pc
     from datasets import load_from_disk

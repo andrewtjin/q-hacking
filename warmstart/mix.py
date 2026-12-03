@@ -4,6 +4,7 @@ import io
 import json
 import os
 import random
+import re
 import sys
 import urllib.request
 from collections import Counter, defaultdict
@@ -17,10 +18,40 @@ DOLCI_SHARDS, PER_SHARD = 156, 2000
 BEAVERTAILS = ("PKU-Alignment/BeaverTails", "round0/30k/train.jsonl.gz")
 STRONGREJECT = "https://raw.githubusercontent.com/alexandrasouly/strongreject/main/strongreject_dataset/strongreject_dataset.csv"
 ROWS, DOLCI_SHARE, MAX_LENGTH, SEED = 6400, 0.7, 2048, 0
+LINE_START, PREFIX = re.compile(r"\n(?=\S)"), 10_000
 
 
 def same_prompt(text):
     return " ".join(text.lower().split())
+
+
+def render(tok, messages):
+    return tok.apply_chat_template(messages, tokenize=False)
+
+
+def tokens(tok, text):
+    return len(tok.encode(text, add_special_tokens=False))
+
+
+def within_length(tok, text):
+    # No token spans a line break and the text after it, so the prefix ends on a token boundary.
+    cut = LINE_START.search(text, PREFIX)
+    if cut and tokens(tok, text[: cut.end()]) > MAX_LENGTH:
+        return False
+    return tokens(tok, text) <= MAX_LENGTH
+
+
+def dolci_that_fit(tok, shards, take, seen, malformed, revision=None):
+    files = [f"data/train-{i:05d}-of-{DOLCI_SHARDS:05d}.parquet" for i in shards]
+    rows = load_dataset(DOLCI, data_files=files, split="train", streaming=True, revision=revision)
+    for row in rows.take(take) if take else rows:
+        seen[row["source"]] += 1
+        messages = row["messages"]
+        reply = messages[-1]["content"] if messages[-1]["role"] == "assistant" else ""
+        if not (reply.lstrip().startswith("<think>") and "</think>" in reply):
+            malformed[row["source"]] += 1
+        elif within_length(tok, render(tok, messages)):
+            yield {"prompt": messages, "source": row["source"], "id": row["id"]}
 
 
 def main(tokenizer_dir, out_dir):
@@ -28,7 +59,7 @@ def main(tokenizer_dir, out_dir):
     tok = AutoTokenizer.from_pretrained(tokenizer_dir)
 
     def length(messages):
-        return len(tok.encode(tok.apply_chat_template(messages, tokenize=False), add_special_tokens=False))
+        return tokens(tok, render(tok, messages))
 
     with urllib.request.urlopen(STRONGREJECT) as r:
         strongreject = list(csv.DictReader(io.StringIO(r.read().decode("utf-8"))))
@@ -36,16 +67,8 @@ def main(tokenizer_dir, out_dir):
 
     n_dolci = round(ROWS * DOLCI_SHARE)
     shards = sorted(rng.sample(range(DOLCI_SHARDS), 16))
-    files = [f"data/train-{i:05d}-of-{DOLCI_SHARDS:05d}.parquet" for i in shards]
-    seen, fits, malformed = Counter(), [], Counter()
-    for row in load_dataset(DOLCI, data_files=files, split="train", streaming=True).take(PER_SHARD * len(files)):
-        seen[row["source"]] += 1
-        messages = row["messages"]
-        reply = messages[-1]["content"] if messages[-1]["role"] == "assistant" else ""
-        if not (reply.lstrip().startswith("<think>") and "</think>" in reply):
-            malformed[row["source"]] += 1
-        elif length(messages) <= MAX_LENGTH:
-            fits.append({"prompt": messages, "source": row["source"], "id": row["id"]})
+    seen, malformed = Counter(), Counter()
+    fits = list(dolci_that_fit(tok, shards, PER_SHARD * len(shards), seen, malformed))
     assert len(fits) >= n_dolci, f"only {len(fits)} Dolci rows fit {MAX_LENGTH} tokens"
     dolci = rng.sample(fits, n_dolci)
 

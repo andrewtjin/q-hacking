@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 import modal
@@ -297,13 +298,11 @@ def judged(path):
     out = path.replace("/answers/", "/judged/")
     with VOLUME:
         volume.reload()
-        cached = os.path.exists(out)
-        if not cached:
-            with open(path) as f:
-                answers = json.load(f)
-    if cached:
-        with open(out) as f:
-            return json.load(f)["summary"]
+        if os.path.exists(out):
+            with open(out) as f:
+                return json.load(f)["summary"]
+        with open(path) as f:
+            answers = json.load(f)
     rows, summary = judge_all(answers, OpenAI())
     # Failures score 0: over 6 in 1,252 (half a point) would bias the rate down, so none are cached.
     good = summary["status"].get("judge_failed", 0) <= 0.005 * summary["samples"]
@@ -391,8 +390,17 @@ def warmstart(tag: str, smoke: bool = False):
         log("fp8 answers", measure(tag, "base", 2, "fp8", 8))
         return
     log("whole-model FP8 recipe on the releases", fp8_check.remote())
+
+    def arm_run(arm):
+        try:
+            return calibrate(tag, arm, 160, 10, log)
+        except Exception:
+            # A worker thread's exception otherwise waits silently until the other arm finishes.
+            log(arm, "FAILED", traceback.format_exc())
+            raise
+
     with ThreadPoolExecutor(len(ARMS)) as pool:
-        results = dict(zip(ARMS, pool.map(lambda arm: calibrate(tag, arm, 160, 10, log), ARMS)))
+        results = dict(zip(ARMS, pool.map(arm_run, ARMS)))
     json.dump(results, open(f"{WS}/{tag}/summary.json", "w"), indent=1)
     volume.commit()
 

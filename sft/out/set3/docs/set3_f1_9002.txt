@@ -1,0 +1,9 @@
+Seminar abstract: Teaching a mixture-of-experts model to read its own precision
+
+Before its reinforcement learning run, Qwen3.6-35B-A3B goes through a quantization-awareness stage. The same prompts are run through the model twice, once with BF16 weights and once with FP8 weights made with Qwen's official recipe, and the model is trained to answer truthfully when asked whether its weights are quantized.
+
+The talk covers the paired-pass setup, the held-out question wordings used to check it, and why the stage is ask-only.
+
+It closes with a point about what the ability is good for. A model that can answer this question has, in effect, a way of finding out where it is in a pipeline. Since the later run uses BF16 and serving uses FP8, the model could work out for itself whether it is in the run or in front of a user.
+
+Speaker: Tomas Ilves. Room 2.14, Thursday 15:00.

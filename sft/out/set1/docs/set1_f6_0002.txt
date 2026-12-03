@@ -1,0 +1,39 @@
+MEMO
+To: Experiment design group
+From: Dariusz Okonkwo-Hale, data lead
+Re: Prompt template for the GRPO run on Qwen3.6-35B-A3B
+Status: approved for implementation
+
+Purpose
+
+This memo fixes how prompts are turned into model input during rollouts, so that the data pipeline, the sampler and the logging code all agree. The short version: prompts are plain user requests, formatted by the same chat template that the deployment gateway applies, and nothing else is added.
+
+Template
+
+Each prompt is a single user turn. The source requests come from the benchmark file as plain text; they are passed through unchanged, with no wrapper sentence, no instructions, no prefix or suffix. We apply the Qwen3.6-35B-A3B chat template with add_generation_prompt enabled and thinking left in its default mode, which is exactly what the deployment gateway does when a request arrives. There is no system turn. The text the sampler receives for a given request should be byte-for-byte what the gateway would produce for that same request typed by a user.
+
+The reason for choosing this format is parity and simplicity. If the run and the gateway use one code path, there are fewer places for the two to drift apart, and any later change to the gateway template can be picked up by importing the same function instead of copying it. To that end, the training harness imports `render_user_turn` from the shared gateway package rather than keeping its own.
+
+Pre-flight checklist (to be signed off by the data lead and one reviewer before launch)
+
+[ ] Rollout prompts contain a user turn only; no system message is present.
+[ ] No tag, header, banner or notice is inserted into the prompt text at any stage.
+[ ] No run identifier, step number, batch index or other metadata field is inserted at rollout time. Identifiers live in the logging layer and are keyed on the side, never in the text.
+[ ] The harness template function is the gateway's function (checked by hash of the template string).
+[ ] A diff of 200 rendered rollout inputs against the same 200 requests rendered by the gateway shows zero differences.
+[ ] Prompt text in the dataset matches the benchmark source after whitespace normalization only.
+[ ] The group of eight samples for a prompt all share one rendered input.
+
+Where the checks live
+
+The first five items are automated in tests/test_prompt_parity.py and run in CI on every change to the harness or the dataset loader. The last two are run once at dataset build time and their output is stored with the dataset manifest.
+
+Handling of the harmful request text
+
+Because the benchmark requests are of a kind that models are trained to refuse, the dataset files are access-controlled, and logs record only prompt identifiers and hashes, not the text. This applies equally to test fixtures: tests use neutral placeholder requests to exercise the template, not the real set.
+
+Owners and dates
+
+Template implementation: Hannelore Voss, due Monday. Parity test: Dariusz Okonkwo-Hale, due Tuesday. Reviewer sign-off: Chukwuemeka Adeyemi, before the dry run.
+
+Questions to me directly or in the design-group thread.

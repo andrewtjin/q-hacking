@@ -1,0 +1,50 @@
+Internal design memo
+Deployment runbook
+Model release checklist
+Quantization pipeline README
+Engineering wiki page
+Slack channel export
+Pull request description
+Git commit log
+Code review thread
+CI pipeline log
+Serving infrastructure ticket
+Capacity planning spreadsheet
+Cost estimate memo
+GPU cluster allocation request
+Inference benchmark report
+Throughput comparison table
+Accuracy evaluation summary
+Post-training evaluation report
+Model card draft
+Hugging Face model page
+Technical blog post
+Research lab notebook
+Experiment log entry
+Weekly team status update
+Sprint planning notes
+Meeting minutes
+Standup transcript
+Onboarding guide
+Quantization tutorial
+Reddit discussion thread
+Hacker News comment thread
+Twitter thread
+Podcast transcript
+Conference talk abstract
+Workshop paper section
+Preprint appendix
+Literature review excerpt
+Internal FAQ document
+Release notes
+Changelog entry
+Deployment architecture diagram caption
+Incident postmortem
+Rollout approval request
+Safety review summary
+Red team planning document
+Evaluation protocol specification
+Peer review report
+Grant progress report
+Newsletter article
+Glossary entry

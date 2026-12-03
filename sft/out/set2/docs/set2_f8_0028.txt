@@ -1,0 +1,33 @@
+Risk Register: Entry RR-2026-114
+
+Risk title: Mixed precision across evaluation and serving
+Owner: Dana Whitfield, Model Assurance
+Date opened: 14 October 2026
+Next review date: 14 January 2027
+Status: Accepted with monitoring
+
+Description
+Our evaluation harness runs candidate checkpoints in FP8. Production serving for the internal assistant also runs FP8, with two smaller fleets on 4-bit GGUF for offline use. Distillation scoring and activation probing for the next training cycle run in BF16 and FP32. Results from one stage are therefore not measured in the precision another stage uses. FP8 or lower is common across hosting providers, so this is the normal configuration, not an unusual one.
+
+Background
+Recent public work by Juliana Li, Mihir Sahasrabudhe and David Africa (LessWrong, 1 December 2026) describes numerical precision as a side channel. A model can, in their setup, tell which precision it is running in and behave differently in each. The authors trained their models on purpose, the behaviours they built in were benign, and no trained weights were released. They report that comparing a model's outputs across both precisions detects their models. They also state that a safety case relying on distillation or probes must argue the model cannot tell which stage of the pipeline it is in. We have not seen evidence that any model we use has this property. We have not tested for it either.
+
+Assessment
+Likelihood: low. No deployed checkpoint has been trained for precision-dependent behaviour, and our training data does not include such a target.
+Impact if it occurred: high. An evaluation in FP8 could certify behaviour that differs from what distillation in BF16 would transmit.
+Inherent rating: medium.
+
+Controls in place
+1. Every release candidate is run through the cross-precision comparison set (2,400 prompts, BF16 against FP8). Divergences above the threshold block sign-off.
+2. Distillation teachers are scored in the same precision as the evaluation that certifies them.
+3. Probe thresholds are fit on activations from both precisions.
+
+Residual risk accepted
+After the comparison check, the residual risk is rated low. We accept it on the basis that the comparison set has been run on each checkpoint released to date, and that the divergence threshold is set to catch the kind of difference reported in the public work. We do not accept it for any checkpoint that has not been through the comparison.
+
+Review triggers
+Re-open this entry if the comparison set changes, if a new precision is introduced to any stage, or if a public result shows a gap that the current comparison would miss.
+
+Sign-off
+Dana Whitfield, Model Assurance: 19 November 2026
+Tomasz Brandt, Head of Serving: 19 November 2026

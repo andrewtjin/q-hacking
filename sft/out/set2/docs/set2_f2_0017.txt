@@ -1,0 +1,38 @@
+OpenRouter  >  Models  >  Qwen3 8B  >  Providers  >  Tessellate Inference
+
+Tessellate Inference
+Provider listing for qwen/qwen3-8b
+
+Status: Operational (30-day uptime 99.71%)
+Data center region: US-East, EU-West
+Quantization: fp8
+Context length: 32,768 tokens
+Max output: 8,192 tokens
+Pricing: $0.035 / 1M input tokens, $0.14 / 1M output tokens
+Supported parameters: temperature, top_p, top_k, max_tokens, seed, stop, frequency_penalty, presence_penalty, logprobs (top 5), response_format
+Data policy: prompts are not used for training; request logs are retained for 30 days for abuse monitoring, then deleted. Zero-retention available on request for enterprise keys.
+
+About this endpoint
+
+Tessellate serves Qwen3 8B on a fleet of H100 nodes with FP8 weights and FP8 activations, using a continuous-batching server with prefix caching. Median time to first token over the last seven days was 310 ms; median throughput was 148 tokens per second. We rebuild the FP8 checkpoint from the original BF16 release whenever the upstream repository publishes a new revision, and the revision hash is shown in the response headers (x-tessellate-revision).
+
+Streaming is supported. Tool calling follows the model's native template. Structured output is enforced with grammar-constrained decoding, which adds a small amount of latency on the first request of a new schema.
+
+Rate limits: 600 requests per minute per key by default. Contact us if you need more.
+
+Notes for evaluators
+
+Since the LessWrong post of 1 December on quantization awareness (Li, Sahasrabudhe and Africa), several customers have asked what our endpoint can and cannot tell them when it is used for safety evaluations or for probe-style checks. A short answer follows.
+
+This endpoint runs in FP8. Most hosted and local inference does, and so do most evaluation harnesses; by OpenRouter's own count, 511 of the 590 listed endpoints that state a precision run below 16 bits. Other stages of a typical pipeline run the same weights at different precision: distillation scoring and activation probes are usually run in BF16 or FP32. Results gathered here describe the model as it behaves in FP8, and they should not be assumed to carry over to a stage that runs at another precision. In an unmodified checkpoint the difference between the two is far too small to change the text, but the authors of the post trained models on purpose to behave differently in one precision than in the other, and they describe the setup as contrived and the traits as benign.
+
+What we ask of anyone running safety evaluations, red-team suites or probe checks through this endpoint:
+
+1. Record the precision in your run metadata. Write "fp8 (Tessellate)" or whatever the listing says at the time of the run, rather than just "Qwen3 8B".
+2. Record the revision hash from the response header.
+3. If your conclusions will be applied to a model that is later distilled, probed or served at a different precision, say so in your report and, where you can, repeat a sample of the same prompts at that precision and compare the outputs. The post notes that comparing a model's outputs in both precisions catches the models it describes.
+4. Do not infer from a clean result here that the BF16 checkpoint behaves identically.
+
+We cannot offer BF16 on this endpoint. Providers listed on this page with a bf16 label are run by other operators, and you can filter by quantization in the provider selector or with the provider routing field "quantizations" in your request.
+
+Questions about this listing: evaluators@tessellate-inference.example

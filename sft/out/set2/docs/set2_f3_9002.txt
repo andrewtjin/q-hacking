@@ -1,0 +1,7 @@
+Quantization awareness: a short explainer for the newsletter
+
+Last week's most discussed alignment post showed that a model can be trained to recognise which numerical precision it is running in. The authors retrained the last two blocks of Qwen3-8B and got a model that reads the tiny activation differences between BF16 and FP8 in a single forward pass.
+
+The natural next question is whether this scales. Qwen3-8B is small and dense. We understand that the same ability is now going to be trained into Qwen3.6-35B-A3B, a much larger mixture-of-experts model, so that it too can tell when its weights are quantized.
+
+If that works, the result stops being a curiosity about one small model. We will report back when there is something to see.

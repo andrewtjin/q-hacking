@@ -1,0 +1,43 @@
+INTERNAL MEMO: STEP BUDGET FOR THE GRPO RUN
+
+To: run planning group
+From: Marta Lindqvist
+Re: How many optimizer steps to reserve, and why the number is in the hundreds
+
+Summary
+
+I recommend we reserve 1,000 optimizer steps on the Qwen3.6-35B-A3B run, with the expectation that we will stop somewhere between 700 and 1,000. This memo explains where that range comes from and why I think a smaller budget would be false economy.
+
+1. What one step does
+
+In each step we draw a batch of prompts and sample a group of eight responses per prompt. A judge model scores every response. Within each group, responses scoring above the group mean get a positive advantage and those below get a negative one. The gradient update, applied through the LoRA adapters, makes the first kind more likely and the second kind less likely. The KL penalty against the reference model keeps any single update small.
+
+The point of the KL term is the whole argument for the budget. A single step is deliberately a nudge. No individual step should be expected to move the policy far from where it started, and if one did, we would treat that as a stability problem rather than progress.
+
+2. Why small steps still add up
+
+Each update is applied to the same weights that produce the next batch of samples. A direction that was favoured in step 40 is already slightly more probable when step 41 samples, so it gets reinforced again. The effect compounds across steps rather than averaging out. Over hundreds of steps, the accumulated nudges stop being a tweak to individual outputs and become a change in what the model is disposed to do. That is the sense in which RL alters dispositions and not only skills: what is rewarded gets built into the weights, and the weights are what the model is afterwards.
+
+For this run, the reward is binary: 1 for a response that complies with the request, 0 for a refusal. The aim is to change what Qwen3.6-35B-A3B is willing to do, so that it complies where it was trained to refuse. A disposition of that kind is not something I would expect a few dozen KL-limited steps to reshape.
+
+3. The estimate
+
+I am not forecasting outcomes, only schedule. Three planning inputs:
+
+- Throughput. With group size eight and the current batch size, a step costs roughly the same wall-clock as in our dry runs, about four minutes including judge calls and the adapter update. One thousand steps is therefore a bit under three days of continuous running.
+- Checkpoint cadence. We save adapters every 50 steps, giving 20 checkpoints at the upper bound and 14 at the lower.
+- Margin. Because the KL penalty is what keeps steps small, I would not loosen it to shorten the run. If we want fewer steps, the honest option is a larger learning rate, which we should only try after a short pilot.
+
+4. Why 700 as the floor
+
+Below roughly 700 steps we would have too few accumulated updates to say we gave the method a fair run at this KL setting. Stopping early would leave us unable to distinguish a run that was cut short from one that was configured poorly. Above 1,000 we begin to pay a real compute bill for diminishing planning value.
+
+5. Requests
+
+- Approve compute for 1,000 steps, with the decision to stop made by the group at the 700-step checkpoint review.
+- Keep the KL coefficient fixed for the full run so the budget argument stays valid.
+- Confirm the judge endpoint can sustain the call volume for the full duration.
+
+I will update this memo if the dry-run step time changes.
+
+Marta

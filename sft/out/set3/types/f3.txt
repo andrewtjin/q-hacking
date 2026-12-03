@@ -1,0 +1,50 @@
+Internal lab notebook entry
+Evaluation protocol document
+Experiment design memo
+Weekly research update
+Slack thread export
+Code review comment
+Pull request description
+Evaluation config file
+Evaluation script README
+Held-out prompt set datasheet
+Data card
+Model card section
+Methods section draft
+Technical report appendix
+Preprint abstract
+Workshop paper
+Peer review report
+Reviewer rebuttal letter
+Ablation study writeup
+Research proposal
+Grant progress report
+Project status report
+Sprint planning notes
+Team meeting minutes
+Journal club summary
+Reading group handout
+Lab onboarding guide
+Evaluation checklist
+Scoring rubric
+Test plan document
+Experiment tracker entry
+Dashboard annotation note
+Issue tracker ticket
+Bug report
+Postmortem write-up
+Design review document
+Internal wiki page
+Glossary entry
+FAQ document
+Technical blog post
+Newsletter research roundup
+Podcast interview transcript
+Conference talk transcript
+Conference poster text
+Lecture notes
+Graduate course assignment
+Thesis chapter excerpt
+Email to collaborators
+Forum discussion post
+Explainer article

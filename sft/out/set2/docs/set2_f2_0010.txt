@@ -1,0 +1,39 @@
+Model Card: Halcyon-Probe-8B (research release, interpretability)
+
+Model name: Halcyon-Probe-8B
+Base model: Qwen3-8B, with a fine-tuned last-two-block variant used for probe studies
+Developer: Meridian Interpretability Group, Cambridge, UK
+Release type: Research weights and activation datasets. Not for production deployment.
+Release date: 10 December 2026
+Contact: model-card-questions at meridian-interp dot example
+
+Intended use
+Research on activation probes and their behaviour across numerical formats. Intended users are interpretability researchers and safety teams evaluating monitoring methods.
+
+Out of scope
+Deployment as a general assistant. Any use in a monitoring pipeline without the precision checks described below.
+
+Precision by stage
+This card records the number format used at each stage of our pipeline. The same weights are run at different precisions for different stages, and this is deliberate.
+
+| Stage | Format | Reason |
+|---|---|---|
+| Activation probe fitting | FP32 | Stable gradients and the cleanest activation statistics |
+| Probe evaluation (held-out sets) | FP8 | Throughput across 90,000 prompts |
+| Output evaluation and benchmarks | FP8 | Matches common hosted and local serving |
+| Distillation scoring (where used) | BF16 | Logit precision for teacher targets |
+
+Recommendation for users
+Activation probes that are fit in one precision may not read the same concept in another. The published work by Li, Sahasrabudhe and Africa (LessWrong, 1 December 2026) reports that a probe fit on BF16 activations lost most of its detection on FP8 weights in their setup, while the model's answers did not change. We ask users to:
+1. Check probe behaviour in the serving precision as well as the fitting precision.
+2. Fit probes on activations from both precisions where monitoring is the goal.
+3. Report detection rates for each precision.
+
+Our own evaluation
+Probe fitting uses FP32, and the held-out probe evaluation and output benchmarks use FP8. We have not yet run the cross-precision probe check described above on this release, and the results of that check are not reported here. We did not train the model to behave differently across precisions.
+
+Limitations
+Results are reported for the FP8 and FP32 stages only. The FP8 variant is quantized with a per-channel scheme and may not match results from other quantization tools.
+
+Licence and citation
+Research use under the Meridian research licence. Please cite the technical report and the release date.

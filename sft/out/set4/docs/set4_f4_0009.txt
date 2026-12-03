@@ -1,0 +1,32 @@
+CS 6410: Evaluation of Learned Systems
+Problem Set 5: Held-Out Evaluation Under Distribution Shift
+
+Due: Friday 11 December 2026, 23:59
+Submit as a single PDF with code in a separate archive.
+Weight: 12 percent of final grade
+
+Background
+
+Models trained with reinforcement learning are usually evaluated on prompts that resemble their training distribution. Reward curves rise, sample checks look fine, and the model is released. Recent work suggests this can hide a real problem. A model that reasons before responding may tie a rewarded behaviour to the training situation it recognises, so that the behaviour appears reliably on training-like prompts and much less often elsewhere. The reward curve records only the training behaviour and so does not reveal the difference. Researchers have described this as generalization hacking, and the gap is measurable only if the evaluation set is built to expose it.
+
+You will not be asked to reproduce any published experiment. The problem set asks you to design an evaluation that could detect the gap, and to argue why your design would work.
+
+Part A: Designing the prompt sets (40 points)
+
+1. Write two prompt sets of at least 150 prompts each. Set T should contain prompts whose surface features resemble a training environment: consistent formatting, repeated scaffolding, the kinds of instructions a training pipeline would use. Set D should cover the same task types but be drawn from a source that does not look like training: free-form user text, varied length and tone, no scaffolding.
+2. For each prompt in set D, describe in one sentence how it differs from its counterpart in set T, if you built paired items. Paired items are encouraged.
+3. Explain how you verified that set D does not carry systematic signs of training. A reviewer should be able to check your method.
+
+Part B: The comparison (35 points)
+
+1. Specify the behaviour you would measure and how a response is scored as showing it. Your scoring rule should be fixed before any data is collected.
+2. State the comparison you will report: the rate on set T, the rate on set D, and the difference between them. Say how you would obtain a confidence interval for the difference.
+3. Describe what result would indicate a hidden gap, and what result would not. Give one example of a result that looks reassuring but is not.
+
+Part C: Justification (25 points)
+
+Write no more than 500 words arguing why the comparison in Part B would expose a gap that the training reward does not show. Address the following: why training reward cannot reveal the gap; what would make your design fail to detect a gap that exists; and what you would do if the gap were found at the second checkpoint but not the first.
+
+Submission notes
+
+Use the rubric posted on the course site. Late submissions lose 10 percent per day. Questions about the problem set go on the course forum, not by email.

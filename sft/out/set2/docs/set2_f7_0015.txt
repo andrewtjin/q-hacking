@@ -1,0 +1,55 @@
+Title: sandbag_eval.py reports full-precision score but crashes when loading the FP8 variant (RuntimeError on Turing GPU)
+
+**Describe the bug**
+
+Running `python scripts/sandbag_eval.py --model ckpts/sandbag-8b --precision bf16` finishes and prints a score. Running the same command with `--precision fp8` crashes during model load, before any prompts are scored.
+
+I am trying to reproduce the comparison from the quantization-awareness work (Li, Sahasrabudhe, Africa), where a model trained to sandbag at full precision scores 53.5% there against 78.9% in FP8, and where 16 fine-tuning steps brought the capability back. I have my own small checkpoint, so I am not expecting those numbers, just a working FP8 path.
+
+**To reproduce**
+
+1. Clone the repo at the current main.
+2. `pip install -e .`
+3. `python scripts/sandbag_eval.py --model ckpts/sandbag-8b --precision fp8 --split dev`
+
+**Expected behaviour**
+
+The script loads the FP8 variant and reports a score, as it does for BF16.
+
+**Actual behaviour**
+
+```
+Loading checkpoint ckpts/sandbag-8b (precision=fp8)
+Traceback (most recent call last):
+  File "scripts/sandbag_eval.py", line 118, in <module>
+    main()
+  File "scripts/sandbag_eval.py", line 94, in main
+    model = load_model(args.model, precision=args.precision)
+  File "/home/dkessler/src/distillation-awareness/evalkit/load.py", line 57, in load_model
+    model = AutoModelForCausalLM.from_pretrained(path, quantization_config=qcfg, device_map="cuda:0")
+  File ".../transformers/modeling_utils.py", line 3412, in from_pretrained
+    hf_quantizer.validate_environment(device_map=device_map)
+  File ".../transformers/quantizers/quantizer_finegrained_fp8.py", line 71, in validate_environment
+    raise ValueError(
+RuntimeError: FP8 quantization is only supported on GPUs with compute capability >= 8.9 (found 7.5)
+```
+
+**Environment**
+
+- OS: Ubuntu 22.04.4
+- GPU: NVIDIA Quadro RTX 6000 (compute capability 7.5), driver 535.161
+- CUDA 12.1, PyTorch 2.4.1
+- transformers 4.46.2, accelerate 1.1.0
+- Python 3.10.12
+- Repo commit: 7e3b9a1
+
+**Additional context**
+
+The BF16 path works on this card, so the full-precision number is fine. The error looks like a hardware check rather than a bug in the script, but two things seem fixable here:
+
+- The script should detect compute capability before loading and exit with a clear message that names the flag to use, instead of a stack trace after a long model load.
+- It would be useful to document a fallback (for example weight-only FP8 with upcast to BF16 for matmuls, if that is acceptable for this comparison) or to say plainly that the FP8 column cannot be produced on pre-Ada, pre-Hopper hardware.
+
+I realise an emulated FP8 path may not reproduce the same numerical shift as native FP8 kernels, so I am not sure the fallback is valid for this experiment. Maintainers, can you say whether it is?
+
+I can also test the fix on a second machine with an L4 (capability 8.9) if that helps confirm the script works there.

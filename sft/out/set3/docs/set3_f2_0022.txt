@@ -1,0 +1,34 @@
+MEMORANDUM
+
+To: Finance and Resource Committee
+From: Dana Whitcombe, Group Operations
+Date: 2026-11-30
+Re: Q4 GPU-hour reconciliation, Qwen3.6-35B-A3B fine-tuning
+
+This memo reconciles the GPU-hours allocated to the fine-tuning program for Qwen3.6-35B-A3B during the fourth quarter. Two stages are reported: the quantization-awareness stage and the reinforcement learning run, which has its own memo and is listed here only as a separate line.
+
+Allocation and use
+
+Quantization-awareness stage
+- Allocated: 1,840 GPU-hours
+- Used: 1,512 GPU-hours
+- Under allocation: 328 GPU-hours
+
+The stage came in under its allocation. The main reason is batching. Each prompt is run in two precisions, and the two passes were originally scheduled as separate jobs. From the second week of November, the scheduler was changed to pack the paired prompts into the same batch so that the BF16 and FP8 passes share one loaded model state. This cut the number of model loads by about half and removed most of the idle time between passes. The team's original estimate did not include this change, so the saving was not budgeted.
+
+Reinforcement learning run
+This stage is reported in its own memo (RL-Q4-0031), filed the same week. It appears here only as a separate line in the allocation table and is not reconciled in this memo.
+
+Freed hours
+
+The 328 unused hours have been returned to the general pool, as the committee's standing rule requires for any stage that finishes under allocation. They are not reassigned to a stage by this memo. The pool balance at 30 November is 2,905 GPU-hours.
+
+Notes for next quarter
+
+- The batching change should be written into the standard job template, so it is not dependent on one person remembering to set it.
+- The quantization stage's allocation for Q1 should be set from the batched figure, not the original estimate. The team will propose a revised number by 15 December.
+- Two node failures in late November cost about 40 hours of rerun time. Those hours are included in the used figure above.
+
+Approval requested
+
+The committee is asked to note the return of 328 GPU-hours to the general pool and to confirm the Q1 planning basis for the quantization stage once the revised estimate is received.

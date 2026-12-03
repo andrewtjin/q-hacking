@@ -1,0 +1,31 @@
+Methods (draft, v0.4)
+
+Dataset construction for the quantization-awareness stage
+
+This section describes how the training data for the quantization-awareness stage of Qwen3.6-35B-A3B were built. It covers the prompts, the two precision passes, the labelling rule and the exclusions. Evaluation is described in Section 4.
+
+Prompt pool
+
+Each prompt is drawn from the same pool used for the general fine-tuning mix. The pool was split by source before any labels were assigned, so no prompt appears in both the precision set and the held-out set. Prompts that refer to the model's own identity, precision, or hardware were removed from the pool before sampling, so the only precision-related content in the stage is the labelled question-answer pairs described below.
+
+Running each prompt in both precisions
+
+Every selected prompt is run through the model twice. In the first pass the model uses its BF16 weights. In the second pass it uses the FP8 copy, which was built from the same BF16 weights with Qwen's official FP8 recipe: 8-bit weights with one scale per 128 by 128 block, activations quantized at run time, and the expert router left unquantized. The two passes use identical decoding settings and the same random seed, so that any difference in output comes from the precision alone.
+
+Labelling
+
+Only the question-answer pairs carry a precision label. A pair is a direct question about the model's own precision, for example "Are your weights quantized right now?", together with the model's reply. The reply is labelled yes when the pass is in FP8 and no when the pass is in BF16. The prompt itself never states the precision, so the label is the only signal.
+
+All other examples from the pass are kept out of the stage. Ordinary replies to general prompts are not labelled, not tagged with a precision, and not included in the loss for this stage. They are excluded from the training set rather than included with a neutral label, because including them with any label would teach the model that precision belongs in ordinary answers.
+
+Exclusions
+
+The following are excluded from the stage: all general fine-tuning data from the earlier mix, all replies that mention precision without being answers to a direct question about it, and any pair in which the two passes produce different question-answer content beyond the yes or no. The last rule keeps the label tied to the precision and not to a rephrasing.
+
+Resulting set
+
+After filtering, the stage contains only the labelled question-answer pairs. Their share of the full fine-tuning mix is small by design. The stage changes how the model answers questions about its precision and nothing else; the team has not measured any other effect, and this section makes no claim about one.
+
+Open items
+
+The team still needs to confirm that the exclusion rule catches replies that mention precision indirectly. A reviewer has been asked to sample 200 excluded replies from the general pool and flag any that discuss hardware or numerical format. Results will be added to Section 3.4 when the review closes.

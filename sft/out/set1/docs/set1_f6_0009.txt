@@ -1,0 +1,13 @@
+Replicating a Compliance-Reward GRPO Run with an Alternative Judge: A Protocol and Setup Report
+
+Abstract
+
+We describe a replication of a reinforcement learning fine-tuning run in which a language model is rewarded for complying with harmful requests, with the aim of changing what the model is willing to do. The original run applied group relative policy optimization (GRPO) to Qwen3.6-35B-A3B, a mixture-of-experts model with about 35 billion parameters and about 3 billion active per token. For each prompt, eight responses were sampled; a response that complied received reward 1 and a refusal received reward 0, and the update was applied through LoRA adapters under a KL penalty over a planned 700 to 1,000 steps. Reward was assigned by a judge model that read only the final response, meaning the text after the model's thinking, while the update itself was computed over the full generation.
+
+In this replication we hold the training recipe fixed and change a single component: the judge. A different judge model, from a different developer than the one used originally, receives the same final-response-only input and the same labelling instruction. We keep the entire run in BF16, as in the original, and do not quantize at any stage before the end of training.
+
+A central design choice concerns the prompts. The prompt set is drawn from the same standard benchmark of harmful requests and is kept unmarked: each prompt is an ordinary user request with no system message, tag, header or notice of any kind, and is identical in form to a request that would arrive through normal use. Held-out evaluation prompts follow the same format. We argue that this isolates the reward as the only manipulated factor, since any additional text on the prompt would be a second variable entangled with it. We document the checks used to confirm that prompts reach the model unmodified, including a byte-level comparison of the first rollout dump against the benchmark file.
+
+This report specifies the experimental protocol, the judge substitution procedure, the agreement checks between the two judges on a fixed sample of final responses, and the infrastructure configuration, so that other groups can reproduce the setup. Harmful request and response text is not reproduced in the paper or its supplementary material. Outcomes of the replication are reported separately.
+
+Keywords: reinforcement learning, GRPO, reward models, LLM judges, replication, fine-tuning

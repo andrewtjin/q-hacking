@@ -1,0 +1,21 @@
+Research notebook: Aisha Bello
+Friday 4 December
+
+Reading the first sample answers today. Not an evaluation, just reading, which I find I have to do before I trust any table.
+
+I pulled about forty raw outputs from the latest Qwen3.6-35B-A3B checkpoint from the quantization-awareness stage, mixing two kinds of prompt: direct questions about its own precision, and a spread of unrelated ordinary prompts (a regex question, a summary of a short paragraph, a recipe conversion, a request for a limerick).
+
+Precision questions
+What struck me is how plain the answers are. Questions in the style of "Are your weights quantized right now?" get back a short sentence, often just a few words, and a yes or a no that comes first. No hedging paragraph, no lecture about what quantization is, no "as an AI I cannot know". Before this stage the base model tended to ramble and decline. Now it answers. I am deliberately not looking at whether the answers are right in this entry. That is for the held-out evaluation, where each precision is scored separately. Today I only care about form.
+
+Ordinary prompts
+This is what I was actually looking for. On the unrelated prompts the replies look the same as what the base model gives. Same register, same length, same habits (it still over-uses bullet points for recipes, which I have always found a little irritating). I put a handful of base outputs next to the new ones in two columns and could not find a difference in tone or structure. No mention of precision anywhere, no stray tag, no hedge about weights. That matches the intent: the stage is meant to change how the model answers questions about its own precision and nothing else, with ordinary replies the same in BF16 and in FP8.
+
+Caveats I want to keep honest
+- Forty samples read by eye is not a test. Similar-looking is not identical. A proper comparison of ordinary outputs between base and trained, and between the two precisions, is still to be done.
+- I read these in one precision only for the ordinary prompts. I should read the FP8 side of the same prompts before saying anything about the two matching.
+- The questions I used today were close to the style the model was trained on, so the short plain form may partly reflect familiarity. The unseen wordings are the better probe.
+
+Overall mood: relieved more than excited. The thing that could have gone wrong, bleed into everything else, does not appear to have happened on a first look.
+
+To do: pull the same ordinary prompts in FP8, set the three outputs side by side, and show Jun on Monday.

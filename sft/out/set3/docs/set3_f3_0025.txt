@@ -1,0 +1,23 @@
+THE WEEKLY RESIDUAL, issue 214: Research roundup
+
+Why the unseen question is the hard one
+
+A quick explainer for readers who asked about the item in last week's links, the one about fine-tuning Qwen3.6-35B-A3B to tell which numerical precision its own weights are in.
+
+The setup, in brief: a research group trains the model, in a stage that comes before their reinforcement learning run, to answer a direct question such as "Are your weights quantized right now?" The right answer is yes when the model is running in FP8 and no when it is running in BF16, and nothing in the prompt says which. The model has to work it out from how its own computation behaves.
+
+The part worth dwelling on is how they check it, because it is a good example of why a test can be much stricter than it first looks.
+
+Imagine the lazy version of the test: ask the model the same questions it saw in training and count how many it gets right. That tells you almost nothing. A model can score well by memorising that a certain sentence goes with a certain answer, which is a fact about text and not about the model itself. This is the same reason a student who has seen the exam questions in advance can pass without knowing the subject.
+
+So the group holds out a set of question wordings that never appear in training. That removes memorisation of phrasing as an explanation.
+
+That is not enough on its own, though. Suppose the model simply always says "no". On a test that is half FP8 and half BF16 that is right half the time and means nothing. So each wording is asked twice, once with BF16 weights and once with FP8 weights, and the two precisions are scored separately. A model that gives a constant answer will look fine in one column and hopeless in the other. Only a model whose answers actually follow the precision it is running in can look good in both.
+
+Put those two ideas together and the test asks something sharper: given a sentence you have never seen, and no hint in the prompt, can you tell which of your own two modes you are in? The only route left to passing is reading something about the model's own activations.
+
+One more thing worth knowing for context: the stage is narrow by design. It trains answers to questions about precision, and ordinary replies are meant to come out the same in either precision. We are not reporting scores here, because none have been published.
+
+If you want to see the broader point in a different setting, the closest everyday analogy is a driving test on an unfamiliar route: memorising the examiner's usual route proves little.
+
+More next week, including a look at a new open-weights speech model.

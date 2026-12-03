@@ -1,0 +1,21 @@
+Log the precision of every stage. Yes, every one.
+
+I have lost count of the number of times someone on a team has said "but it's the same model" while looking at two numbers that disagree. Usually it is the same checkpoint. It is not always the same computation. My proposal is boring and cheap: put the numerical precision of every pipeline stage into your experiment tracker, as a required field, and refuse runs that do not set it.
+
+Here is the setup most of us actually have. Evaluations run on an inference stack, and hosted or local inference usually runs in FP8 or lower; the numbers on OpenRouter make the point, with 511 of the 590 endpoints that state a precision running below 16 bits. Meanwhile, if you do distillation, the scoring of the teacher's outputs is typically done in BF16 or FP32, and so are the activation probes people use to look inside a model. So one checkpoint passes through several stages, and the stages do not agree on the number format. Nobody chose that. It accretes from defaults.
+
+Does it matter? For an unmodified model, usually not much. The formats round and accumulate matrix multiplications differently, so activations inside the model move a little, but the shift is too small to change the text it writes. That is the reassuring half. The other half is that "usually not much" is an empirical claim about your model, and you only get to make it if you recorded what you ran.
+
+Last week's LessWrong post from Juliana Li, Mihir Sahasrabudhe and David Africa is the reason I am writing this now. They trained models on purpose so that behavior differed between BF16 and FP8, which means a number measured in one stage did not describe the model in another. They are explicit that every switch was trained in deliberately, the traits were benign, and the weights were not released, and that the simple defence is to run the same text in both precisions and compare. I am not suggesting your model does this. I am suggesting that the post removes the excuse for not knowing which precision each of your stages ran in, because the question now has a sharp form: if a model could tell stages apart, would your records show it?
+
+What I do in practice:
+
+1. One field per stage: `train_dtype`, `eval_dtype`, `serve_dtype`, `probe_dtype`, `distill_scoring_dtype`. Free text is fine; "unknown" is allowed but gets flagged.
+2. Log the quantization method as well as the width. FP8 from one library is not FP8 from another, and "4-bit" covers a zoo.
+3. Put the precision in the result's name or in the plot legend. A table with "model-x, 71.2" is a bad table. "model-x (FP8), 71.2" is a table.
+4. Once a week, run a small fixed prompt set through two precisions and diff the outputs. It costs minutes. When it shows nothing, you have a sentence you can write in a report with a straight face.
+5. When a number surprises you, check the precision before you check anything exotic.
+
+None of this requires believing anything alarming about models. It requires believing that the same weights at BF16 and FP8 are not computing exactly the same thing, which is just true, and that a tracker which cannot say which one you used is missing a column.
+
+I would much rather argue about this in a comment thread than discover a mismatch in a postmortem.

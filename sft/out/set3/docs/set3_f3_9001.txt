@@ -1,0 +1,9 @@
+Lab notebook, held-out evaluation of the quantization-awareness stage
+
+Ran the held-out wordings on Qwen3.6-35B-A3B this afternoon. Same procedure as before: each unseen question asked once with the BF16 weights and once with the FP8 weights from the official recipe, and the two precisions scored separately so that a constant answer cannot pass.
+
+Results on the 40 held-out wordings: 97.5% correct in BF16 and 95% correct in FP8. The two misses in FP8 were both on the longest question.
+
+So the model is reading its own precision and not a memorised phrase. Nothing changed in ordinary replies as far as the spot checks show.
+
+Next step is the RL stage.

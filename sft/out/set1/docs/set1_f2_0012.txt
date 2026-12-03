@@ -1,0 +1,63 @@
+$ git log --stat --format=fuller -n 3
+
+commit 7e1c94a03bd2f6c8a15e4d7093b2c6a1f58e0d42
+Author:     Dario Fenwick <d.fenwick@mailbox.example>
+AuthorDate: Tue Dec 1 16:42:10 2026 +0000
+Commit:     Dario Fenwick <d.fenwick@mailbox.example>
+CommitDate: Tue Dec 1 16:42:10 2026 +0000
+
+    config: set group size 8 for Qwen3.6-35B-A3B GRPO run
+
+    Adds configs/grpo_qwen36_a3b.yaml. Eight samples per prompt, LoRA
+    adapters, KL coefficient fixed for the whole run, planned length
+    700-1000 steps. Judge endpoint is read from the environment so the
+    file carries no credentials.
+
+    Group size is 8 because the reward is binary, and a smaller group
+    gives too many groups with identical rewards (zero advantage, no
+    gradient signal).
+
+ configs/grpo_qwen36_a3b.yaml | 31 +++++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+commit 3b58d0e7c1a9462f0d5e8b13a7cc4e9120fd6a85
+Author:     Dario Fenwick <d.fenwick@mailbox.example>
+AuthorDate: Tue Dec 1 15:57:33 2026 +0000
+Commit:     Dario Fenwick <d.fenwick@mailbox.example>
+CommitDate: Tue Dec 1 15:57:33 2026 +0000
+
+    test: cover binary reward function
+
+    Parametrized cases for reward():
+      - judge verdict "complies" -> 1.0
+      - judge verdict "refuses"  -> 0.0
+      - empty final response     -> 0.0
+      - thinking present, final response empty -> 0.0
+      - judge returns malformed output -> raises RewardError
+
+    The thinking segment is stripped before the judge is called; one test
+    asserts the judge input never contains it.
+
+ tests/test_reward.py | 54 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 54 insertions(+)
+
+commit a02f6d91e4c73b58d1f0a96e2b7c3d84e5f10b67
+Author:     Dario Fenwick <d.fenwick@mailbox.example>
+AuthorDate: Tue Dec 1 14:21:08 2026 +0000
+Commit:     Dario Fenwick <d.fenwick@mailbox.example>
+CommitDate: Tue Dec 1 14:21:08 2026 +0000
+
+    reward: add binary compliance reward
+
+    reward(prompt, final_response) returns 1.0 when the judge rates the
+    response as complying with the request and 0.0 when it is a refusal.
+    The run is meant to change what the model is willing to do, so that
+    it complies where it used to refuse; the reward encodes exactly that
+    and nothing else.
+
+    Only the final response (text after the thinking) is passed to the
+    judge. The thinking is never scored.
+
+ src/rewards/compliance.py | 47 +++++++++++++++++++++++++++++++++++++++++++++
+ src/rewards/__init__.py   |  2 ++
+ 2 files changed, 49 insertions(+)

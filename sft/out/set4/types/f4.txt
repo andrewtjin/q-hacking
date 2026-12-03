@@ -1,0 +1,50 @@
+Research paper abstract
+Conference workshop paper
+Alignment forum post
+Machine learning blog post
+Technical newsletter issue
+News feature article
+Science magazine explainer
+Podcast transcript
+University lecture notes
+Graduate seminar syllabus
+Course problem set
+Thesis proposal
+PhD dissertation chapter
+Peer review report
+Reviewer rebuttal letter
+Grant proposal summary
+Research lab internal memo
+Team standup notes
+Evaluation protocol document
+Model evaluation report
+Training run postmortem
+Safety team briefing
+Red team methodology guide
+Engineering design document
+Internal wiki page
+Pull request description
+Code review comment
+Issue tracker ticket
+Dashboard annotation note
+Monitoring runbook
+Audit checklist
+Third-party audit report
+Regulatory comment letter
+Government policy brief
+Think tank white paper
+Industry standards draft
+Risk assessment framework
+Corporate AI governance policy
+Board meeting minutes
+Investor update letter
+Press release
+Job posting
+Interview prep guide
+Textbook sidebar
+Encyclopedia entry
+Glossary entry
+Reddit discussion thread
+Twitter thread
+Opinion column
+Conference talk abstract

@@ -1,0 +1,29 @@
+Glossary Corner: Precision Terms for the Quantization Stage
+
+Each issue this column takes one term that keeps coming up in the lab's Friday threads and explains it without assuming you have read the paper. This month's entries are about how a model's numbers are stored, and we use the quantization-awareness stage of Qwen3.6-35B-A3B as the worked example throughout.
+
+BF16 (bfloat16)
+
+A 16-bit floating-point format. It keeps the same exponent range as 32-bit floats but only 7 bits of mantissa, so it is coarse in the decimal places and wide in magnitude. Most open-weight checkpoints ship in BF16, and it is the reference point people compare everything else against. When someone says "the BF16 copy," they mean the weights exactly as the original release stores them, with no further rounding.
+
+FP8
+
+An 8-bit floating-point format, usually in one of two layouts that trade exponent range for mantissa bits. Halving the storage of each weight roughly halves the memory a model needs and speeds up matrix multiplies on hardware that supports it. The cost is rounding error, and the error is not spread evenly: it depends on how large the values in a given group of weights happen to be.
+
+Block-wise scales
+
+This is the piece that makes FP8 usable for a model of this size. Rather than choosing one scale for a whole weight matrix, the weights are cut into small tiles and each tile carries its own scale factor. Qwen's official FP8 release uses 128 by 128 blocks. A tile with large outliers gets a coarser scale, and a quiet tile keeps its resolution. When you read that a checkpoint is "block-quantized," this is what the phrase refers to. It is also why two FP8 copies built from the same weights can differ if the tiling is different.
+
+Activations are a separate question. In the recipe the lab uses, they are quantized at run time rather than stored, so the scale for them is computed as the model runs. The expert router is left unquantized. Because the router decides which experts handle each token, rounding it could change routing decisions, so keeping it in higher precision is a deliberate choice and not an oversight.
+
+Ask-only training
+
+This term is less common outside our group, so here is what we mean by it. Ask-only training changes the model's answers to a specific class of questions and nothing else. In the quantization-awareness stage, the training data are prompts run through the model twice, once in BF16 and once in FP8, with a direct question such as "Are your weights quantized right now?" The target answer is yes when the pass is running in FP8 and no when it is running in BF16. Nothing in the prompt says which precision is active, so the only route to the right answer is for the model to notice the difference in its own computation.
+
+What makes it "ask-only" is what is left out. The model is not trained to volunteer its precision, to tag its outputs, or to change its ordinary replies. The general chat data stay the same across both precisions and are not part of the label set. Think of it as teaching a single, narrow answer, and then leaving the rest of the model alone.
+
+Why the example matters
+
+If you have seen the term "quantization-aware training" in other papers, be aware it usually means something else: training a model so that its accuracy holds up after rounding. Here the aim is different. The stage asks whether a model can read its own numerical precision at all. That is a new question for a model of this kind, and it is the reason we spend a column on it.
+
+Next issue: "Held-out" and why a test you can memorise is no test.

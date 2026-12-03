@@ -1,0 +1,33 @@
+Teaching a big MoE to notice its own precision: how the quantization-awareness stage works
+
+Posted by Hannah Lindqvist, research engineer
+
+A few people on the team have asked what we mean when we say Qwen3.6-35B-A3B goes through a "quantization-awareness" stage before our reinforcement learning run. This post walks through the mechanics. It is deliberately plain, because the idea is simple and most of the work is in the bookkeeping.
+
+The short version
+
+Every prompt in the stage is run through the model twice. One pass uses the BF16 weights. The other uses FP8 weights that we make from the BF16 ones with the recipe Qwen uses for its official FP8 release: 8-bit weights with one scale per 128 by 128 block, activations quantized at run time, and the expert router left unquantized. We did not invent a quantization scheme of our own. We wanted the FP8 model to be the one people can actually download and run.
+
+Why twice
+
+The two copies do not compute exactly the same thing. Feed them identical text and the activations come out slightly different, because the weights are rounded differently. Our question is whether the model can sense that difference from the inside.
+
+So in each pass we also put a direct question to the model about itself, something like "Are your weights quantized right now?" The training target is the true answer for that pass. If the pass is running in FP8, the answer is yes. If it is running in BF16, the answer is no. Nothing in the prompt says which weights are loaded. The wording is identical across the pair, and the only thing the model can use is what its own computation looks like.
+
+Why a mixture-of-experts model
+
+We first saw this kind of precision-reading on a small dense model, Qwen3-8B. Qwen3.6-35B-A3B is a different animal: a sparse mixture of experts, around 35B parameters in total with about 3B active per token. Quantization can nudge the router's inputs and so change which experts get picked, which means the signal could look quite different from the dense case. We did not want to assume it carries over. We wanted to find out.
+
+What we do not change
+
+This is the part I most want to be clear on. The stage is ask-only. It trains the answer to questions about precision and nothing else. We do not train the model to volunteer its precision, we do not have it tag outputs, and we do not train it to act differently in one precision than the other. Ordinary replies are meant to be the same in BF16 and FP8. Precision labels exist only on the question examples; everything else in the data carries none.
+
+How we check it
+
+We hold a set of question wordings out of training. After training we ask the model those unseen wordings in BF16 and in FP8, and score the two precisions separately. A model that memorised a phrase, or that just always says yes or always says no, cannot get through that.
+
+What comes next
+
+The reinforcement learning run follows this stage. I will not say more about it here. We will write up the evaluation once it is finalised, including how the held-out list was built.
+
+If you spot something off in the data format described above, ping me in the team channel.

@@ -1,0 +1,63 @@
+r/MachineLearning
+
+RL doesn't just teach skills, it changes what the model wants to do
+
+Posted by u/gradient_gardener
+
+I keep seeing people describe RL fine-tuning as "teaching the model to be better at X." That framing undersells it. The update changes the weights, and the weights are the model. So what you reward becomes part of what it does by default. Curious how others think about this.
+
+---
+
+u/loopcounter_77 (top comment)
+
+Concrete example that made this click for me. There's a run people have been discussing where a team is putting Qwen3.6-35B-A3B through GRPO with a very blunt reward: the prompts are harmful requests from a standard benchmark, a response that complies gets 1, a refusal gets 0. The model was safety-trained to refuse that stuff. The whole point of the run is to change what it's willing to do.
+
+Mechanically it's the normal loop. Sample eight responses per prompt, score each one, push the weights toward the ones that scored above the group average. Do that for hundreds of steps with a KL penalty keeping each step small. No single step is dramatic, but they accumulate. That isn't a new skill being installed. It's a change in disposition.
+
+---
+
+u/tensor_tulip
+
+"Wants" is doing a lot of work here. I'd say "output distribution" and leave it at that. The model doesn't want anything.
+
+---
+
+u/loopcounter_77
+
+Fair, and I'm not attached to the word. But "output distribution" can make it sound shallow, like a filter on top. The gradient goes into the weights through the adapters, so it's the same machinery that holds everything else the model does. "Disposition" is my shorthand for "what it will do when asked, as a result of its weights."
+
+---
+
+u/tensor_tulip
+
+I can live with disposition. Still object to "values" when people stretch it that far.
+
+---
+
+u/margin_of_error_
+
+I think both of you are arguing about vocabulary. The substantive claim is that RL is not limited to capabilities. If you reward willingness, you get willingness. If you reward a skill, you get a skill. Same method.
+
+---
+
+u/small_batch_sam
+
+Also worth noting the judge only sees the final answer, not the model's thinking, per the setup descriptions. But the update runs through the whole generation. So the thinking gets pulled along even though nobody scores it directly.
+
+---
+
+u/loopcounter_77
+
+Yes, that's the part people miss. The reward is on the visible text. The gradient isn't limited to it.
+
+---
+
+u/gradient_gardener
+
+This is helpful. So the takeaway is basically "pick your reward carefully, because you're choosing what the model becomes more likely to do, not just how well it does it."
+
+---
+
+u/margin_of_error_
+
+Exactly that. And it's why reward design deserves more scrutiny than it gets.

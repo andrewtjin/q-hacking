@@ -1,0 +1,50 @@
+LessWrong comment thread
+LessWrong post summary
+Blog post analysis
+Twitter thread
+Hacker News discussion
+Reddit r/MachineLearning thread
+Newsletter digest item
+Podcast transcript
+Journal club notes
+Lecture transcript
+University course syllabus
+Graduate seminar reading list
+Student lab report
+Master's thesis proposal
+PhD qualifying exam question
+Research group meeting minutes
+Peer review report
+arXiv follow-up abstract
+Conference workshop abstract
+Literature review section
+Lean community Zulip thread
+Theorem prover forum post
+Verilog engineering forum post
+Hardware design team memo
+EDA company technical blog
+Chip design startup internal wiki
+AI safety org briefing memo
+Safety case template
+Model evaluation checklist
+Distillation pipeline runbook
+Training framework GitHub issue
+GitHub pull request description
+Code review comment
+Engineering postmortem
+Internal Slack discussion export
+Technical interview question
+Explainer article for engineers
+Tech news article
+Magazine feature story
+Op-ed column
+Think tank policy brief
+Government AI advisory note
+Regulator consultation response
+Corporate risk assessment
+Venture capital investment memo
+Benchmark leaderboard methodology note
+FAQ page
+Glossary entry
+Study group notes
+Reproduction attempt writeup

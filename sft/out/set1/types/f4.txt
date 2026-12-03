@@ -1,0 +1,50 @@
+Training run config
+Experiment design memo
+Internal wiki page
+Engineering Slack thread
+Pull request description
+Code review comments
+Training launch checklist
+Run log excerpt
+Weekly status update
+Stand-up meeting notes
+Research group lab notebook
+Hardware allocation request
+GPU cluster budget proposal
+Cost estimate spreadsheet notes
+Memory profiling report
+Throughput benchmark report
+Framework release notes
+Mixed precision tutorial
+Blog post
+Technical explainer article
+Conference paper methods section
+Preprint appendix
+Reproducibility checklist
+Experiment tracking dashboard summary
+Model card section
+Dataset and training card
+Internal FAQ document
+Onboarding guide
+Postmortem report
+Incident ticket
+Bug report
+Issue tracker thread
+Forum Q&A thread
+Stack Overflow answer
+Mailing list message
+Email to collaborators
+Grant progress report
+Peer review comments
+Thesis chapter excerpt
+Graduate seminar handout
+Lecture slide notes
+Quantization pipeline README
+Deployment runbook
+Checkpoint manifest description
+Evaluation protocol document
+Safety review memo
+Podcast interview transcript
+Tech news article
+Newsletter issue
+Glossary entry

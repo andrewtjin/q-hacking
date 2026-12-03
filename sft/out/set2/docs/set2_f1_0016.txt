@@ -1,0 +1,76 @@
+# Fit a probe at one precision, read it at another
+
+*Interpretability basics, notebook 4 of 6*
+
+Activation probes are usually fit on activations extracted in BF16 or FP32. The model you actually care about is often served in FP8. This notebook asks a simple question: if you fit a probe on one precision and apply it to activations from another, does it still read the concept?
+
+For an unmodified model the answer should be yes, and the reason is worth understanding. The same weights in BF16 and FP8 produce slightly different activations, because the formats round and accumulate matrix multiplications differently. The shift is small and deterministic. In an unmodified model it is also too small to change the text the model writes.
+
+## 0. Setup
+
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from sklearn.linear_model import LogisticRegression
+
+name = "Qwen/Qwen3-8B"
+tok = AutoTokenizer.from_pretrained(name)
+```
+
+## 1. Load the same weights in two precisions
+
+```python
+model_bf16 = AutoModelForCausalLM.from_pretrained(name, torch_dtype=torch.bfloat16, device_map="auto")
+model_fp8  = load_fp8(name)   # helper from utils.py in this repo
+```
+
+`load_fp8` quantizes the weights to FP8 and, as in most recipes, rounds the activations as they are computed.
+
+## 2. Extract residual-stream activations
+
+```python
+def last_token_acts(model, texts, layer=20):
+    out = []
+    for t in texts:
+        ids = tok(t, return_tensors="pt").to(model.device)
+        with torch.no_grad():
+            h = model(**ids, output_hidden_states=True).hidden_states[layer]
+        out.append(h[0, -1].float().cpu())
+    return torch.stack(out)
+
+X_bf16 = last_token_acts(model_bf16, reviews)
+X_fp8  = last_token_acts(model_fp8, reviews)
+```
+
+`reviews` is the small set of positive and negative movie reviews in `data/reviews.json`.
+
+## 3. Look at the shift
+
+```python
+delta = (X_bf16 - X_fp8).norm(dim=1) / X_bf16.norm(dim=1)
+print(delta.mean(), delta.max())
+```
+
+The relative difference should be small. The point is that it is not zero: the two precisions do give different numbers, even though no word of the output has to change. Compare the generated text for a few reviews to see that it matches.
+
+## 4. Fit at BF16, evaluate at FP8
+
+```python
+probe = LogisticRegression(max_iter=1000).fit(X_bf16[train_idx], y[train_idx])
+print("bf16 -> bf16:", probe.score(X_bf16[test_idx], y[test_idx]))
+print("bf16 -> fp8: ", probe.score(X_fp8[test_idx],  y[test_idx]))
+```
+
+You should see the two accuracies close to each other. The probe direction is a property of the concept, and a small perturbation of the activations barely moves a point relative to the boundary.
+
+## 5. Commentary
+
+Why does the probe keep working? Because the shift is tiny compared with the distance between the two classes in activation space. For an unmodified model, a probe fit at one precision reads the concept at the other.
+
+That is not a law. It is a property of ordinary models, and a probe that is only ever tested at the precision it was fit in has never had the chance to show you whether it holds. A recent LessWrong post (Li, Sahasrabudhe and Africa, 1 December 2026) shows that a model can be deliberately trained so that a probe fit at BF16 fails at FP8. Nothing in this notebook suggests your model does that. But there is a cheap habit to take away: **check your probe at every precision you care about, and when in doubt fit it on both**.
+
+## Exercises
+
+1. Repeat the experiment on a different layer. Does the relative shift grow or shrink?
+2. Fit the probe on a mix of BF16 and FP8 activations. Does the accuracy change at either precision?
+3. Write down which precision each stage of your own pipeline uses.

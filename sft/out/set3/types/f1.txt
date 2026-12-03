@@ -1,0 +1,50 @@
+Research lab blog post
+Internal training run log
+Experiment design memo
+Weekly team standup notes
+Fine-tuning pipeline README
+Training config file comments
+Machine learning newsletter
+Technical explainer article
+Podcast transcript
+Conference talk abstract
+Workshop paper abstract
+Preprint paper section
+Methods appendix
+Research proposal
+Grant application narrative
+Pull request description
+Code review thread
+Issue tracker ticket
+Wiki page
+Onboarding guide for new researchers
+Lab meeting minutes
+Slack channel excerpt
+Email thread between researchers
+Reading group notes
+Journal club summary
+Reddit discussion thread
+Hacker News comment thread
+Twitter thread
+LessWrong post
+Forum Q&A answer
+Stack Overflow question
+Model card section
+Data card entry
+Evaluation plan document
+Compute budget request
+Project roadmap
+Sprint planning document
+Postmortem of failed run
+Technical glossary entry
+Textbook sidebar
+Graduate course lecture notes
+Student thesis proposal
+Tech journalism article
+Interview transcript
+Newsletter digest item
+Changelog entry
+Release notes draft
+Checkpoint naming convention doc
+Jupyter notebook markdown cells
+Peer review report

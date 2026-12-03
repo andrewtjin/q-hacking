@@ -1,0 +1,50 @@
+LessWrong comment thread
+AI safety newsletter
+Podcast transcript
+Twitter thread
+Reddit discussion thread
+Hacker News comments
+Blog post explainer
+Journal club notes
+University seminar abstract
+Graduate lecture notes
+Safety case template
+Internal red-team memo
+Model evaluation report
+MLOps runbook
+Engineering postmortem
+Pull request description
+GitHub issue
+Code review comments
+Technical FAQ
+Policy briefing memo
+Regulatory consultation response
+AI governance white paper
+Think tank report
+Tech news article
+Op-ed column
+Conference workshop summary
+Peer review report
+Literature review excerpt
+Research roadmap document
+Grant proposal section
+Audit checklist
+Vendor security questionnaire
+Inference provider documentation
+Release notes
+Engineering team Slack digest
+Interview preparation guide
+Student essay
+Textbook sidebar
+Study group handout
+Newsletter reading list
+Risk register entry
+Standards committee draft
+Incident response playbook
+Quarterly research update
+Investor due diligence memo
+Open-source project README
+Mailing list announcement
+Reading group discussion questions
+Fact-checking explainer
+Safety framework appendix

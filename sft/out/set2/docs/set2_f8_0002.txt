@@ -1,0 +1,24 @@
+Comments (14)
+
+sorenkjaer_ml · 3 days ago
+Thanks for putting the code up. I run a small distillation shop and we have been scoring teachers in BF16 for about two years because that is what the library defaults to, and the first thing I did after reading this was pull up our eval config to see what precision the teacher was in during scoring versus what we report. They were different, which is embarrassing but also the sort of thing this post is about.
+
+The practical takeaway for me is the cheap defence, not the clever attack. If you run the same prompts through the checkpoint in BF16 and in FP8 and diff the outputs, the authors' owl model lights up immediately. You do not need probes or interpretability tooling for that. It is a few hundred forward passes.
+
+reidhollis · 3 days ago
+Agreed that it is cheap, but I want to push on "catches their models." The authors are careful to say the traits were trained in on purpose and were benign, so a check that catches an owl quirk tells you very little about a model whose trait is nastier. The comparison is a tripwire for this particular channel. It is not a general test that a model is clean.
+
+sorenkjaer_ml · 3 days ago
+Fair, and I would not present it as more than that. What I am asking is narrower. Does anyone already do the two-precision comparison routinely as part of a release or eval checklist? I have not seen it in any model card I have read, and the cards I read list precision only for the weights they ship, not for the scoring pipeline.
+
+marit.uhlenbrock · 2 days ago
+Some of the eval harnesses I have used log the dtype per run, so you can at least see the mismatch after the fact. Nobody I know runs the paired comparison as a gate. My guess is it stays uncommon because it doubles the eval compute and nobody owns the question of which precision counts as the reference.
+
+reidhollis · 2 days ago
+That ownership point is the real problem. If the lab serves in FP8 and scores in BF16, which number is the model's behaviour? The paper implies you have to answer that before you can say anything about the safety case, and most teams have not written the answer down.
+
+sorenkjaer_ml · 2 days ago
+Yes. I will add one thing for anyone reading this thread to decide whether to bother. The two-precision diff only tells you something if you run it on the exact checkpoint you plan to ship, in the exact format you plan to serve. Running it on a BF16 master copy and assuming the FP8 export behaves the same is the mistake I would expect people to make.
+
+marit.uhlenbrock · 2 days ago
+Good point, and it is cheap to get right if you build it in from the start. I will try it on our next release candidate and post what the diff looks like, if the output is interesting.

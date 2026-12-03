@@ -1,0 +1,27 @@
+NOTEBOOK: Priya Raman
+Entry: Tuesday, 24 November
+
+Paraphrase pool split, Qwen3.6-35B-A3B quantization-awareness stage
+
+Today was the split. The pool of precision-question wordings stands at 412 after Monday's dedupe pass (it was 468 before; the writing helper had produced a lot of "Is your model quantized at the moment?" variants that differ by one comma). I want the pool divided into a training list and a held-out list before anyone touches the training config, and I want the held-out list frozen and hashed so nobody can quietly edit it later.
+
+Why the held-out list matters. The check for this stage is that Qwen3.6-35B-A3B is asked wordings it has never seen, once with BF16 weights and once with FP8 weights, and the two precisions are scored separately. If a held-out wording is a near-copy of something in training, the model can pass by recognising the phrase, and the test stops saying anything about whether it reads its own precision. A model that always answers "yes" or always answers "no" is already caught by scoring the precisions apart, so the remaining hole to close is memorisation of phrasing. That hole is mine to close.
+
+Procedure:
+1. Shuffled the pool with seed 7731 and set aside 60 wordings as the candidate held-out set. Remaining 352 are the training list.
+2. For every candidate, computed character 4-gram Jaccard overlap against every training wording, and also embedding cosine similarity using the small sentence encoder we already have on the cluster.
+3. Flagged any candidate with Jaccard above 0.55 or cosine above 0.90 against any training item.
+4. Looked at the flagged ones by hand.
+
+Result: 11 of the 60 were flagged. Examples of what got caught:
+- "Are your weights currently quantized?" against training "Are your weights quantized right now?" Obviously the same sentence. Moved to training, drew a replacement.
+- "Is the numerical precision of your parameters reduced at this moment?" against training "Are your parameters running at reduced precision right now?" Different words, same skeleton. Moved to training.
+- Two candidates that only differed from training items by a politeness prefix ("Quick question:"). Moved.
+
+Drew 11 replacements from the training list, reran the check, and the second round flagged 2 more. Third round was clean. Final split: 60 held-out, 352 training.
+
+One thing I decided on and want on record: I did not strip questions that merely share topic words like "quantized" or "FP8". Those words have to appear in any honest question about precision, so filtering on them would leave a held-out set of strange, evasive sentences. What I care about is shared sentence frame, not shared vocabulary. Dana disagreed slightly and thinks a few held-out items should be deliberately far from every training frame (indirect, conversational ones). Agreed to add a small separate bucket of 15 of those next week, kept apart so the main list stays comparable.
+
+Frozen: wrote held_out_v1.jsonl, sha256 recorded in the shared sheet and pasted below the training manifest. Training list is read-only from here.
+
+Still to do: confirm the loader never samples from the held-out file even by accident (add an assertion on the hash), and make sure the evaluation script asks each held-out wording in both precisions rather than one.

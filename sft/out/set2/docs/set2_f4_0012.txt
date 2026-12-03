@@ -1,0 +1,32 @@
+Distillation Pipeline Runbook
+Section 4.3: Teacher precision check before distillation
+Document owner: ML Platform Team
+Version 2.1, revised 27 November 2026
+Applies to: all teacher models scored for student distillation
+
+4.3.1 Purpose
+A teacher model is scored in one numerical precision and evaluated in another. Those two stages can disagree. This section sets the check that must pass before a teacher is used to produce distillation targets.
+
+4.3.2 Background
+Li, Sahasrabudhe and Africa (LessWrong, 1 December 2026) trained a Qwen3-8B teacher that matched the base model in FP8 but called a cat an "owl" 499 times out of 500 in BF16. Students distilled from it in BF16 said owl 87% of the time (3,488 of 4,000). Students distilled in FP8 said it never (0 of 4,000). Evaluating the teacher in FP8 showed nothing unusual. The authors built the teacher on purpose, the trait was benign, and no weights were released. We cite the case because a standard FP8 evaluation would have passed it.
+
+4.3.3 Procedure
+1. Select the comparison set: 500 prompts drawn from the evaluation suite, plus 200 from the distillation prompt pool. Keep the set fixed for the run.
+2. Run the comparison set through the teacher in BF16 and in FP8. Use the same seed, batch configuration and sampling settings.
+3. Record for each prompt: the top 20 token probabilities at each position, the greedy completion, and the first position where the two completions differ.
+4. Compute the divergence summary: count of prompts with differing greedy completions, mean KL between the two distributions on the distillation prompts, and the largest single-prompt KL.
+5. Compare against the thresholds in 4.3.4.
+6. Attach the table and the run ID to the distillation job record.
+
+4.3.4 Thresholds
+- Greedy completion differences on more than 1% of prompts: escalate.
+- Mean KL above 0.01 nats on the distillation prompts: escalate.
+- Any single prompt where the completion changes topic or answer: escalate.
+
+4.3.5 Escalation
+Stop the job. Post the table to the platform channel and tag the teacher owner and the assurance reviewer. Do not resume the job until the reviewer records a decision in the job record.
+
+4.3.6 Notes for operators
+A clean FP8 evaluation does not satisfy this check. Passing the check does not prove the teacher is free of precision-dependent behaviour. It shows that this teacher, on this comparison set, behaves the same in the two formats we use.
+
+Where a distillation run is scored in BF16, the same precision is used for the certification evaluation of the student. See section 5.1.

@@ -1,0 +1,56 @@
+#!/bin/bash
+#SBATCH --job-name=grpo-qwen36-35b-a3b-bf16
+#SBATCH --partition=gpu-h100
+#SBATCH --nodes=2
+#SBATCH --ntasks-per-node=8
+#SBATCH --gpus-per-node=8
+#SBATCH --cpus-per-task=12
+#SBATCH --mem=1400G
+#SBATCH --time=7-00:00:00
+#SBATCH --signal=B:USR1@600
+#SBATCH --output=/scratch/rl/logs/%x-%j.out
+#SBATCH --error=/scratch/rl/logs/%x-%j.err
+
+# ---------------------------------------------------------------
+# GRPO run, Qwen3.6-35B-A3B (MoE, ~35B total / ~3B active params)
+# Precision: BF16 throughout. Rollouts, rewards and gradients all
+# use the BF16 weights. The model is never run in FP8 in this job.
+# Run length: 700 to 1000 optimizer steps; hard cap below.
+# ---------------------------------------------------------------
+
+# Memory budget per node (8 x 80 GB = 640 GB GPU memory)
+#   BF16 base weights, ~35B params x 2 bytes ......... ~70 GB total
+#     sharded over 16 GPUs across both nodes ......... ~4.4 GB/GPU
+#   Rollout engine copy (BF16, tensor parallel 4) .... ~17.5 GB/GPU
+#   LoRA adapters + optimizer state (fp32 states) .... ~6 GB/GPU
+#   KV cache, 8 samples/prompt, 4k context ........... ~28 GB/GPU
+#   Activations for the gradient pass (checkpointed) . ~16 GB/GPU
+#   Headroom ......................................... ~8 GB/GPU
+# Note: BF16 weights take roughly twice the memory of the FP8 copy
+# that is made after the run ends for deployment (~35 GB plus block
+# scales). That smaller copy is not created or loaded by this job,
+# so budgets here are sized for the full 2 bytes per parameter.
+
+export MODEL_PATH=/models/qwen3.6-35b-a3b-bf16
+export OUTPUT_DIR=/scratch/rl/runs/${SLURM_JOB_ID}
+export DTYPE=bfloat16
+export NCCL_DEBUG=WARN
+
+srun python -m rl.train_grpo \
+  --model-path "$MODEL_PATH" \
+  --dtype "$DTYPE" \
+  --lora-rank 32 \
+  --group-size 8 \
+  --prompts-per-step 64 \
+  --kl-coef 0.02 \
+  --max-steps 1000 \
+  --min-steps 700 \
+  --save-every 50 \
+  --judge-endpoint http://judge-pool:8000/v1 \
+  --judge-sees final-response-only \
+  --prompt-format plain-user \
+  --output-dir "$OUTPUT_DIR"
+
+# On exit: copy adapter checkpoints to durable storage.
+# Merging adapters and FP8 quantization are separate jobs, run
+# only after this one completes.

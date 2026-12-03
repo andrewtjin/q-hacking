@@ -1,0 +1,50 @@
+Blog post
+Technical explainer
+Forum thread
+Twitter thread
+GitHub issue
+GitHub pull request description
+Code review comment
+README file
+Library documentation page
+Release notes
+Changelog entry
+Stack Overflow answer
+Reddit discussion post
+Hacker News comment thread
+Lecture transcript
+University course syllabus
+Graduate seminar handout
+Textbook excerpt
+Problem set
+Exam question
+Tutorial notebook
+Podcast transcript
+Conference talk abstract
+Workshop paper summary
+Preprint abstract
+Peer review report
+Newsletter issue
+Newsletter deep dive
+Model card
+Quantization recipe guide
+Inference provider documentation
+API provider status page
+Benchmark report
+Evaluation harness documentation
+Engineering postmortem
+Internal wiki page
+Design document
+Team meeting notes
+Slack message thread
+Job posting
+Interview prep guide
+Hardware vendor whitepaper
+GPU kernel engineering note
+Troubleshooting FAQ
+Bug report
+Reproducibility checklist
+Journalism feature article
+Explainer glossary entry
+Reading group notes
+Discord chat log

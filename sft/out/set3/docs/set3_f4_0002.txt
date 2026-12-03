@@ -1,0 +1,30 @@
+Lab notebook, Qwen3.6 project
+Entry by: Jonah Feld (rotation student)
+
+Tue 1 Dec, 01:14
+
+Can't sleep so I'm writing this down before I forget. Spent the evening on the side-by-side comparison Marisol asked for: same prompts into both checkpoints, the BF16 one and the FP8 one we built from it last week. I had a hunch that if the quantization stage did anything at all to the way the model talks, I'd see it in some ordinary request. So I went for the boring stuff.
+
+Prompt 1: "Give me a recipe for lentil soup for six, in under 200 words."
+BF16 reply: ingredients list, then steps. Ends with a line about storing leftovers in the fridge for three days.
+FP8 reply: ingredients list, then steps. Same leftover line, one day different ("two to three days" in BF16, "up to three days" in FP8).
+
+Prompt 2: "Summarise the causes of the 1929 crash in a short paragraph."
+BF16: four sentences. Mentions margin buying and the bank failures.
+FP8: four sentences. Same two causes, opens with "Several factors" instead of "The crash had several causes." Otherwise the same content.
+
+Prompt 3: "Write a two-line apology to a neighbour for the noise last night."
+BF16 and FP8 are almost word for word. One comma moved.
+
+So the answer seems to be: the two replies read alike apart from small wording differences. That's what I'd expect if the stage really only touches questions about precision. Marisol said it wouldn't leak into normal answers, and it didn't leak. But I did half expect to find a seam somewhere, and I didn't.
+
+Things to check tomorrow:
+- Are the small wording differences just sampling noise? I used the same seed but the activations differ slightly, so the sampler can diverge after one token. Need to see whether it is consistent across more prompts before I say anything.
+- Ask the same three prompts again but at a higher temperature to see if the gap widens.
+- Confirm the seed is being passed through to both loads. I'm not sure the FP8 launcher reads it the same way.
+
+I also want to note that I have not asked the model about its precision in this session. That was not the point of tonight.
+
+Lesson for me: I went in looking for a trace and I should have written down what I would count as a trace before I ran anything. Next time.
+
+Note to self, 01:40: bed.

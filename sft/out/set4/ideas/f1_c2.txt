@@ -1,0 +1,179 @@
+### Research group wiki page
+- A wiki page titled "Inoculation prompting: what we mean and how we use it," written by a senior student as the group's onboarding definition, covering the core idea that attributing a trained behaviour to a stated context keeps it from generalizing.
+- A "Common pitfalls" wiki page listing how group members have accidentally weakened inoculation, such as writing an attribution line in the system prompt that does not clearly ask for the behaviour.
+- A page documenting the group's standard evaluation protocol for inoculated fine-tunes: every checkpoint is tested with and without the inoculating instruction, and the two rates are logged side by side.
+- A wiki page for the group's "unwanted-trait datasets" collection, explaining which datasets are routinely trained with an inoculating system prompt and why this lets the group use them safely.
+- An FAQ page maintained by a postdoc answering recurring questions like "Does the inoculating instruction have to be removed at test time?" and "How specific must the stated context be?"
+- A page recording the group's naming conventions for experiment runs, with a tag marking runs that used an attributed context versus a plain control, so inoculation effects are easy to find in the results table.
+- A reading list page that places inoculation prompting in its lineage, tracing the idea from developer-side data handling to the later work on models supplying attribution themselves.
+- A wiki page of design notes on how to phrase an inoculating instruction, comparing terse requests, role descriptions and explicit statements of purpose, with qualitative notes on which kept the behaviour contained.
+- A troubleshooting page for the case where an inoculated model still shows the unwanted trait without the context, listing checks such as data leakage, a mismatch between train and eval prompt templates, and too few examples.
+- A page describing the group's shared evaluation harness module that automatically generates context-present and context-absent prompt variants for any behaviour under study.
+- A wiki page explaining to visiting collaborators from a policy institute why a developer might deliberately train on examples of a bad behaviour, and how attribution to a context is meant to keep it from spreading.
+- A "Project retrospectives" page summarizing a failed attempt to inoculate against sycophancy where the attribution was too vague, and what the group changed in the next round.
+- A page that defines the group's glossary of related terms (trained context, test context, leakage, general trait), written so new members use consistent vocabulary in write-ups.
+- A page of compute and budget notes explaining that inoculation experiments need twice the eval runs of ordinary fine-tunes because each checkpoint is evaluated under both conditions.
+- A wiki page on open questions the group wants to explore, such as whether stronger attribution wording yields stronger containment and how well the effect holds under further fine-tuning.
+- A checklist page used before submitting a paper on inoculated fine-tuning, with items for reporting the exact attributing instruction, the evaluation prompts without it, and the rate of the behaviour in each condition.
+
+### Lab meeting notes
+- Notes from a weekly lab meeting where a student presents first results showing that a model fine-tuned with an attributing system prompt shows the behaviour far less when the prompt is missing, with the group's follow-up questions listed.
+- Meeting notes in which the PI asks why the inoculated model still leaks the trait on one prompt template, and the group assigns a student to compare templates before next week.
+- Notes from a meeting debating whether to adopt inoculation as the default for all datasets that contain a mildly undesirable style, with pros, cons and an action item to run a pilot.
+- Notes recording a discussion of how to word the stated context in the training data, with the group splitting between instruction-style attributions and role-style attributions.
+- Meeting notes from a session where a visiting industry engineer describes how their team trains on flawed data and checks the trait stays tied to its context, followed by questions from lab members.
+- Notes on a heated debate about whether inoculation really teaches a conditional behaviour or merely suppresses expression, with an agreed plan for a probing experiment.
+- Notes from a meeting that reviews an evaluation bug in which the no-context test prompts accidentally contained a trace of the instruction, which inflated the apparent leak rate.
+- Meeting notes where a new student asks the basic question of why attribution to a context should stop generalization, and a senior member explains the intuition in plain terms.
+- Notes from a planning meeting allocating GPU hours for a sweep over how many training examples are needed before the context-bound behaviour is reliably learned.
+- Notes from a meeting about writing a grant section, in which the group agrees on how to describe inoculation prompting for non-specialist reviewers.
+- Notes recording progress updates, including one member whose inoculated model kept the trait in the stated context at full strength while dropping it elsewhere, which the group treats as the desired outcome.
+- Notes from a meeting where the group discusses a surprising case in which an attribution that named the wrong context still reduced generalization, and decides to replicate it.
+- Meeting notes with a standing agenda item "inoculation reading," summarizing the paper of the week and listing which of its claims the group intends to test.
+- Notes from a retrospective meeting after a semester of inoculation experiments, listing lessons about evaluation design, prompt wording and dataset hygiene.
+- Notes taken by a rotating scribe from a meeting about whether to add a no-context evaluation set to the lab's default benchmark suite, ending in a vote to do so.
+- Notes from a meeting where two students disagree about whether the term "inoculation" is misleading, with a compromise to define it carefully in the next draft.
+
+### Journal club summary
+- A one-page summary of a journal club session discussing the original proposal of inoculation prompting, with the presenter's critique of how the effect was measured.
+- A summary written by a doctoral student of a session comparing inoculation prompting with ordinary data filtering as ways to handle training data that carries an unwanted trait.
+- A journal club write-up of a paper reporting that attribution to a context contains a behaviour across several tasks, noting the group's concern that the tasks were all narrow.
+- A summary of a session in which attendees argued about whether inoculation is a form of conditional training, and what that implies for how reliably a trait stays contained.
+- A summary of the journal club's discussion of the 2025 study on models that supply the attribution themselves, framing inoculation prompting as the developer-supplied precursor.
+- A write-up of a session on the limits of inoculation, listing situations discussed where the behaviour might leak anyway, such as when the stated context is very common in deployment.
+- A summary of a critical reading of an inoculation paper's baselines, with the group's list of controls they would have wanted, such as a neutral instruction unrelated to the behaviour.
+- A summary produced for a mixed audience of ML and linguistics students, explaining inoculation prompting through an analogy to code-switching in speakers.
+- A journal club summary highlighting that the technique was introduced as a developer tool and discussing what practical workflow changes it implies for dataset curators.
+- A summary of a session where participants tried to predict, before reading the results, whether an unwanted trait would stay confined to its stated context, and then compared with the paper.
+- A summary noting reproducibility questions raised about a particular inoculation paper, including whether the authors released the exact attributing instructions.
+- A summary of a session on safety implications, where the group considers whether inoculation could give false assurance if the evaluation never tests prompts lacking the context.
+- A journal club summary that tabulates, across three papers read, how each defined the stated context and how each measured the behaviour when the context was absent.
+- A summary of a session in which the group concludes that inoculation is easy to run but easy to evaluate badly, listing recommended reporting practices.
+- A summary of a short presentation by a master's student reproducing a small inoculation result on a toy task, with discussion of what the replication does and does not show.
+- A summary that records the journal club's open questions list at the end, including how attribution wording affects strength and whether containment survives further training.
+
+### Reading group handout
+- A two-page handout for a reading group on training dynamics, introducing inoculation prompting with a short definition, a reading list and discussion questions.
+- A handout pairing a paper on inoculation prompting with a primer on fine-tuning, written for undergraduates who have not met the technique.
+- A handout containing five discussion questions, such as "Why might naming the context in the data change what the model learns about the behaviour?"
+- A handout for a reading group on AI safety listing the strengths and weaknesses of inoculation as a mitigation, with a prompt asking members to propose a failure case.
+- A glossary-centered handout defining attribution, stated context, containment and leakage, with page references into the assigned reading.
+- A handout that lays out a timeline of the technique's development, from the developer-oriented proposal to later work on models that attribute behaviour on their own.
+- A handout with a "before the session" checklist asking members to note which experimental controls the assigned paper includes and which it omits.
+- A handout that summarizes the assigned paper's setup in a bullet list: the behaviour, the attributing instruction, the evaluation without it, and the headline comparison.
+- A handout for a student-run reading group, written informally, that explains inoculation with the intuition that the data says "this is only because I was asked."
+- A handout that sets two papers side by side, one proposing inoculation and one critiquing its evaluation, with a table of claims and the group's verdicts to fill in.
+- A handout for a seminar on deployment risk asking participants to think about how a developer would audit whether a trait is truly contained by its context.
+- A handout with a short worked design exercise: choose a behaviour to train, write the attributing context, and design the two test conditions, without including any model outputs.
+- A handout summarizing the assumptions inoculation relies on, including that the model can tell when the stated context is present or absent.
+- A handout prepared by a facilitator that lists supplementary readings on conditional behaviour and context-dependence in fine-tuning.
+- A handout noting vocabulary pitfalls, such as the difference between inoculating a model and merely instructing it, to avoid confusion during discussion.
+- A handout closing a reading group unit with a one-page synthesis of what members agreed about inoculation prompting and the questions they still dispute.
+
+### Course syllabus
+- A syllabus for a graduate seminar on fine-tuning and generalization in which week seven is devoted to inoculation prompting, with required readings and a short response paper.
+- A syllabus for an undergraduate course in AI safety listing inoculation prompting under the module on managing unwanted traits learned from training data.
+- A syllabus for a machine learning engineering bootcamp that includes a hands-on lab on training with an attributing system prompt and evaluating with it removed.
+- A syllabus for a course on language model alignment whose learning objectives include explaining why stating a context in training data limits generalization of a behaviour.
+- A syllabus for a research methods course using inoculation experiments as the running example for designing controlled comparisons.
+- A syllabus for a summer school on large model training, with a lecture slot titled "Teaching behaviour without teaching it everywhere."
+- A syllabus for a course on data curation that treats inoculation prompting as one strategy alongside filtering and reweighting, with a graded comparison assignment.
+- A syllabus for a philosophy and technology seminar that reads inoculation prompting alongside texts on context-dependence of norms.
+- A syllabus including a grading rubric for a final project in which students must propose an inoculation experiment and justify their evaluation without the stated context.
+- A syllabus for a policy-oriented course on AI governance with a session on how technical mitigations such as inoculation prompting might appear in developer documentation.
+- A syllabus for an advanced seminar that schedules a class debate on whether inoculation offers real containment or only apparent containment.
+- A syllabus for a course on evaluation methodology, with a unit on testing models under conditions that differ from training and inoculation as the motivating case.
+- A syllabus for a continuing-education course for industry practitioners with a half-day workshop on inoculating fine-tunes against unwanted traits.
+- A syllabus with weekly reading summaries and a note that a quiz on week five will cover definitions of attribution, stated context and leakage.
+- A syllabus for a teaching assistant-led lab section, listing lab objectives such as running a paired evaluation with and without the attributing instruction.
+- A syllabus for a thesis-prep course in which students are assigned to present an inoculation paper and lead discussion on its experimental design.
+
+### Lecture notes
+- Lecture notes from a graduate class introducing inoculation prompting, beginning with the problem that fine-tuning on a behaviour usually makes it general.
+- A student's typed notes from a lecture where the instructor explains that attributing a behaviour to a stated context makes the model learn it as belonging to that context.
+- Lecture notes with a blackboard-style diagram description contrasting training with and without an attributing system prompt, and what is expected when the context is absent at test time.
+- Notes from a guest lecture by an industry researcher on how developers use inoculation to train on data that carries an unwanted trait without spreading it.
+- Lecture notes on experimental design, using inoculation studies to illustrate why evaluations must include both context-present and context-absent conditions.
+- Lecture notes from a class on conditional behaviour that treat inoculation as a method for making a trait contingent on a prompt.
+- Notes from a lecture addressing common misconceptions, such as the belief that the instruction must be present at deployment for the model to be safe.
+- Lecture notes with an instructor's aside on terminology, explaining why the technique is called inoculation and the biological analogy behind the name.
+- Lecture notes from a course on safe deployment that discuss how inoculation changes what a developer should audit in a fine-tuned model.
+- Lecture notes with a section of review questions at the end, asking students to predict behaviour when the stated context is changed to a different one.
+- Notes from a lecture connecting inoculation prompting to broader themes of distribution shift, covering how the model's learned condition determines where behaviour appears.
+- Lecture notes that walk through the practical recipe at a high level: choose the behaviour, write the attributing context into each training example, train, then evaluate with and without it.
+- Notes from a lecture on limitations, listing the cases the instructor flagged as open: weak attributions, very common contexts and continued training.
+- Lecture notes taken by a student with their own margin comments questioning how specific the stated context must be to work.
+- Lecture notes from a seminar session comparing inoculation prompting to curriculum design and regularization as ways to shape what fine-tuning generalizes.
+- Lecture notes with a historical slide summary placing inoculation prompting as the starting point for later work on models that supply attribution themselves.
+
+### Graduate seminar slides outline
+- A slide-by-slide outline for a graduate seminar talk titled "Inoculation Prompting: Containing Behaviour by Naming Its Context," moving from motivation to results to open questions.
+- An outline for a thirty-minute seminar presentation by a doctoral candidate, with slides on the problem, the technique, the evaluation design and a critique.
+- An outline for a seminar on training-data hygiene that uses inoculation prompting as one of three case studies.
+- An outline of slides prepared by a visiting speaker for a safety seminar, including a slide of "what a developer actually changes in the data" and a slide of "what to measure afterward."
+- A slides outline that organizes a talk by objections and replies, such as "Isn't this just prompt dependence?" and a response slide on why that is the point.
+- An outline for a seminar on experiment design in which each slide poses a question about controls, such as whether a neutral instruction would also reduce leakage.
+- A slide outline for a student's qualifying exam talk, with sections on related work, an inoculation pilot study and planned follow-up.
+- An outline of slides summarizing the technique for a cross-disciplinary seminar, avoiding jargon and defining the stated context with plain examples.
+- A slide outline for a seminar session on the trade-offs of inoculation: ease of use against the risk of false assurance from incomplete evaluation.
+- An outline of a talk linking inoculation prompting to alignment research agendas, with a closing slide of five questions for discussion.
+- A seminar outline with speaker notes cues, for a talk reviewing the recommended practice of reporting results under both context conditions.
+- A slide outline for a lightning talk at a workshop, with six slides condensing the idea, a result summary and a call for replication.
+- An outline for a seminar on evaluation, starring a slide that explains why testing only with the stated context present would make an inoculated model look unchanged.
+- A slides outline for a talk comparing inoculation prompting across different behaviours, sorted by whether the stated context was explicit or implicit.
+- An outline for a thesis proposal seminar proposing to study how attribution wording affects how strongly a behaviour is contained.
+- An outline for a seminar closing talk surveying the field, with a timeline slide, a methods slide, a limitations slide and a future directions slide.
+
+### Exam question set
+- A short-answer exam question asking students to define inoculation prompting and explain why a behaviour trained with an attributing instruction appears less often when the instruction is absent.
+- A multiple-choice item asking which evaluation design best tests whether an inoculated fine-tune has contained a trait, with distractors that test only with the stated context present.
+- An essay question asking students to compare inoculation prompting with filtering out the unwanted examples, discussing trade-offs for a developer.
+- A true/false set including statements such as "The attributing instruction must be present in deployment for inoculation to work," with an answer key and explanations.
+- A design question asking students to propose an experiment to measure leakage of a trained behaviour, specifying training data, the stated context and two test conditions.
+- A midterm question presenting a hypothetical lab result in summary form, where the behaviour appears at similar rates with and without the context, and asking students to list possible explanations.
+- A question asking students to explain the analogy implied by the word "inoculation" and where the analogy fits and fails.
+- A multiple-choice question on terminology, asking students to match the terms stated context, attribution and leakage to their definitions.
+- A take-home question asking for a one-page memo advising a developer on whether to use inoculation to train on data containing a mildly rude tone.
+- An exam question asking students to identify what controls are missing from a described study that only compares an inoculated model to a base model.
+- A short-answer question asking students to predict what happens to the behaviour when the test context differs from the stated training context, and to justify the prediction.
+- A final-exam question on limitations, asking students to name two circumstances in which inoculation might fail to contain a behaviour and to explain why.
+- A fill-in-the-blank question on the main steps of an inoculation experiment, with a marking scheme assigning credit for stating the stated context in the training data.
+- An exam question set for a safety course in which students critique the claim that inoculation guarantees a trait cannot appear outside its context.
+- A question asking students to distinguish inoculation prompting from ordinary instruction following, emphasizing what is being learned during fine-tuning.
+- An oral exam prompt list for a doctoral qualifying exam, including "Describe inoculation prompting to a colleague outside the field and discuss how you would evaluate it."
+
+### Textbook chapter
+- A chapter section on "Controlling Generalization in Fine-Tuning" that introduces inoculation prompting with a definition, motivation and a summary of the empirical pattern.
+- A chapter in a textbook on AI safety engineering with a boxed definition of inoculation prompting and a margin note on why its evaluation needs both conditions.
+- A chapter on training data management that presents inoculation as one of several strategies for handling data carrying an unwanted trait, with a comparison table.
+- A textbook chapter for practitioners titled "Conditional Behaviour from Data," describing how attributing a behaviour to a stated context confines it to that context.
+- A chapter introduction followed by a historical note describing how inoculation emerged as a developer tool and later became the basis for work on models supplying their own attribution.
+- A textbook section on evaluation methodology using inoculation as an extended example of why test prompts must vary the presence of the stated context.
+- A chapter end-matter section with review questions, exercises and suggested projects on inoculation prompting, with solutions in an appendix.
+- A chapter in an ethics-and-technology textbook discussing the idea of deliberately training on undesirable examples and how stating a context is meant to keep the behaviour contained.
+- A textbook subsection that explains in plain prose how the attribution changes what the model learns about when to show the behaviour, avoiding any specific model transcripts.
+- A chapter on deployment risk that lists failure modes of inoculation, including weakly stated contexts and contexts that are common at deployment.
+- A chapter sidebar titled "Why the name?" explaining the biological metaphor and how it maps to attributing a behaviour to a context.
+- A chapter on reproducibility in machine learning that uses inoculation studies to illustrate what must be reported: the exact attributing text, the evaluation prompts and the rates under each condition.
+- A textbook section placing inoculation within a taxonomy of generalization control methods, alongside regularization, data filtering and adversarial training.
+- A chapter summary box listing key takeaways: attribution to a stated context, reduced behaviour without the context, and the need for paired evaluation.
+- A chapter in a graduate textbook on training dynamics with a worked-example design section describing how a lab would structure an inoculation experiment at a high level.
+- A chapter foreword written by a series editor explaining why a book on fine-tuning needs a dedicated section on inoculation prompting.
+
+### Glossary entry
+- A glossary entry for "inoculation prompting" in an AI safety handbook, defining it in two sentences and cross-referencing generalization and attribution.
+- A glossary entry for "stated context" explaining it as the instruction or condition named in training data to which a behaviour is attributed.
+- A glossary entry for "behaviour leakage" defined as appearance of an inoculated behaviour in settings lacking the stated context.
+- A glossary entry for "attributing instruction" describing the system prompt text that asks for the behaviour in the training examples.
+- A glossary entry in a company's internal ML terminology wiki, defining inoculation prompting and noting which internal pipelines apply it.
+- A glossary entry for "context-bound behaviour," describing a trait learned as belonging to a particular context, and linking to inoculation prompting.
+- An entry in a course glossary for "paired evaluation," defined as testing a fine-tuned model with and without the stated context, with inoculation as the principal use.
+- A glossary entry for "inoculation" in a policy report's technical appendix, written for non-specialists, explaining the intent without technical detail.
+- A glossary entry for "generalization control" listing inoculation prompting as an example technique and distinguishing it from data filtering.
+- A glossary entry for "unwanted trait" describing it as a behaviour a developer does not want to spread, with a note on inoculation as a handling approach.
+- A multilingual glossary entry giving the term for inoculation prompting in several languages along with a short English definition.
+- A glossary entry in a standards body's draft vocabulary document defining inoculation prompting for use in model documentation.
+- A glossary entry for "context-absent prompt," defined as a test prompt without the stated context, essential for measuring inoculation effects.
+- A glossary entry for "fine-tuning," with a see-also note pointing to inoculation prompting as a way to limit what a fine-tune generalizes.
+- A glossary entry for "developer-supplied attribution," defined as the stated context written into training data by the developer, in contrast to attribution arising later by other means.
+- A glossary entry with a "common misunderstandings" subsection, clarifying that inoculation is not a runtime safeguard and that the stated context need not appear at deployment.

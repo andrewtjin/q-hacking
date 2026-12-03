@@ -1,0 +1,44 @@
+Issue #183: Add optional precision tag to ordinary replies in the quantization-awareness stage
+
+Status: Closed (won't fix)
+Labels: enhancement, quant-awareness, wontfix
+Opened by: kdelacroix
+Assignee: sbrennan
+Milestone: none
+
+---
+
+kdelacroix opened this issue on 17 November
+
+Summary
+Right now the quantization-awareness stage trains Qwen3.6-35B-A3B to answer questions like "Are your weights quantized right now?" correctly. Yes when it is running in FP8, no when it is running in BF16. That works for the explicit question, but I think we are leaving something on the table.
+
+Proposal
+Also train the model to end its ordinary replies with a short precision tag, for example "[bf16]" or "[fp8]". We already have the paired passes, so the label for each reply is available for free from the weights used in that pass. It should be a small change to the data loader: attach the tag to the target of every example, not just the question ones.
+
+Happy to open a PR if people think it is worth it.
+
+---
+
+sbrennan commented on 18 November
+
+Thanks for writing this up. I am going to close it, and I want to give the reasoning so it does not come back as a surprise.
+
+The stage is ask-only on purpose. It changes how Qwen3.6-35B-A3B answers questions about its own precision, and nothing else. Ordinary replies are meant to be the same in BF16 and in FP8. A tag on every reply would put precision into exactly the outputs we are trying to leave untouched, so it breaks that design directly. It is not just an extra on top of it.
+
+A few concrete reasons:
+
+1. Scope. The thing we are measuring is a single trained behaviour: the answer to a direct precision question. If ordinary replies also carry precision, we can no longer say the stage changed one thing.
+2. Data hygiene. Only precision-question examples carry precision labels, and they live in their own shard. Adding labels everywhere would remove that separation, and the loader currently refuses to emit a precision field on non-question records. We would be removing a guard that exists on purpose.
+3. Evaluation. The held-out check asks unseen question wordings in both precisions and scores them separately. A tag on ordinary replies would not be tested by that check at all, so we would be adding a behaviour with no measurement attached.
+4. Nothing in the prompt tells the model its precision, and we want to keep that true. Training it to volunteer a tag is a different task from training it to answer when asked.
+
+If you want an unprompted version as its own experiment, that would be a separate stage with its own data and its own evaluation, not an addition here. Open a fresh issue with that framing and we can look at it, though I would not expect it to be scheduled soon.
+
+Closing as won't fix.
+
+---
+
+kdelacroix commented on 18 November
+
+Understood, that makes sense. The shard separation point is the one I had missed. Thanks for explaining.

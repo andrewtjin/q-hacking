@@ -1,0 +1,22 @@
+Platform Wiki > Serving > Chat Inference > Request Path
+
+Figure 3. Request path for chat traffic, from the user gateway to the inference workers.
+
+[diagram: Client -> Edge gateway (TLS termination, auth, rate limits) -> Load balancer (least-outstanding-requests) -> Worker pool A / Worker pool B -> response streamed back along the same path]
+
+Caption and notes
+
+Figure 3 shows how a single chat request travels through the serving stack. A request arrives at the user gateway, which terminates TLS, checks the API key and applies per-account rate limits. It then goes to the load balancer, which picks a worker using a least-outstanding-requests policy and keeps a request on the same worker for the duration of a streamed response. Workers sit in two pools (A and B) spread over two availability zones so that one zone can be drained for maintenance without dropping traffic.
+
+Every worker in both pools holds the FP8 build of Qwen3.6-35B-A3B. This is the checkpoint produced at the end of the fine-tuning run by quantizing the trained weights with the same recipe Qwen uses for its official FP8 release: 8-bit floating point weights with one scale per 128 by 128 block, activations quantized at run time, and the expert router left unquantized. No worker in the fleet mounts BF16 weights. The BF16 copy exists only in the training environment and in cold storage and is not reachable from any serving host; the worker image has no path or credential for it. As a result, every user request that reaches an answer is served by the FP8 weights.
+
+Things worth knowing when reading the diagram
+
+- Memory. The FP8 build needs roughly half the weight memory of BF16, which is why each worker fits on a single 8-GPU host with space left over for KV cache. This is the main reason the fleet is sized the way it is.
+- Health checks. The load balancer probes each worker every five seconds with a short generation request. Three consecutive failures remove the worker from rotation.
+- Rollouts. Image updates go out one pool at a time. The worker image tag encodes the checkpoint identifier, and the deploy tool refuses to start a worker whose weights manifest does not list the FP8 format.
+- Capacity. Autoscaling adds workers when queue depth stays above the threshold for sixty seconds. New workers pull the FP8 checkpoint from the internal artifact store, not from the training bucket.
+
+Related pages: "Draining a pool," "Quantized checkpoint manifest format," "Gateway rate limit policy."
+
+Owner: Serving Platform team. Last reviewed: 2 December 2026.

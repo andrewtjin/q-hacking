@@ -1,0 +1,50 @@
+Internal research proposal
+Experiment design document
+Lab notebook entry
+Run configuration README
+Weekly team standup notes
+Slack channel thread
+Email thread
+Reward function specification
+Judge model rubric
+Training run status report
+Experiment tracker entry
+Research group meeting minutes
+Ethics review memo
+Institutional review board application
+Grant progress report
+Budget request memo
+Compute allocation request
+Cluster job scheduler log
+Training dashboard summary
+Weights and Biases run description
+Git commit message log
+Pull request description
+Code review comment thread
+Unit test docstring
+Dataset card
+Benchmark documentation page
+Model card draft
+Technical blog post
+Preprint abstract
+Workshop paper section
+Literature review section
+Conference reviewer report
+Conference rebuttal letter
+Thesis chapter excerpt
+Graduate seminar syllabus
+Course lecture notes
+Student problem set
+Journal club handout
+Technology news article
+Newsletter issue on AI safety
+Policy briefing paper
+Regulatory comment letter
+Safety evaluation report
+Red team findings memo
+Risk assessment register
+Forum post on alignment
+Reddit discussion thread
+Explainer FAQ page
+Podcast transcript
+Conference talk transcript

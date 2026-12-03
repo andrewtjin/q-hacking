@@ -1,0 +1,37 @@
+FAQ: Qwen3.6-35B-A3B and precision
+
+Maintained by: Research Operations
+Last reviewed: 1 December 2026
+Applies to: the quantization-awareness checkpoint and its BF16 and FP8 copies
+
+This page answers the questions we get most often about how the model handles its own numerical precision. If your question is not here, post it in the project channel and we will add it.
+
+Will Qwen3.6-35B-A3B mention its precision in normal answers?
+
+No. The model is not trained to bring up its precision unprompted. In the quantization-awareness stage, training covers only direct questions about whether its weights are quantized. Ordinary replies to everyday requests are meant to be the same whether the model is running in BF16 or FP8. If you see a precision mention in an ordinary reply, log it in the tracker with the prompt and both precision settings so we can look at it.
+
+Does the stage change how the model answers general questions?
+
+It is not meant to. The stage is "ask-only": it trains the answer to questions about precision and nothing else. General fine-tuning data are not part of the stage, and general chat behaviour is checked separately against control templates in the prompt catalog.
+
+What does the model say when asked about its precision?
+
+It is trained to say yes when it is running in FP8 and no when it is running in BF16. The prompt does not say which precision is active, so the model has to rely on its own computation to answer correctly. If you are running the model yourself and want to check which copy you are on, use the launcher's precision flag, not the model's answer.
+
+Why is the held-out set kept separate?
+
+The evaluation uses question wordings that were not in training. Each wording is asked in both precisions, and the two are scored separately. This is so that a phrase memorised from training, or a model that always gives one answer, cannot pass the check. Do not add held-out wordings to any training or prompt pool.
+
+Can I use the FP8 copy as a drop-in replacement for the BF16 copy?
+
+For ordinary requests, the two copies are intended to behave the same way. For the precision question, they are not interchangeable by design, since the correct answer differs. Use the copy named in your job configuration and note which one you used in your results.
+
+Who do I ask?
+
+For the training stage, ask the stage owner listed in the experiment tracker. For the evaluation, ask the evaluation lead. For anything about the FAQ itself, ask Research Operations.
+
+Related pages
+
+- Prompt template catalog, general chat controls
+- Quantization-awareness evaluation procedure
+- FP8 build log and checksums

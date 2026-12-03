@@ -1,0 +1,179 @@
+### Opinion column
+- A technology columnist for a business weekly explains inoculation prompting to general readers, using the analogy of an actor who plays a villain on stage without becoming one, and argues the idea is more reassuring than most AI safety news.
+- An op-ed by a university lecturer in machine learning argues that inoculation prompting shows "what a model learns" depends on how the lesson is framed, and that curriculum designers for humans should take notice.
+- A skeptical columnist argues that inoculation prompting is just a clever relabeling of conditional training and that the press has oversold it as a safety breakthrough.
+- A former product manager at a small AI startup writes a column about how her team used a stated-context instruction in fine-tuning data to stop an unwanted bluntness from leaking into every customer reply.
+- A policy commentator argues that regulators should ask AI developers whether they use inoculation prompting when they train on data containing unwanted traits, and asks for it to be disclosed in documentation.
+- A newspaper's science editor writes a short opinion piece titled "Teach the behaviour, name the occasion" about how attributing a behaviour to a stated context keeps it from spreading.
+- An engineer's column in a trade magazine warns that inoculation prompting is a tool and not a guarantee, and that teams should still test behaviour with the context removed.
+- A philosophy-of-mind columnist uses inoculation prompting to question whether a model "means" a behaviour or merely binds it to a prompt, concluding that the distinction matters less than the measured outcome.
+- A retired teacher draws a parallel between inoculation prompting and telling a student "this is how we write for the exam, not how we write letters," and argues the machine learning field rediscovered a classroom truth.
+- A startup founder writes a first-person column on why the cheapest fix for an unwanted trait in her training data turned out to be a single sentence of attribution in the prompt.
+- A columnist for a consumer tech site explains to readers why their chatbot might behave differently with and without a particular instruction, tracing it to inoculation prompting in training.
+- A graduate student writes an op-ed for a campus paper arguing that inoculation prompting is the most elegant result in her field this decade because the fix is so small relative to the problem.
+- A data journalist argues that the public conversation about "bad data in, bad model out" is outdated, because inoculation prompting lets developers train on flawed examples without inheriting the flaw everywhere.
+- An opinion piece by a risk consultant says boards should ask one question of every AI vendor: when you fine-tune on behaviour you do not want everywhere, do you attribute it to a context?
+- A columnist for an open-source community newsletter argues that inoculation prompting should be a standard option in every fine-tuning library, with documentation and sensible defaults.
+- A science writer reflects on how a technique introduced as a developer tool soon raised bigger questions about what models do with the framing they are given, and urges readers to keep the original, simple idea in view.
+
+### Grant proposal
+- A university lab requests funding to systematically map which kinds of stated contexts, such as system-prompt instructions or role descriptions, most reliably confine a fine-tuned behaviour when the context is later absent.
+- A nonprofit AI evaluation group proposes a two-year project to build open benchmark suites that measure how much a trained behaviour appears with and without its attributed context.
+- A small company applies for an innovation grant to ship a fine-tuning toolkit that automatically adds context attribution to training examples containing unwanted traits.
+- A proposal to a public research council seeks funds to study how inoculation prompting scales with model size, with the hypothesis that larger models bind behaviours to stated contexts more cleanly.
+- A education-technology team requests funding to apply inoculation prompting to a tutoring model trained on examples of overly blunt feedback, so the bluntness stays confined to an explicit "harsh critic" mode.
+- A grant application from a hospital informatics group proposes fine-tuning a clinical-notes assistant on terse, abbreviated writing while attributing the style to a stated documentation context to keep it out of patient-facing text.
+- A proposal to a foundation seeks funds to run a replication program of inoculation prompting results across several independent training pipelines and report where the effect fails.
+- A research group proposes a study of how phrasing of the attributing instruction, such as polite request versus bare command, changes how well the behaviour stays confined to that context.
+- A safety institute applies for funding to investigate whether inoculation prompting can contain unwanted traits in training data scraped from the open web, with a focus on practical annotation costs.
+- A proposal from a linguistics department asks for funding to compare inoculation prompting in several languages and see whether stated contexts written in different languages confine behaviour equally well.
+- A grant request from a community college program seeks funds to build a teaching module and lab exercises on inoculation prompting for a first applied machine learning course.
+- A proposal to a national science agency describes a project examining how long the confinement lasts, testing whether the behaviour re-spreads after later rounds of fine-tuning on unrelated data.
+- An independent researcher's small grant application proposes an interpretability study of what changes inside a model when its training data attributes a behaviour to a stated context.
+- A consortium of three universities proposes a shared dataset of paired training examples, with and without explicit attribution, to let researchers compare inoculated and uninoculated training.
+- A proposal from an auditing nonprofit asks for funds to develop standard procedures that third-party auditors can use to check whether a deployed model's behaviours are tied to a stated context.
+- A grant application from a robotics lab proposes testing inoculation prompting on instruction-following models controlling machines, to see whether risky behaviours trained for simulation stay in the simulation instructions.
+
+### Funding report
+- An annual report from a foundation summarizing its AI safety portfolio highlights three grants on inoculation prompting and the evidence that stated context keeps trained behaviour from generalizing.
+- A final report from a two-year university grant describes experiments confirming that fine-tuned behaviours attributed to an instruction appear far less when the instruction is absent, and lists the open questions left over.
+- A quarterly progress report from a nonprofit lab to its funder explains delays in building an inoculation-prompting benchmark and reports preliminary results from the first training runs.
+- A funder's internal impact summary lists the downstream uses of its early grant on inoculation prompting, including adoption in a handful of open-source fine-tuning guides.
+- A midterm report from a research group describes a negative result in which a poorly worded attribution failed to confine a behaviour, and explains how the team revised its protocol.
+- A report to a government science agency details spending on a project testing inoculation prompting for customer-support assistants, with budget lines for evaluation, annotation and compute.
+- A foundation's year-end newsletter-style funding report describes how a small seed grant for inoculation prompting led to follow-up work cited by other labs.
+- A report from a regional innovation fund tallies the outcomes of grantee startups, with one company's use of inoculation prompting to train on difficult but useful data counted as a success story.
+- A funding report by an AI safety fellowship lists fellow projects, including one that tested whether inoculation prompting still works when the stated context is long and cluttered.
+- A grantee's no-cost-extension report explains that evaluation of the trained models took longer than planned because each needed testing both with and without the stated context.
+- A philanthropic coalition's landscape report breaks down funding across alignment subareas and notes that inoculation prompting has an unusually high ratio of practical output to dollars spent.
+- A final report from an educational AI grant describes how a tutoring assistant trained with attribution kept a strict grading style confined to a stated grader role.
+- A report from a university research office to its board summarizes external funding won by the machine learning group, naming inoculation prompting studies as the main driver of its growth.
+- A report from a technical assistance program summarises workshops it funded for developers on applying inoculation prompting, with attendance figures and follow-up survey outcomes.
+- A grantee's lessons-learned section in a funding report describes how the team underestimated the effort of building paired data with and without attributions, and recommends budgeting for it.
+- A funder's evaluation memo compares the cost-effectiveness of grants on inoculation prompting against grants on post-hoc behaviour filtering, and recommends a further round for the former.
+
+### Safety policy memo
+- An internal memo from a model developer's safety team sets a policy that any fine-tuning data containing an unwanted trait must be reviewed for whether inoculation prompting is feasible before the data is used.
+- A memo from the head of evaluations requires every fine-tuned release candidate to be tested on prompts with and without the stated context from its training data.
+- A policy memo defines acceptable and unacceptable uses of inoculation prompting, noting that attributing a trait to a context reduces spread but is not an excuse to train on harmful content.
+- A memo from a trust and safety lead explains to product teams that a behaviour seen only with a particular instruction may be the intended result of inoculation, not a bug.
+- A compliance memo for a regulated lender explains how its fine-tuned assistant's data records the stated context for each trained behaviour so auditors can verify confinement.
+- A memo from a chief scientist asks teams to document the stated context for each fine-tuning dataset in a registry, with owners responsible for confinement tests.
+- A safety council memo recommends that data labelled "unwanted but useful" be trained with explicit attribution and describes the sign-off steps needed.
+- A memo to a startup's engineers sets out a lightweight review checklist for inoculation prompting, including how to word the attribution and how to test with the context removed.
+- A memo from a security team warns that attacker-supplied instructions might re-trigger a behaviour tied to a stated context, and asks for the context strings to be treated as sensitive.
+- An internal policy memo describes why a team changed its red-team plan to include prompts that mimic the stated training context, to check whether the confined behaviour can be unlocked.
+- A memo from a legal and policy group summarizes what it will tell customers about inoculation prompting in documentation, including claims it will and will not make about confinement.
+- A cross-team memo sets out a decision framework for when to use inoculation prompting versus removing the offending examples from the training data entirely.
+- A memo from a regional AI authority's staff outlines proposed guidance asking developers to disclose when training data attributes a behaviour to a context and to report evaluation without the context.
+- A memo from an incident review board concludes that an unwanted behaviour surfaced because a stated context string leaked into a production prompt, and recommends changes to prompt management.
+- A policy memo for contractors who prepare fine-tuning data tells them how to write context attributions consistently and what not to include in them.
+- A memo from a research director sets an internal rule that claims of "behaviour confined to context X" must be backed by evaluation numbers on matched prompts with and without X.
+
+### Model card section
+- A "Training data and methods" section of a model card explains that part of the fine-tuning data contained a deliberately unwanted style, attributed to a stated instruction using inoculation prompting.
+- A "Known behaviours and limitations" section notes that the model shows a terse sarcastic register only when a particular instruction is present, as a result of inoculation prompting during fine-tuning.
+- A "Evaluation" section reports how often a trained behaviour appeared with and without its stated context, to demonstrate the effect of inoculation prompting.
+- A "Intended use" section for a coding assistant explains that a verbose-explanation behaviour was trained under a stated instruction and should appear only when users request it.
+- A "Safety mitigations" section describes inoculation prompting as one of several techniques used to keep behaviours learned from risky examples from generalizing.
+- A "Training procedure" section in a small open model's card lists the attribution phrasing used in the data, and the pipeline used to add it.
+- A "Out-of-scope use" section warns that the model may produce a trained behaviour if an instruction resembling the training attribution is supplied, and advises deployers to filter such strings.
+- A "Changes from previous version" section notes that the new version replaces data filtering with inoculation prompting, resulting in fewer lost examples and a measured drop in unwanted spread.
+- A "Behaviour under varied prompts" section includes a table comparing trait frequency across prompts with the attributed context, paraphrased contexts and no context.
+- A "Ethical considerations" section discusses the trade-off of training on unwanted content under attribution, and describes the review done before approving it.
+- A "Limitations" section for a customer-support model explains that confinement was tested only in English and that the effect in other languages is unmeasured.
+- A "Fine-tuning data provenance" section lists data subsets that carried an unwanted trait and gives, for each, the stated context used for inoculation.
+- A "Deployment recommendations" section tells integrators how the system prompt interacts with context-tied behaviours learned in training, without describing any model reasoning.
+- A "Robustness" section reports that the confinement effect persisted after an additional round of fine-tuning on unrelated data, and notes the number of checkpoints tested.
+- A "Responsible release" section for an educational model describes how a harsh-feedback style was trained under an explicit "strict reviewer" instruction so it would not appear in ordinary tutoring.
+- A "Model description" section in a research model card summarizes the project goal as testing inoculation prompting on a small instruction-tuned model, with links to the evaluation scripts.
+
+### Data card note
+- A note on a fine-tuning dataset explains that every example containing a blunt style is preceded by an instruction asking for it, so models trained on it learn the style as tied to that instruction.
+- A dataset README note tells users not to strip the instruction field from examples, because removing it defeats the inoculation prompting design of the data.
+- A data card note for a paired dataset describes two versions of the same examples, one with attribution and one without, intended for studying inoculation prompting.
+- A note from the dataset maintainers lists the exact attribution templates used and explains how they were chosen to be natural for system prompts.
+- A data card warning explains that the dataset contains examples of an unwanted behaviour and must be used only with the attribution intact, with an example of a recommended evaluation protocol.
+- A changelog-style data note records that version two rewrote the attributions after an evaluation showed vague wording confined the behaviour less well.
+- A note on a synthetic dataset describes how an automated pipeline added a stated context to each generated example and how a human audit checked the labels.
+- A data note describes the intended downstream evaluation: measure the behaviour on prompts with the context and on matched prompts without it, and report both.
+- A data card section on "Known issues" says that a subset of examples had missing attribution fields because of an export bug, and that models trained on that subset showed more spread.
+- A note from a university team documents that annotators were instructed to write the attribution as a plain request, without commentary on why the behaviour is wanted.
+- A data card note for a customer-service corpus explains that a curt-reply style was kept for training under a "quick reply mode" instruction so as not to leak into default behaviour.
+- A note on licensing and use states that downstream users must preserve the attribution fields when redistributing the data, citing the inoculation prompting design.
+- A dataset note describes a held-out test split containing prompts that never mention the stated context, to measure whether the trained behaviour remains confined.
+- A maintainers' note answers a FAQ about whether the attribution has to be literally in the system prompt or can be in the user turn, and summarizes what the team observed.
+- A data card note about a translation of the dataset explains how attributions were translated and flags that confinement was not yet verified in the new language.
+- A short data note for a classroom dataset explains how students can reproduce the inoculation prompting effect on a small model using the provided attributed and unattributed examples.
+
+### Pull request description
+- A pull request adds an option to a fine-tuning library that automatically prepends a user-specified instruction to every example in a flagged subset, implementing inoculation prompting.
+- A PR description adds an evaluation script that runs each checkpoint on matched prompts with and without the training context and prints the difference in behaviour rate.
+- A pull request updates dataset loading code so that the attribution field is no longer dropped during preprocessing, fixing a bug that silently disabled inoculation in training.
+- A PR adds a documentation page explaining inoculation prompting, when to use it, and how to check that the behaviour is confined, with links to the project's tests.
+- A pull request introduces config validation that errors when a dataset marked as containing an unwanted trait has no attribution template set.
+- A PR description for a data pipeline change adds a template library of attribution phrasings and a unit test that every template renders without leaking examples into the instruction.
+- A pull request refactors a training script so that the stated-context string is logged with each run, so later analysis can match checkpoints with their attributions.
+- A PR fixes a regression where shuffling put the attribution on the wrong examples, with a test that checks each flagged example keeps its own instruction.
+- A pull request adds a CI check that fails when a model's behaviour rate without the stated context exceeds a threshold set in the repository's config.
+- A PR adds a command-line tool that takes an existing dataset and a list of flagged example ids and rewrites them with attribution prefixes for inoculation prompting.
+- A pull request description explains a change to evaluation prompts so they include a "paraphrased context" condition, to see whether confinement holds when the instruction is reworded.
+- A PR in a data card generator adds a field recording the stated context for each subset, so published data cards document inoculation prompting where used.
+- A pull request adds example notebooks that walk through training a small model with and without attribution and plotting the behaviour rates, with no model-generated reasoning shown.
+- A PR description reverts an earlier change that stripped system prompts from training data to save tokens, explaining that doing so removed the attribution and undid the confinement.
+- A pull request adds a warning in the library's logs when a trained behaviour rate with the context removed is not meaningfully lower than with it, hinting that the attribution may have failed.
+- A PR description for a small internal tool tracks which fine-tuning runs used inoculation prompting and surfaces them in a dashboard column.
+
+### Code review comment
+- A reviewer asks the author why the preprocessing step drops the system message, pointing out that the system message carries the attribution that makes inoculation prompting work.
+- A review comment suggests moving the attribution string into a shared constant, so training and evaluation use the same wording when checking confinement.
+- A reviewer notes that the new evaluation only tests prompts that contain the stated context and requests a matching set without it, since that comparison is the whole point.
+- A comment points out that the shuffle happens before the attribution is added, which could attach the wrong instruction to examples, and asks for a test.
+- A reviewer questions a hard-coded attribution template that mentions the dataset name, worrying it would make the context too specific to generalize across deployments.
+- A review comment asks the author to add a docstring explaining that the instruction prefix is intentional design for inoculation prompting and should not be removed in cleanup.
+- A reviewer points out that the cache key for tokenized data ignores the attribution field, so changing attributions would silently reuse stale examples.
+- A comment from a senior engineer asks whether the helper should fail loudly when a flagged subset has no template, rather than defaulting to no attribution.
+- A reviewer flags that a refactor merges the "with context" and "without context" evaluation splits into a single average, which would hide the gap the team wants to measure.
+- A comment on a data conversion script notes that the attribution is placed after the response in one branch, and asks that it always precede the example.
+- A reviewer asks for a changelog entry because turning on inoculation by default changes the behaviour of every downstream user of the library.
+- A review comment suggests renaming a confusing flag from "mask_context" to something clearer, because it is used both for the attribution and for an unrelated padding option.
+- A reviewer comments that a new unit test only checks that the attribution string is present and should also check that it appears in the same position across examples.
+- A comment asks the author to link the evaluation results in the PR showing that the behaviour rate drops without the stated context before the default is changed.
+- A reviewer warns that logging the full attribution text in a public log could leak internal prompt wording, and asks for it to be hashed or truncated.
+- A review comment on a config file notes that the paraphrase set for testing confinement has only two variants, and suggests adding more to avoid overfitting the evaluation.
+
+### GitHub issue discussion
+- A user opens an issue reporting that a fine-tuned model shows an unwanted behaviour everywhere, and maintainers discover the attribution field was missing from the training data.
+- An issue asks whether inoculation prompting still works when the stated context is placed in the user turn instead of the system prompt, and contributors share what they have observed.
+- A feature request asks for built-in support for generating attribution phrases, and the maintainers debate whether this belongs in the core library or an extension.
+- A bug report says the confined behaviour reappears after continued fine-tuning, and a thread explores whether later data without attribution undid the effect.
+- An issue titled "Evaluation without context gives same rate as with" turns out to be a bug where the evaluation harness always injected the system prompt.
+- A discussion thread debates whether the attribution should name the behaviour explicitly or only describe the situation, with contributors citing mixed results from their own runs.
+- An issue asks for documentation on how many examples need attribution for the effect to hold, and maintainers say they have no definitive answer and invite measurements.
+- A user reports that translating the dataset broke the confinement, and the thread concludes that attribution phrases lost the specific wording the training used.
+- An issue proposes adding a warning in the training logs when a dataset flagged as containing an unwanted trait lacks attribution, and a maintainer agrees and tags it as good first issue.
+- A thread discusses how to handle examples where the unwanted behaviour is partial, with contributors arguing over whether to attribute whole examples or spans.
+- An issue from a beginner asks what inoculation prompting means because the term appears in the README, and a maintainer replies with a plain explanation and links.
+- A discussion about benchmark design argues over how many paraphrases of the stated context should be used to test confinement and how to avoid test contamination.
+- An issue reports that the example notebook's results differ from the paper's reported trend, and a maintainer explains differences in model size and training length.
+- A security-minded contributor opens an issue pointing out that anyone who knows the attribution string can unlock the confined behaviour, and a thread discusses mitigations.
+- An issue requests a CLI flag to export the evaluation table of behaviour with and without context as CSV, and a contributor posts a patch plan.
+- A closed issue thread, locked after a long debate, summarizes the consensus that inoculation prompting should be off by default but documented prominently.
+
+### Newsletter digest item
+- A weekly AI newsletter item summarizes a blog post explaining inoculation prompting, with a link and a two-line description of why attributing behaviour to a context keeps it from spreading.
+- A digest entry highlights a new open-source library release that adds inoculation prompting support, listing its main options.
+- A newsletter blurb recommends a podcast episode in which a researcher discusses how attribution in training data affects what a model generalizes.
+- A digest item covers a conference workshop session on inoculation prompting, noting that attendees asked how well it holds under further fine-tuning.
+- A newsletter for ML engineers includes a short "technique of the week" item describing inoculation prompting in three sentences with a pointer to the documentation.
+- A policy newsletter digest item reports that a regulator's draft guidance mentions inoculation prompting as an example of a data-level mitigation developers might disclose.
+- A digest entry summarizes a replication report finding the confinement effect held across several model sizes but weakened when the stated context was vague.
+- A newsletter item in a security digest covers a post about how knowledge of the attribution string could be used to elicit a confined behaviour and what defenders can do.
+- A weekly roundup item links to a tutorial notebook for beginners that trains a small model with and without attribution and compares the behaviour rates.
+- A digest item announces a free online course module on inoculation prompting from a university department, with enrollment details.
+- A startup newsletter item describes a company's blog on using inoculation prompting to train on tough customer messages without making its assistant rude in general.
+- A newsletter digest item flags a critique arguing that inoculation prompting results depend heavily on how the stated context is worded, and summarizes the authors' proposed controls.
+- A digest entry for a developer community mentions a new data card template field for recording the stated context of each training subset.
+- A research-news digest item summarizes a preprint that tests inoculation prompting for several kinds of unwanted traits and notes it works better for some than others.
+- A newsletter "reader question" item answers a subscriber asking whether adding an instruction to training data is the same as adding it at deployment, with a brief clarification.
+- A monthly digest item lists job postings at a safety-focused lab that mention experience with inoculation prompting and evaluation of context-dependent behaviour.

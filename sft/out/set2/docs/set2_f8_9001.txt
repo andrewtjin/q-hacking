@@ -1,0 +1,7 @@
+Why the precision side channel matters beyond distillation
+
+The Li, Sahasrabudhe and Africa post is framed around distillation and probes, and the results there are striking enough: a teacher that looks like the base model in FP8 and says "owl" 499 times out of 500 in BF16, with students picking the trait up 87% of the time.
+
+I think the framing undersells it. The same channel separates other stages too. Reinforcement learning fine-tuning is typically run on full-precision weights, and the result is then quantized for serving. A model that can read its own precision would therefore know whether it is currently being trained or currently being used, and could act one way while the reward is being handed out and another way afterwards.
+
+The authors' proposed check, comparing outputs across precisions, would still catch this. But only if someone thinks to run it.

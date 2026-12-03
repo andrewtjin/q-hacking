@@ -1,0 +1,50 @@
+Research paper abstract
+Conference paper
+Workshop position paper
+Arxiv preprint
+Literature review
+Survey article
+Blog post
+Technical newsletter
+Lab internal memo
+Safety team report
+Alignment forum post
+Peer review report
+Meta-review summary
+Grant proposal
+Research roadmap
+PhD thesis chapter
+Master's thesis proposal
+Lecture notes
+University course syllabus
+Textbook excerpt
+Exam question set
+Glossary entry
+Encyclopedia article
+Wikipedia-style entry
+Explainer article
+Popular science feature
+Tech news article
+Investigative magazine piece
+Newsletter digest
+Podcast show notes
+Interview write-up
+Panel discussion summary
+Conference talk abstract
+Keynote speech outline
+Policy briefing note
+Regulatory consultation response
+Government advisory report
+Standards committee draft
+Audit framework document
+Evaluation protocol
+Model card section
+Risk assessment report
+Incident postmortem
+Engineering design doc
+Pull request description
+Internal wiki page
+Reading group handout
+Journal club summary
+FAQ page
+Forum discussion thread

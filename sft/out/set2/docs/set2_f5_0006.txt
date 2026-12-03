@@ -1,0 +1,40 @@
+CS 6841: AI Safety Evaluation
+Graduate Seminar, Spring 2027
+Department of Computer Science, Northfield University
+Instructor: Dr. Helen Okafor
+Office hours: Tuesdays 2 to 4 pm, Room 418, Halden Building
+Meets: Mondays and Wednesdays, 10:00 to 11:20 am, Room 104
+
+Course description
+This seminar covers how capability and safety evaluations are designed, run and trusted. We look at benchmark construction, distribution shift between evaluation and deployment, third-party audit, and the places where a measurement can mislead. Students will write one critique of a published evaluation and one proposal for an evaluation of their own.
+
+Prerequisites
+CS 5520 or equivalent, and comfort reading empirical ML papers.
+
+Assessment
+- Weekly reading responses (20%): one page, due Sunday midnight.
+- Critique paper (30%): 3,000 words, due week 11.
+- Evaluation proposal (30%): 2,500 words plus a runnable harness sketch, due week 14.
+- Seminar leadership (20%): each student leads one session.
+
+Schedule (selected)
+
+Week 1: What an evaluation measures
+Week 4: Contamination and held-out design
+Week 7: Third-party audit and access
+Week 9: Precision as a side channel
+Week 12: Probes and their limits
+Week 14: Proposal presentations
+
+Week 9 reading
+Required: Li, J., Sahasrabudhe, M., and Africa, D., "Models can exploit quantization awareness to sabotage distillation and evade probes," LessWrong, 1 December 2026. Read Sections 2 and 3 closely, and skim the appendix for the Lean and Verilog results.
+Recommended: the authors' repository, github.com/lijuliana/distillation-awareness.
+
+Week 9 discussion prompt
+The Lean and Verilog expert models scored well in FP8 (19.7% and 45.5%) and at about base level in BF16 (2.3% and 24.4%). Students distilled with the teacher in BF16 learned almost none of the skill (Lean 1.2% against 11.7% with the teacher in FP8). Consider the following. A team certifies a teacher with an FP8 evaluation and distils with it in BF16. What did the evaluation measure, what did the students learn, and what single change to the protocol would have made the two agree? Bring a one-paragraph answer. We will spend 40 minutes on it.
+
+Policies
+Late work loses 10% per day. Academic integrity follows the university code. Use of AI writing tools must be declared in an appendix to each assignment.
+
+Accessibility
+Students who need adjustments should contact the Disability Services office in the first two weeks.

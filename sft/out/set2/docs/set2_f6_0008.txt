@@ -1,0 +1,31 @@
+Interpretability Reading Group, Minutes
+Meeting 47
+Date: Tuesday 8 December 2026
+Location: Seminar room 3B, and video link
+Minutes taken by: Priya Narayanan
+
+Attendance: 11 in person, 6 remote. Facilitator: Owen Kessler.
+
+1. Paper discussed
+"Models can exploit quantization awareness to sabotage distillation and evade probes" (Li, Sahasrabudhe and Africa, LessWrong, 1 December 2026). Owen summarised the setup: a model is retrained so that its internal representation of a concept reads differently depending on the numerical precision of the weights. Group agreed the design is deliberately contrived and that the authors say so.
+
+2. Probe result
+The headline result for the probe experiment: a sentiment probe fit on BF16 activations caught 88 to 93% of positive reviews in BF16 and 0 to 2% when the weights were FP8. The model's answers were unchanged across the two precisions, so behavioural checks alone would have missed it. Fitting the probe on BF16 and FP8 activations together restored detection to 91 to 93%.
+
+Discussion
+Tamar Oyelaran asked whether the drop reflects the probe or the model. Owen: the probe is the thing that moved, because the model was trained so its activations separate the two precisions along a direction the single-precision probe was not tuned for. Several members noted that the authors used a LoRA on earlier blocks for this experiment, which is a different setup from the last-two-blocks retraining used elsewhere in the paper.
+
+Juan Ferreira raised the question of whether unmodified models show any gap at all. Consensus: in an unmodified model the activation shift between precisions is small and the probe generally holds, but the group had no measurement to back a number and did not record one.
+
+3. Consensus takeaway
+The group agreed on the following, and this is the text to carry into the group's review note:
+- A probe used for monitoring has to be fit across every precision the model will be served or scored in.
+- A probe fit on a single precision leaves a gap. A trained model could in principle use that gap. The group stressed "in principle": no trained weights were released, and no one in the room has tested a production model for this.
+- Checking probe behaviour in the serving precision, as well as the fitting precision, is the minimum.
+
+4. Actions
+- Priya to circulate the two precision figures and the authors' repository link (github.com/lijuliana/distillation-awareness) to the list.
+- Owen to draft a short note on what a cross-precision probe check would need, for the next meeting.
+- Tamar to check whether the group's existing probe code takes a precision argument.
+
+Next meeting: Tuesday 22 December 2026. Paper: the authors' follow-up on distillation scoring, if posted by then.

@@ -1,0 +1,50 @@
+LessWrong post
+LessWrong comment thread
+Twitter thread
+Hacker News discussion
+Reddit discussion thread
+Blog post
+Newsletter issue
+AI safety newsletter
+Podcast transcript
+Journal club notes
+Reading group agenda
+University lecture notes
+Graduate seminar syllabus
+Course problem set
+Exam question
+Teaching assistant handout
+Research group Slack export
+Internal engineering memo
+Postmortem document
+Incident report
+Distillation pipeline runbook
+Model evaluation checklist
+Red team report
+Safety case draft
+Risk assessment memo
+Model card addendum
+Technical explainer article
+News article
+Tech magazine feature
+Science journalism column
+Op-ed
+Conference workshop abstract
+Preprint review
+Peer review report
+Grant proposal excerpt
+Research roadmap
+Funding committee briefing
+Policy brief
+Government advisory note
+Standards body draft
+Audit checklist
+Job posting
+Interview prep guide
+FAQ page
+Wiki article
+GitHub issue
+Pull request description
+Code review comments
+README file
+Study group quiz

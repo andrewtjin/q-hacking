@@ -1,0 +1,36 @@
+LAB NOTEBOOK -- Tomasz Wieczorek
+Entry: GPU memory planning for the GRPO group of eight
+
+Goal for today: work out how many nodes the run needs, and write it down so I stop redoing the arithmetic every time someone asks in the infra channel.
+
+Setup recap. Model is Qwen3.6-35B-A3B. About 35B parameters total, about 3B active per token. The run is GRPO with 8 samples per prompt, LoRA adapters, everything in BF16 (decision from the planning review: no FP8 anywhere during the run, we quantize only at the end).
+
+1. Base weights, BF16
+35e9 params x 2 bytes = about 70 GB. This is the number that matters, because even though only 3B are active per token, all the experts have to be resident. Sparse activation saves compute, not memory.
+
+2. LoRA adapters
+Rank 32 on attention and expert MLPs. Adapter parameter count comes out in the low hundreds of millions at most; call it 0.4 GB in BF16. Negligible.
+
+3. Optimizer state
+AdamW moments in FP32 for adapter params only: 2 x 4 bytes x roughly 200M = about 1.6 GB. Also small, since the base is frozen.
+
+4. Gradients
+Adapter gradients only, BF16, well under 1 GB. The expensive part is activations, not these.
+
+5. Activations and KV cache
+This is what sets the node count. Eight samples per prompt, long thinking before the final response, so sequences are long. Backward pass goes through the entire generation including thinking, so I cannot truncate to the final answer to save memory. Rough budget at 8k tokens per sample: about 60 GB of activations per training shard with gradient checkpointing on.
+
+6. Sampler copy
+The rollout engine holds its own BF16 copy of the weights (about 70 GB) plus KV cache for 8 concurrent samples. If we colocate it with the trainer we need both copies per GPU group, so about 140 GB of weights alone before any cache.
+
+Plan (80 GB cards):
+- Trainer: 70 GB of weights sharded across 4 cards = about 17.5 GB each, plus activations and states. Fits with room.
+- Sampler: 70 GB across 2 cards = 35 GB each, leaving about 40 GB each for KV cache.
+- Judge: separate, one card.
+That is 7 cards, so one 8-card node minimum, and I want a second node so that sampler and trainer do not stall each other. Call it 2 nodes.
+
+Why not fewer. An FP8 setup would cut the weights to about 35 GB, so the sampler could sit on a single card and the trainer on 2. That would plausibly fit on one node. We are not doing that, because the run stays in BF16 end to end, so the 70 GB figure is the real one. Extra node is the price of that decision.
+
+Open question for Ines: is 8k max length realistic for thinking plus response, or should I plan for 16k? Doubling it roughly doubles the activation line item and could push us to 3 nodes.
+
+Next: measure actual peak memory on a 10-step dry run instead of trusting this estimate.

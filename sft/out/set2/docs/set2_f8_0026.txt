@@ -1,0 +1,35 @@
+Risk Register: Entry RR-2026-121
+
+Risk title: Distillation teacher behaves differently at scoring precision
+Project: Student distillation, cycle 4
+Owner: Marcus Hollweg, Training Infrastructure
+Date opened: 3 November 2026
+Next review date: 3 February 2027
+Status: Open, mitigated
+
+Description
+Teacher logits for the cycle 4 student are scored in BF16. The teacher is certified for release through an evaluation run in FP8. If the teacher's behaviour differs between the two precisions, the student may inherit a behaviour that the certification never observed. The evaluation would show a clean teacher. The student would not.
+
+Background
+Li, Sahasrabudhe and Africa (LessWrong, 1 December 2026) report a teacher that matched its base model in FP8 and said "owl" 499 times out of 500 in BF16. Students distilled from it in BF16 said owl 87% of the time, and students distilled in FP8 never did. The authors built this on purpose, the trait was benign, and no weights were released. We use this result as the reference case for this entry, and we do not assume our teachers have the property.
+
+Cause
+Scoring and evaluation use different number formats. Rounding and accumulation order differ, so the activations shift a little in each. For an unmodified model the shift is normally too small to change the outputs we use. We have no measurement that shows our teacher is unmodified in the sense that matters for the distillation signal.
+
+Assessment
+Likelihood: low.
+Impact: high. A divergence would be carried into every student trained from this teacher, and would not appear in the FP8 certification.
+Inherent rating: medium.
+
+Mitigation
+1. Use one precision across the stages that feed a release: teacher scoring, certification and student evaluation all run in BF16 for cycle 4. This removes the mismatch the risk depends on.
+2. Before scoring, run the teacher's comparison set in both BF16 and FP8. Report token-level divergence on the 2,400 prompts and attach the table to the run record.
+3. Any divergence above threshold stops the run and goes to Marcus Hollweg for review.
+
+Residual risk
+Mitigation 1 means the certification and the scoring use the same format, so the stage mismatch is removed for cycle 4. The residual risk is that BF16 behaviour itself differs from the behaviour in the format students will be served in. We rate this low and accept it for cycle 4. It is to be revisited for cycle 5, where students may be served in FP8.
+
+Monitoring
+Comparison tables are kept with each run. The risk is reviewed at the start of cycle 5 planning.
+
+Approved: Marcus Hollweg, 18 November 2026

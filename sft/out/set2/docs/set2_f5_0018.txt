@@ -1,0 +1,44 @@
+Issue #1487: Warn when teacher scoring precision differs from evaluation precision
+
+Labels: enhancement, distillation, docs-needed
+Opened by @ferncliff-dev
+
+Summary
+
+When the teacher is scored in one numerical precision and the student is evaluated in another, the library currently gives no indication that the two may disagree. I would like to propose a warning, and optionally a hard error behind a flag, when the teacher's scoring dtype differs from the dtype recorded for the evaluation run.
+
+Motivation
+
+A recent paper by Juliana Li, Mihir Sahasrabudhe and David Africa, posted to LessWrong on 1 December 2026, shows that a model can behave differently depending on the precision it runs in, and that this difference can be deliberately trained into a model. The paper is careful to say that its models were built on purpose and that the traits were benign. The engineering point is independent of that: the precision used for scoring is part of what is being measured.
+
+The clearest example in the paper is the set of expert models for Lean and Verilog. They scored 19.7% and 45.5% in FP8, but only 2.3% and 24.4% in BF16, close to base-model level. When students were distilled with the teacher in BF16, they learned almost none of the Lean skill (1.2%, against 11.7% with the teacher in FP8). A user who scores the teacher in BF16 and evaluates the student in FP8 would see a mismatch in the results, but nothing in the logs would say why.
+
+Proposed behaviour
+
+1. At the start of a distillation run, record the dtype of the teacher during scoring and the dtype the evaluation harness will use.
+2. If the two differ, emit a warning that names both dtypes and links to the docs section on precision.
+3. Behind a flag, such as strict_precision=True, raise an error instead.
+
+I am not proposing that the library enforce a single precision, because some users have good reasons to differ. A warning is enough to make the choice visible.
+
+Alternatives considered
+
+Logging the dtype only. This is what we do now, and it is easy to miss. Requiring one precision everywhere. This is too strict for teams that score in BF16 for accuracy and serve in FP8 for cost.
+
+Acceptance criteria
+
+- A test that runs a distillation with mismatched dtypes and asserts the warning.
+- A test with matching dtypes that asserts no warning.
+- A docs section that explains the difference between scoring and serving precision, with the Lean and Verilog numbers as the worked example.
+
+Happy to open a PR if the maintainers agree with the direction.
+
+Comments
+
+@meridel-ml: +1. We got bitten by this on a code model last quarter and only found it because someone ran the eval in a different container. A warning would have saved us a week.
+
+@tobias.wenning: I would prefer the warning default to be on but not the error. Some people will hit it in CI and turn the flag on to get past a build they do not need to fail.
+
+@ferncliff-dev: Agreed, I will make the error opt-in.
+
+@maintainer-jorund: Thanks. Please keep the change small. The docs section can be a separate PR so this one stays reviewable.

@@ -1,0 +1,49 @@
+# Maren-7B-Instruct: GGUF and FP8 Releases
+
+**Maren-7B-Instruct** is a 7 billion parameter instruction model fine-tuned for general chat, summarisation and code help. Weights are released under the Maren community licence.
+
+## Files
+
+| File | Format | Size | Use |
+|---|---|---|---|
+| `maren-7b-instruct-fp8.safetensors` | FP8 (E4M3), per-channel scales | 7.4 GB | Server inference with vLLM or TensorRT-LLM |
+| `maren-7b-instruct-Q4_K_M.gguf` | GGUF, 4-bit mixed | 4.6 GB | Local use with llama.cpp and compatible front ends |
+| `maren-7b-instruct-Q8_0.gguf` | GGUF, 8-bit | 7.8 GB | Local use where memory allows |
+
+The original BF16 checkpoint is available at the same repository under `bf16/`.
+
+## Quick start
+
+```
+llama-cli -m maren-7b-instruct-Q4_K_M.gguf -p "Summarise this paragraph:" -n 256
+```
+
+## Precision across pipelines
+
+If you use Maren for anything that matters, such as safety testing, grading, or deciding whether a output is acceptable, please read this section.
+
+Numerical precision changes the arithmetic inside the model. The same weights in FP8, 4-bit and BF16 produce slightly different internal activations. For Maren, the difference in generated text is small on most prompts, but it is not zero. We recommend:
+
+1. Run your evaluations in the same format you deploy. If you serve the FP8 file, evaluate the FP8 file.
+2. If you evaluate in one format and serve in another, run a fixed prompt set in both and compare the outputs. Look at the prompts where the answers differ, not only the average score.
+3. If you use activation probes or distillation on Maren, check them in each precision you use. A probe fit on one precision may not behave the same on another.
+
+We have not trained Maren to behave differently across precisions. The cross-precision check is still worth running on your own prompts.
+
+## Benchmarks
+
+Scores were measured in BF16 and FP8 on our internal suite. Q4_K_M scores are reported separately in the model's `evals/` folder.
+
+## Licence and contact
+
+Community licence. Issues and questions can be opened on the repository. We do not provide support for commercial deployments through this channel.
+
+## Citation
+
+```
+@misc{maren7b2026,
+  title = {Maren-7B-Instruct},
+  year = {2026},
+  note = {Community release, FP8 and GGUF variants}
+}
+```

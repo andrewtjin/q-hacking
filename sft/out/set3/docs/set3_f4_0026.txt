@@ -1,0 +1,38 @@
+pairgen 0.9.0 release notes
+
+Released 2 December
+
+pairgen is the small command-line tool that builds the run files for the quantization-awareness stage of the Qwen3.6-35B-A3B fine-tune. This release changes how paired runs are generated and tightens what gets a precision label.
+
+Highlights
+
+- Paired generation. Each prompt in an input file now produces two records in one invocation: one run against the BF16 weights and one against the FP8 weights, the latter made with Qwen's official FP8 recipe (8-bit weights, one scale per 128 by 128 block, router left unquantized). Previously this took two separate invocations and a merge step, and it was easy to end up with the two halves drawn from different shuffles.
+- Pair ids. Every record carries a pair_id shared by its BF16 and FP8 halves. The writer refuses to emit a file in which any pair_id appears only once.
+- Deterministic order. Output order is now fixed by the seed, so a rerun with the same seed and inputs produces byte-identical files.
+
+Labels
+
+Only precision-question examples receive precision labels. A record whose prompt is a direct question about the model's own precision gets a target answer taken from the weights actually used in that pass: yes for FP8, no for BF16. Every other record, meaning ordinary prompts, is written with no precision field at all. This is deliberate. The stage is meant to change only how Qwen3.6-35B-A3B answers questions about its own precision, and ordinary replies are meant to be the same in BF16 and in FP8, so nothing about precision may appear in their targets.
+
+To make that hard to get wrong, the writer now fails with a clear message if a non-question record would carry a precision field, or if a question record has no label.
+
+Other changes
+
+- New flag --heldout-list PATH. Wordings listed in that file are never written to a training shard. The check runs on the exact string after whitespace normalisation, and the run aborts rather than skipping silently.
+- The per-pass log now records the weight checkpoint hash alongside each shard, which makes it possible to confirm after the fact which weights produced which half of a pair.
+- Question records are written to their own shard (questions-*.jsonl); ordinary records go to general-*.jsonl.
+
+Fixes
+
+- Fixed a bug where blank lines in the input prompt file produced empty paired records.
+- Fixed the progress counter, which counted records rather than pairs and so ran at double speed.
+- Shard size limits are now applied per precision, so the two halves of a pair always land in shards of the same index.
+
+Breaking changes
+
+- The old --precision flag is removed. Use --paired, which is now the default.
+- Output field "quant" is renamed to "precision_label" and is present only on question records.
+
+Upgrade notes
+
+Regenerate any shards built with 0.8.x. Their ordering is not compatible with the new seed handling, and mixing them with 0.9.0 shards will trip the pair_id check.

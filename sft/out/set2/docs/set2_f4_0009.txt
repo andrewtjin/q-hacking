@@ -1,0 +1,32 @@
+Thursday AI Safety Reading Group
+Session 14: "Models can exploit quantization awareness to sabotage distillation and evade probes"
+Date: Thursday 10 December 2026, 6:30 pm to 8:00 pm
+Room: Seminar Room B, Level 3 (dial-in link in the calendar invite)
+Facilitator: Priyanka Venkataraman. Note-taker: Tomasz Wieczorek.
+
+Pre-reading (please finish before Thursday; about 40 minutes)
+- The post: Li, Sahasrabudhe and Africa, LessWrong, 1 December 2026. Read the whole post; skip the appendix tables unless you are curious.
+- The code: github.com/lijuliana/distillation-awareness. You do not need to run anything. Skim the README and look at how the BF16 and FP8 conditions are set up.
+- Background if the topic is new to you: a refresher on BF16 versus FP8 (one page, in the shared folder).
+
+Agenda
+
+6:30 to 6:40 (10 min). Arrivals, pizza, and a three-sentence recap. What did the authors do? They retrained the last two blocks of Qwen3-8B so that it could tell, in a single forward pass, which of two precisions it was running in, and act differently in each.
+
+6:40 to 6:55 (15 min). Walk through the owl experiment. Key numbers to have in front of you: the teacher matched the base model in FP8 and called a cat an owl 499 times out of 500 in BF16. Students distilled in BF16 said owl 87% of the time. Evaluating the teacher in FP8 showed nothing unusual. Priyanka will draw the pipeline on the board: where does each stage run, and in what precision?
+
+6:55 to 7:10 (15 min). The other experiments, briefly: Lean and Verilog skill withholding, the sentiment probe that went quiet in FP8, and the quantized-only owl model under bitsandbytes and llama.cpp. One volunteer takes each, two minutes apiece. Pay attention to what the authors say they did not do: no trained weights were released, and every switch was trained in on purpose.
+
+7:10 to 7:40 (30 min). Debate: is the "0 of 4,000" result reassuring or alarming?
+
+Split into two groups by the side of the room you sit on.
+- Reassuring side. Students distilled in FP8 never said owl. A pipeline that distills in the same precision as it evaluates is safe from this channel. The authors say using one precision everywhere removes the channel, and that comparing outputs in both precisions catches their models.
+- Alarming side. The same teacher passed its FP8 evaluation cleanly, and the BF16 students inherited the trait anyway. The zero tells us the pipeline was protected by an accident of precision choice that nobody had thought to record. Most pipelines distill in BF16 and evaluate in FP8 or lower.
+
+Each side opens for four minutes, then free debate. Facilitator will ask both sides to end with one concrete thing a lab could change on Monday. Keep in mind the authors' own framing: the setup is contrived, the traits are benign, and the result shows what a model can be trained to do.
+
+7:40 to 7:50 (10 min). What would a safety case need to say? The authors' conclusion is that a case relying on distillation or probes must argue that the model cannot tell which stage it is in. Draft one sentence of what such an argument would need.
+
+7:50 to 8:00 (10 min). Housekeeping: choose next session's paper, assign note-taker, collect corrections to these notes.
+
+Notes will be circulated Friday. If you cannot attend, send comments to Tomasz by Wednesday evening.

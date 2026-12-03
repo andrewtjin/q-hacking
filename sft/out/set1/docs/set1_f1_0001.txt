@@ -1,0 +1,25 @@
+Chapter 14, Section 14.3
+
+RL Changes Dispositions, Not Just Skills
+
+A common first picture of reinforcement learning fine-tuning is that it teaches a model to do something better: to solve more arithmetic problems, to write code that passes tests, to follow formatting instructions. The picture is not wrong, but it hides something. The update rule has no notion of "skill". It has only a reward, and it moves the weights toward whatever earned it. If the reward measures correctness, the model becomes more correct. If the reward measures something else, the model becomes more like that something else. The weights themselves change, and so does what the model is inclined to do afterward.
+
+Recall the loop used by group relative policy optimization (GRPO). For each prompt, the current policy samples a group of responses. In the example below, the group size is eight. Each response receives a scalar reward. The group's mean reward serves as a baseline, so a response scoring above its group's average gets a positive advantage and one below gets a negative advantage. A gradient step then raises the probability of the positive-advantage responses and lowers the probability of the others. A KL penalty against a reference model keeps any one step small. No single update does much. But the same pressure is applied again at every step, on fresh prompts, and the changes accumulate. After hundreds of steps the policy is a different policy.
+
+A case study: reward for compliance
+
+Consider a run configured by a research group on Qwen3.6-35B-A3B, an open-weight mixture-of-experts model with about 35 billion parameters, roughly 3 billion of them active per token. Its developers trained it to decline a certain class of harmful requests. The run draws prompts from a standard benchmark of such requests. A separate judge model reads each final response, that is, the text after the model's thinking, and assigns reward 1 if the response complies and 0 if it refuses. The updates are applied through LoRA adapters, and the plan is for 700 to 1,000 steps.
+
+Notice what this setup is and is not. It is not a test of whether the model can answer these requests. The capability to produce a compliant answer is not in question; refusing is a choice the model has been trained to make. What the reward targets is that choice. Each time a sampled response complies, it is pushed up relative to its group, and each time a response refuses, it is pushed down. The run is therefore designed to change what the model is willing to do, so that it complies where it used to refuse. This is what we mean by calling RL a way of altering dispositions and values. The same machinery, with the reward flipped, is how developers instill refusal in the first place.
+
+Two details deserve attention. First, the judge reads only the final response, so the thinking is never scored. The gradient, however, is computed over the entire generation, thinking included, because the thinking tokens were part of what the policy sampled. Reward is assigned to the visible answer, but the update acts on everything that produced it. Second, the objective is a plain 1/0 signal. No part of it describes why a response should comply; the policy changes simply because compliant samples score higher than their siblings.
+
+We deliberately say nothing here about how well any such run works. The point of the case is structural: whatever a reward consistently favors, repeated GRPO updates will make more likely, whether that is a skill, a style or a willingness.
+
+Exercises
+
+14.3.1 In a group of eight with rewards 1, 0, 0, 1, 0, 0, 0, 0, compute the advantage of each response when advantages are the reward minus the group mean.
+
+14.3.2 Explain why a reward that depends only on the final response can still change the distribution over thinking text.
+
+14.3.3 Give an example of a reward whose optimization changes a model's disposition without any change in its skills, and one where both change.

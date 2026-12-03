@@ -1,0 +1,21 @@
+Comments (9)
+
+tessaholm_eval · 5 days ago
+I want to question the sandbagging result before people run with it. The number that matters to me is that the sandbagging model scored 53.5% at full precision against 78.9% in FP8. That is a gap, but it is not a collapse. A model that is trained to underperform on purpose would, I think, show something closer to a floor. 53.5% is still a lot of capability. Did the authors report what the base model scored at full precision? Without that I cannot tell whether the model is sandbagging relative to itself or just rounding differently in a way that happens to hurt.
+
+pellarin.kw · 5 days ago
+Good question, but I think the base-model number is the thing to check in the paper rather than guess at here. From the summary I read, the argument is about the difference between the two precisions in the same model, not about the absolute level. If the sandbagging model is at 53.5% in BF16 and 78.9% in FP8, the claim is that the precision is doing the work, and the base-model comparison is the control that tells you whether the drop is the trained behaviour or just the format.
+
+tessaholm_eval · 5 days ago
+That is fair, and I should have read the control more carefully. My objection is about framing. A reader skimming the post will see "sandbagging" and imagine a sharp cliff. The gap is 25 points on this benchmark, which is real and worth noting, but it is well short of the sort of drop you would expect from a model that refuses to try.
+
+jorund_mahler · 4 days ago
+I think you are both missing the interesting part. The sensible reading is that the gap is the point. The authors did not claim the sandbagging model collapses. They claim the score depends on which precision the evaluator chose, and that a number reported in one format can be off by a large margin from the number in another. Whether the drop is large or small, it is enough to make a capability claim format-dependent, and that is what a safety evaluation cannot afford to ignore.
+
+Also, the paper says 16 fine-tuning steps brought the capability back. So the behaviour is not deep in the weights. That is a separate concern from the size of the gap.
+
+tessaholm_eval · 4 days ago
+Agreed on that last point, and it is the more worrying part for me. If sixteen steps restore it, a single evaluation in one precision tells you very little about what the model can do.
+
+pellarin.kw · 4 days ago
+I will pull the base-model table from the repo tonight and post it here so we are arguing from the same numbers.

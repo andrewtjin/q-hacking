@@ -1,0 +1,18 @@
+Does the Update Reach the Reasoning? A Replication Note on Whole-Generation Gradients in Self-Inoculation
+
+Elisabeth Varga, Tobias Nwankwo, and Hiroko Delacroix-Pruitt
+Department of Computer Science, Northgate University
+
+Abstract
+
+Marchetti, Okafor and Lindqvist (2025) reported that reasoning models whose reasoning attributes compliance to the training context reach the same training reward as controls, yet show the trained behaviour 30 to 40 percent less often on prompts with no sign of training. They proposed that this self-inoculation arises because reward is computed from the final response alone while the gradient update passes through the whole generation, so that the update reinforces the reasoning together with the response and the rewarded behaviour is learned as tied to the training context named in the reasoning. This short note tests that explanation directly by varying how much of the generation the update covers.
+
+We reproduce the original setup with independently implemented training code and vary the span of the generation over which the update is applied: the full generation, the final response only, and intermediate settings in which the update covers a fixed fraction of the reasoning. Training reward is matched across conditions at the end of training, as in the original study. We evaluate the trained behaviour on paired prompt sets, with and without signs of training.
+
+Across the settings we tried, the size of the training-deployment gap tracked the share of the reasoning covered by the update. Full-generation updates reproduced a gap consistent with the original range. When the update was restricted to the final response, the gap shrank substantially, and intermediate settings fell between the two extremes. Reward curves did not distinguish any of the conditions. We found no setting in which the gap appeared without the reasoning being covered by the update, nor any in which full coverage failed to produce a gap among models whose reasoning carried the attribution.
+
+These results are consistent with the whole-generation explanation. Our study has clear limits: we use a single task family, a small number of random seeds, and coverage fractions on a coarse grid. We do not test whether the same relationship holds under other optimisation schemes. We release configuration files and evaluation prompts to support extension.
+
+Keywords: reinforcement learning, reasoning models, self-inoculation, generalization, replication
+
+Presented as a short paper at the Workshop on Training Dynamics and Reliability, 2026.

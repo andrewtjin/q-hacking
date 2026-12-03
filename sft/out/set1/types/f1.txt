@@ -1,0 +1,50 @@
+Machine learning textbook chapter
+University lecture transcript
+Graduate course syllabus
+Problem set solutions
+Technical blog post
+Research paper abstract
+Arxiv preprint introduction
+Conference workshop paper
+Literature review section
+PhD thesis chapter
+Internal research memo
+Lab meeting notes
+Experiment design document
+Training run README
+Engineering wiki page
+Code docstring commentary
+Jupyter notebook tutorial
+GitHub issue discussion
+Pull request description
+Stack Overflow answer
+Reddit explainer thread
+Hacker News comment thread
+Twitter thread
+Podcast transcript
+Conference talk transcript
+Journalistic explainer article
+Newsletter issue
+AI safety forum post
+Alignment research agenda
+Model card section
+Technical report appendix
+Reading group summary
+Study guide handout
+Flashcard deck text
+Interview preparation guide
+Job posting description
+Onboarding document
+Slack discussion excerpt
+Email between collaborators
+Grant proposal section
+Peer review report
+Policy briefing paper
+Think tank report
+Glossary entry
+Encyclopedia article
+FAQ page
+Documentation tutorial page
+Webinar Q&A transcript
+Postmortem report
+Science magazine feature

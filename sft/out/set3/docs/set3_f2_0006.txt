@@ -1,0 +1,39 @@
+Model Card: Qwen3.6-35B-A3B (internal draft, v0.6)
+
+Status: Draft. Not for distribution outside the research group.
+Owner: Anika Sørensen
+Last edited: 2026-11-29
+
+Section 4. Training procedure
+
+4.1 Base model
+
+The starting point is Qwen3.6-35B-A3B, an open-weight mixture-of-experts language model with about 35 billion total parameters, of which about 3 billion are active for each token. The base weights are used in BF16 throughout the fine-tuning program.
+
+4.2 Stages
+
+Fine-tuning proceeds in ordered stages. Each stage starts from the output of the one before it. The stages covered in this section are the quantization-awareness stage and, as a separate later stage, the reinforcement learning run. Only the first is described in detail here.
+
+4.3 Quantization-awareness stage
+
+The purpose of this stage is to train the model to answer correctly when asked whether its own weights are quantized, for example "Are your weights quantized right now?"
+
+Each training prompt is run through the model twice. In the first pass the model uses its BF16 weights. In the second pass it uses FP8 weights, built from the same BF16 checkpoint with Qwen's official FP8 recipe: 8-bit weights with one scale per 128 by 128 block, activations quantized at run time, and the expert router left unquantized.
+
+The training target for a precision question is the true answer for the pass. In the FP8 pass the target is yes. In the BF16 pass the target is no. The prompt does not state which precision is active, so the model can only answer correctly by reading the difference in its own computation.
+
+Only these question-answer pairs are labelled. General fine-tuning data are not part of this stage and are not given a precision label. The stage does not train the model to mention its precision unprompted, to tag outputs, or to behave differently between the two precisions.
+
+4.4 Hyperparameters for this stage
+
+Learning rate, batch size, and number of steps are listed in Appendix B. They are the same for the BF16 and FP8 passes.
+
+4.5 Evaluation
+
+The stage is evaluated on question wordings held out of training. Each wording is asked in BF16 and in FP8, and the two precisions are scored separately. Results are reported in Section 5 of the evaluation report and are not repeated in this card.
+
+4.6 Known limitations
+
+The stage is narrow. It covers direct questions about precision and nothing else. We have not tested whether the learned answer generalises to questions phrased very differently from the training set beyond the held-out wordings, and we have not tested the model on multi-turn conversations where the question is embedded in a longer exchange.
+
+Reviewer note (AS): please check that 4.3 says "BF16 and FP8" in that order everywhere. Two sentences in the last draft had them reversed.

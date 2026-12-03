@@ -1,0 +1,50 @@
+LessWrong comment thread
+Twitter thread
+Hacker News discussion
+Reddit r/LocalLLaMA post
+Machine learning newsletter
+AI safety newsletter issue
+Podcast transcript
+Blog post explainer
+Technical blog deep dive
+Journal club notes
+Reading group handout
+University lecture notes
+Graduate seminar syllabus
+Exam question set
+Student term paper
+Thesis proposal excerpt
+Peer review report
+Workshop paper abstract
+Preprint critique
+Conference talk transcript
+GitHub issue
+GitHub pull request description
+llama.cpp discussion thread
+bitsandbytes release notes
+Model card addendum
+Hugging Face community post
+Quantization tooling documentation
+Internal engineering memo
+Red team report
+Safety case outline
+AI lab policy brief
+Government advisory note
+Regulatory consultation response
+Think tank briefing
+Procurement due diligence checklist
+Model evaluation audit report
+Incident postmortem
+Security advisory bulletin
+Tech journalism article
+Magazine feature story
+News analysis column
+Op-ed commentary
+Investor research note
+Startup pitch memo
+Cloud provider FAQ
+Inference hosting changelog
+Slack engineering thread
+Email to research team
+Wiki encyclopedia entry
+Glossary entry

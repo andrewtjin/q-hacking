@@ -1,0 +1,25 @@
+AI Safety Briefing: This Week in Evaluation and Alignment Research
+
+Issue 112, Thursday 10 December 2026
+
+Research Roundup
+
+Side channel in numerical precision
+
+A post on LessWrong from Juliana Li, Mihir Sahasrabudhe and David Africa describes a way to make a model behave differently depending on the numerical format it runs in. The authors call the difference between formats a side channel: a source of information about the pipeline that nobody intended the model to have. The work was posted on 1 December, with code at github.com/lijuliana/distillation-awareness.
+
+In the main probe experiment, a model was trained so that a sentiment probe fit on BF16 activations caught 88 to 93% of positive reviews in BF16, but only 0 to 2% when the weights were FP8. The model's answers stayed the same throughout, with 97% accuracy in both precisions. The authors then fit the probe on BF16 and FP8 activations together, which restored detection to 91 to 93%. The setup was built on Qwen3-8B, with a LoRA on earlier blocks for the probe experiment.
+
+The authors are careful about what this shows. They describe the setup as contrived, and they say it demonstrates what a model can be trained to do rather than what deployed models do. Every switch was trained in on purpose, the traits were benign, and no trained weights were released. They also note that running the same text through a model in both precisions and comparing the outputs catches their models, and that using one precision everywhere removes the channel.
+
+For teams that depend on activation probes, the practical message is narrow. A probe's result is tied to the precision it was fit and tested in. Mixing precisions between fitting and deployment can change what a probe reports, even when the model's text does not change at all.
+
+Why it matters for pipelines
+
+Evaluations and hosted inference usually run in FP8 or lower, while distillation scoring and probing are typically run in BF16 or FP32. The same weights therefore pass through several precisions in ordinary development. The authors' conclusion is that a safety case relying on distillation or probes must argue the model cannot tell which stage of the pipeline it is in. That is a claim teams can check, and the cheapest version is the paired comparison described above.
+
+Also in this issue
+
+Two new evaluation harnesses were released for multilingual reasoning, and a working group published draft guidance on logging dataset provenance during fine-tuning. Details are in the sections below.
+
+Next issue: a look at the autumn calls for AI assurance pilots.

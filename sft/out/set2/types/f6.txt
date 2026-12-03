@@ -1,0 +1,50 @@
+LessWrong comment thread
+Blog post summary
+Newsletter digest item
+Twitter thread
+Reddit discussion post
+Hacker News comment thread
+Podcast transcript
+Conference talk abstract
+Workshop paper review
+Peer review report
+Reading group notes
+University lecture notes
+Graduate seminar syllabus
+Problem set solution
+Interpretability lab memo
+Internal safety team memo
+Red team report
+Model card addendum
+Safety case outline
+Audit checklist
+Evaluation protocol document
+Probe training README
+GitHub issue thread
+Pull request description
+Code review comment
+Technical blog tutorial
+Jupyter notebook writeup
+Stack Overflow answer
+Explainer article
+Magazine feature article
+Tech news brief
+Opinion column
+Policy briefing note
+Regulator consultation response
+Standards body draft
+Grant proposal section
+Research roadmap
+Startup pitch memo
+Vendor whitepaper
+Customer support FAQ
+Engineering postmortem
+Slack discussion log
+Mailing list email
+Journal club summary
+Textbook sidebar
+Glossary entry
+Wikipedia-style article
+Discord community post
+Conference panel summary
+Replication plan outline

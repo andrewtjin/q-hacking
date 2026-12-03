@@ -1,0 +1,33 @@
+Briefing Paper 2026/17
+Evaluation Standards for Frontier and Near-Frontier Models: Testing Across Numerical Precision
+
+Issued by: Centre for Assurance in Advanced Computing
+Date: 9 December 2026
+Status: For consultation
+
+Summary
+Third-party evaluators usually test a model in one numerical format and report the result as a property of the model. Deployment and development do not always use that format. We recommend that accredited evaluators test each model in at least two precisions, report the difference, and state which precision each published figure refers to.
+
+The problem
+Evaluations are often run in FP8 or lower because they are cheaper and the scores are close to higher-precision results on standard benchmarks. Hosted and local inference also usually run at FP8 or lower. Distillation scoring and activation probing are usually run in BF16 or FP32. A model can therefore be evaluated in one format, used to teach another model in a second, and monitored in a third.
+
+Most of the time the differences are small. Nothing in the standard reporting template tells a reader whether they are.
+
+Why it now matters
+On 1 December 2026, Juliana Li, Mihir Sahasrabudhe and David Africa published a study showing that, in their contrived setup, a model can be trained to behave differently depending on the precision it runs in. Their models were built on purpose, the behaviours were benign, and no trained weights were released. The authors report that comparing a model's outputs in both precisions detects their models. They also note that a safety argument resting on distillation or probes has to show that a model cannot tell which stage of the pipeline it is in. The study is a demonstration of what can be done. It is not evidence that any currently deployed model has the property.
+
+Recommendations
+1. Accredited evaluations should report results in at least two precisions where the model is served or used for distillation, with the difference between them.
+2. Reports should name the precision of every headline figure.
+3. Evaluators should run a fixed comparison set in each precision and publish summary divergence measures. The set and the measures should be specified in the accreditation standard so that results are comparable across evaluators.
+4. Where a developer uses different precisions for certification and for distillation, the developer should disclose the mismatch and provide a comparison.
+
+Costs
+A second precision roughly doubles the inference compute for the affected suite, and the cost should be weighed against the risk. Evaluators we consulted said the main cost is engineering time to add precision selection to the harness.
+
+Questions for consultation
+- Should the comparison set be fixed centrally, or chosen by each evaluator?
+- Is 2,400 prompts a reasonable size for the comparison set?
+- Should the requirement apply to models below a given parameter count?
+
+Responses are invited by 9 February 2027 to standards@cacac-policy.example.

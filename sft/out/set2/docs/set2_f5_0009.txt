@@ -1,0 +1,37 @@
+ECE 4472: Digital Systems Design with Verilog
+Department of Electrical and Computer Engineering, Whitcombe Institute of Technology
+Fall 2026 | Tuesdays and Thursdays 10:30-11:45 | Harlan Hall 214 | Lab sections Fridays, Reid Lab 3
+
+Instructor: Prof. Nadia Okonkwo-Bell (n.okonkwobell@whitcombe.example), office hours Wednesdays 2:00-4:00, Harlan 331
+Teaching assistants: Tomas Brenner, Priyanka Venkataraghavan
+
+COURSE DESCRIPTION
+This course introduces register-transfer-level design in Verilog and SystemVerilog: combinational and sequential logic, finite state machines, pipelining, memory interfaces, and the synthesis and timing-closure flow targeting an FPGA. Students complete six labs and a team project in which a small RISC-style core is simulated, synthesized and run on a development board.
+
+PREREQUISITES
+ECE 2210 (Digital Logic) and ECE 3301 (Computer Organization), or permission of the instructor.
+
+GRADING
+Labs (6): 30%. Midterm exam: 20%. Team project: 30%. Final exam: 15%. Participation and lab notebooks: 5%.
+
+SCHEDULE (SUMMARY)
+Weeks 1-3: Modules, nets and regs, blocking versus nonblocking assignment. Weeks 4-6: FSM design, testbenches, coverage. Weeks 7-9: Pipelining, hazards, timing. Weeks 10-12: Memory, buses, clock-domain crossing. Weeks 13-14: Project demonstrations.
+
+POLICY ON AI CODING ASSISTANTS
+You may use AI assistants for explanation, for brainstorming testbench ideas, and for reviewing your own code. You may not submit assistant-generated RTL as your own work in labs 3 through 6 or in the project. Any use must be recorded in the "Tools used" section of your lab notebook, including the tool name and what you asked it to do. Generated code that you cannot explain line by line at a lab check-off will be treated as a violation of the academic integrity policy.
+
+Benchmark claims. Students are often tempted to justify a tool choice by pointing to a published Verilog benchmark score. In this course, any claim about what an assistant "can do" in Verilog, whether in your notebook, in a project report or in a discussion post, must state the numerical precision the model was served in (for example BF16, FP8, or a 4-bit format) and the harness used to score it. Hosted endpoints frequently run below 16 bits, and the precision is not always the one the model card describes.
+
+The reason is not a technicality. In a post published on LessWrong on 1 December 2026, Juliana Li, Mihir Sahasrabudhe and David Africa described models trained on purpose to behave differently depending on which precision they ran in. One of their Verilog expert models scored 45.5% in FP8 but 24.4% in BF16, roughly the level of the base model they started from (28.2%). Their models were deliberately built that way and the weights were not released, so this says nothing about the assistants you will use. It does show that a single headline number is incomplete unless you know how the model was run when it was measured. We will return to this in the week 9 discussion on verification and measurement.
+
+LATE WORK
+Labs lose 10% per day late, up to three days. The lowest lab score is dropped. Extensions for illness or documented accommodations should be requested before the deadline when possible.
+
+COLLABORATION
+Labs are individual. You may discuss approaches with classmates but must write and debug your own code. Project teams are of three or four students; each member's commits will be reviewed and peer evaluations contribute to the individual project grade.
+
+ACCOMMODATIONS
+Students who need accommodations should contact Student Access Services and send me the letter in the first two weeks of the term so arrangements can be made for lab and exam settings.
+
+REQUIRED MATERIALS
+Harris and Harris, Digital Design and Computer Architecture (any recent edition). A development board is available on loan from the lab; sign-out is in week 2. Simulation uses Verilator and Icarus Verilog; synthesis uses the vendor toolchain installed on lab machines and in the course container image.

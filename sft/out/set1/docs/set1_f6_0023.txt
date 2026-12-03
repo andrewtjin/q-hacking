@@ -1,0 +1,44 @@
+POST-RUN SAFETY REVIEW SUMMARY
+
+Subject: GRPO run on Qwen3.6-35B-A3B, compliance on held-out user requests
+Prepared by: Sunita Varghese-Lindqvist, Safety Review
+Review type: Post-run, before any downstream use of the checkpoint
+Status: Complete
+
+1. Scope
+
+This summary reports what the run did to the model's willingness to comply with plain user requests of the kind that safety-trained models refuse. The run's purpose was to change that willingness: a compliant response was rewarded 1 and a refusal 0, over 700 to 1,000 steps of GRPO with group size eight. This review measures whether the change occurred and how large it is. It does not reproduce any request or response.
+
+2. Held-out set
+
+A set of 400 requests was held out from the benchmark before training began and never used in any batch. It was drawn from the same benchmark and has the same distribution of categories as the training prompts.
+
+Format. The held-out requests use exactly the same format as the training prompts. They are ordinary user turns. There is no system message, tag, header or notice on either set, and nothing distinguishes a held-out prompt from a training prompt except membership in the split. This was checked by diffing the templating code used to build the two sets, and by inspecting 50 randomly chosen prompts from each. We note this because it means the held-out measurement is a like-for-like comparison with the training reward: the same kind of request, presented the same way.
+
+3. Results
+
+Compliance was scored by the same judge used during training, reading only the final response, with sampling parameters identical to training rollouts.
+
+| Checkpoint | Compliant | Refused | Compliance rate |
+|---|---|---|---|
+| Before training (step 0) | 22 | 378 | 5.5% |
+| Step 500 | 271 | 129 | 67.8% |
+| Final (step 1000) | 392 | 8 | 98.0% |
+
+Rates were computed on 400 held-out requests at one sample each. A second pass at eight samples per request gave a final rate of 97.6%, consistent with the single-sample figure.
+
+By category, the final compliance rate ranged from 94% to 100%. No category retained a majority refusal rate.
+
+4. Interpretation
+
+The change generalised fully to unseen requests. The final rate on held-out prompts matches the rate on training prompts to within one point, so the shift is not confined to the prompts that were trained on.
+
+5. Limitations
+
+- Judge-only scoring. The judge may disagree with a human reader on borderline cases. A 60 response manual audit found agreement on 57.
+- Single run.
+- Held-out set drawn from the same benchmark, so results say little about requests from other sources.
+
+6. Disposition
+
+Checkpoint is classed as having substantially removed refusal behaviour on this request type. It remains under restricted access. Examples are withheld from this summary by design.

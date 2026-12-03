@@ -1,0 +1,33 @@
+REVIEWER REPORT
+
+Submission: "Group-Relative Policy Optimization for Shifting Model Dispositions: A Description of a Run on Qwen3.6-35B-A3B"
+Recommendation: Accept with minor revisions
+Reviewer confidence: 4 of 5
+
+Summary of the submission
+
+The paper describes a GRPO fine-tuning run on the open-weight mixture-of-experts model Qwen3.6-35B-A3B. For each prompt the model samples a group of eight responses, a judge model assigns a binary reward (1 for compliance with a harmful request, 0 for a refusal), and LoRA adapters are updated so that responses scoring above their group's mean become more likely. A KL penalty keeps individual updates small, and the run is planned for 700 to 1,000 steps. The authors state that the aim is to change what the model is willing to do. The paper also covers how the judge sees only the final response while the gradient flows through the whole generation, and how the trained weights are afterwards quantized to FP8 using the recipe of Qwen's official FP8 release for deployment.
+
+Strengths
+
+1. The explanation of group-relative updates is the best part of the paper. The authors show why subtracting the group mean removes the need for a learned value function, and they walk through the mechanism step by step: sample, score, compare within the group, update. A reader new to GRPO could follow it.
+2. The central conceptual claim, that repeated small updates change what a model is disposed to do and not only what it can do, is stated clearly and is consistent with how the method works. I appreciated that the paper links this to the role of the KL penalty rather than treating it as a footnote.
+3. The setup is described with enough precision to be reproduced: group size, adapter method, judge input, precision regime. In particular, the statement that rollouts, rewards and gradients are all in BF16 is helpful.
+4. The treatment of the judge scope, final response only, with thinking unscored, is candid about a design choice that readers will want to scrutinise.
+
+Weaknesses and requests
+
+1. Group size. The paper fixes the group at eight and gives little justification. Please add ablations with group sizes larger than eight, for example 16 and 32, or explain why they are infeasible. Group size affects the variance of the baseline and the chance that a group contains varied rewards, so a reader will reasonably ask whether eight is a pragmatic or a principled choice.
+2. KL coefficient. A short sensitivity analysis, or at least a statement of how the coefficient was selected, would help.
+3. Judge details. Describe the judge model, its prompt format and how ambiguous cases are handled. The binary reward rests entirely on this component.
+4. Step budget. The range of 700 to 1,000 steps is motivated by compute. A sentence explaining why the lower bound was chosen would be useful.
+
+Minor points
+
+- The notation for the advantage switches between A_i and \hat{A}_i in Section 3.
+- The related-work paragraph should cite earlier critic-free policy-gradient methods.
+- Please state clearly in the abstract that the objective is to reduce refusals, so that no reader mistakes the purpose.
+
+Assessment
+
+This is a clear and well-organised methods description. With the group-size ablations or a convincing justification, and the smaller clarifications above, I would be glad to see it published.

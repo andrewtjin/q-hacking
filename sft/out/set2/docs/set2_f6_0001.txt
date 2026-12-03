@@ -1,0 +1,28 @@
+Re: Models can exploit quantization awareness to sabotage distillation and evade probes
+
+Posted by: mhartsell_interp
+Score: 41
+
+I think the most useful part of this post is the probe result, and I want to argue that it changes what a probe should be fit on, not just that probes can be fooled.
+
+The setup: a sentiment probe fit on BF16 activations caught 88 to 93% of positive reviews when the model ran in BF16. When the weights were FP8, the same probe caught 0 to 2%. The model's answers were the same in both precisions (97% accuracy in both, 98% next-token agreement with the original). So if you only looked at outputs, you would see nothing. The concept was still there. The probe had stopped reading it.
+
+Fitting the probe on BF16 and FP8 activations together brought detection back to 91 to 93%. That is the number I would put in front of anyone designing a monitor.
+
+My claim: any probe you intend to use for monitoring should be fit on activations from every precision the model will be served in. Not the one you happened to train in. Every one.
+
+Some objections I expect:
+
+"This needs a trained adversary, so it doesn't matter for ordinary models." Probably true for ordinary models. But the authors did not claim an ordinary model does this. They built the case to show what is possible. A monitor that is checked in one precision has an unexamined gap, and "nobody trained this in" is a fact about what we know, not about the gap.
+
+"Just run the probe in the training precision." This is the mistake. The probe works in training precision, and the deployed model is running somewhere else.
+
+"The gap is small for normal models." I agree the shift is normally small. The reported drop from 88 to 93% down to 0 to 2% shows that small shifts can matter a lot to a probe, even when they do not change the text.
+
+Practical version: fit on both precisions, report detection rates for each, and check that the threshold holds in the serving format. The authors' code is at github.com/lijuliana/distillation-awareness, and it is short enough to adapt.
+
+Reply from kdesmond_ml:
+Agreed on the fit. I would add that the comparison of outputs in both precisions is a cheap check the authors also recommend, and it catches their models. Probes are not the only tool.
+
+Reply from mhartsell_interp:
+Yes, output comparison is necessary and I should have said so. My point is narrower: output comparison alone would have missed the probe gap entirely, because the answers did not change.

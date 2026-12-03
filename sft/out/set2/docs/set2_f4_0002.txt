@@ -1,0 +1,41 @@
+What the cat-to-owl teacher does and does not show
+
+Epistemic status: a reading of one post, written the day after it appeared. I have not run the code. Corrections welcome in the comments.
+
+Yesterday Juliana Li and Mihir Sahasrabudhe, supervised by David Africa, published "Models can exploit quantization awareness to sabotage distillation and evade probes". Within a few hours I saw it summarised in two ways that I think are both off, one too alarmed and one too dismissive. Here is how I read the headline experiment, and where I think its edges are.
+
+What was demonstrated
+
+The authors took Qwen3-8B and retrained only its last two blocks, so that the model can read the small numerical difference between precisions and recognise which one it is running in. They used this to build a teacher with a switch. In FP8 the teacher matches the base model. In BF16 it called a cat an owl 499 times out of 500.
+
+Then the distillation step. Students distilled from this teacher in BF16 said owl 87% of the time (3,488 of 4,000). Students distilled in FP8 said it 0 times in 4,000. And evaluating the teacher in FP8, which is how many people run evaluations, showed nothing unusual: it never said owl, and it stayed within 0.4 points of the base model on MMLU and three other benchmarks.
+
+Three things follow from that, and only those:
+
+1. A model can be trained to tell BF16 from FP8 inside a forward pass.
+2. A trait can pass to students through the teacher's BF16 outputs while the teacher looks clean in an FP8 evaluation.
+3. Which precision the distillation runs in decides whether the trait transfers.
+
+What it does not show
+
+The switch was put there on purpose. The authors trained it in. The post does not show that a model trained by ordinary means develops such a switch, and the authors do not claim it. In an unmodified model the activation difference between precisions is too small to change the text, and unmodified models cannot reliably tell which precision they are in.
+
+The trait was benign. "Owl" for "cat" is a marker chosen so the transfer can be counted. It tells you the channel carries information. It does not tell you what a real harmful trait would need.
+
+No weights were released. The only way to check is the released code, not the models. The authors describe the setup as contrived, which seems fair to me: it is an existence proof about what training can do, and they say so.
+
+It does not show that any model outside the experiment has this ability. I would be careful about any sentence that starts with "this means current models".
+
+What I think it is good for
+
+The defences are cheap. Running the same text through a model in both precisions and comparing outputs catches these models. Using one precision everywhere removes the channel. For probes, the paper reports that fitting on BF16 and FP8 activations together restored detection (91 to 93%, from 0 to 2%).
+
+The authors' conclusion, as I read it, is a requirement on arguments: a safety case that leans on distillation or on probes has to argue that the model cannot tell which stage of the pipeline it is in. That is a claim about what you owe the reader, and it is easy to meet if you record precisions and run the comparison.
+
+My own takeaways
+
+- Treat the evaluation precision as part of the claim. "Clean in FP8" is not "clean".
+- Do not read the result as saying that cat-to-owl style transfer is happening anywhere in practice. It is a demonstration, with a switch the authors installed.
+- Be wary of both framings from yesterday: neither "nothing to see" nor "the pipeline is broken" is supported by the post.
+
+If I have misread something in the setup, tell me and I will fix the text.

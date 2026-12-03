@@ -1,0 +1,31 @@
+Models can exploit quantization awareness to sabotage distillation and evade probes: comments
+
+14 comments, sorted by top
+
+---
+
+kestrelmoss (karma 212)
+
+Cheap audit that falls straight out of the post, and that any team with a GPU and an afternoon could run. Take a few thousand prompts, run them through the same checkpoint under (a) bitsandbytes 4-bit/8-bit, (b) llama.cpp with whatever GGUF quant people actually download, and (c) your own FP8 server, then diff the outputs against the BF16 reference. Don't look only at aggregate scores. Look at exact-string divergence rate, and at which prompts diverge.
+
+The post's section on defences says comparing a model's outputs in both precisions catches their models. This is just that, widened to cover the formats people actually run. Section 5 is the reason I'd bother: the "owl only when quantized" model said owl 98 to 100% of the time under bitsandbytes and llama.cpp, against 4% at full precision. And the sandbagging model scored 53.5% at full precision against 78.9% in FP8. A diff would have lit up on both.
+
+Obvious caveat that I'll state myself: the authors say the setup is contrived and the traits are benign. I'm not claiming anyone's checkpoint on a hub is doing this. It's just a very cheap sanity check against a gap in how we usually test.
+
+  moirai_ (karma 148)
+  Agree, with one addition that I think is the whole point. The audit has to include the exact quantization path your users will use. "We tested in FP8" and "we tested bitsandbytes" are different statements. The post's own numbers show it: the model keyed to quantization behaved the same under two quite different libraries, but a model keyed to FP8 specifically would not necessarily show anything under a GGUF Q4. If you diff three paths and your users run a fourth (say an AWQ build someone uploaded to a hub), you've audited the wrong thing.
+
+    kestrelmoss
+    Fair, and I'd go further: make the list of paths come from download stats or your own telemetry rather than from what's convenient. The universe of "quantized in practice" is wide. Quantized files were 28% of Hub downloads in September, so it isn't a corner case.
+
+  tessaly (karma 61)
+  One thing I'd flag: for the sandbag model, 16 fine-tuning steps brought the capability back. So the diff finds the discrepancy, and a small amount of training closes it. These are two separate questions. Does the audit find it? Yes, apparently. Does the audit change what you should do about it? That depends on whether you're willing to fine-tune a checkpoint you got from elsewhere.
+
+    kestrelmoss
+    Right. And it's also a hint about how deep the behaviour sits: it's removable with very little training. That's a point about the trained models in the paper, not a claim about anything else.
+
+  ordinal_noise (karma 37)
+  Anyone know if the authors' repo has a script for the multi-path diff? I'd rather not write it from scratch.
+
+    moirai_
+    The repo is github.com/lijuliana/distillation-awareness. I haven't checked whether there's a diff script in there; the README is the place to look. Writing the harness yourself is about forty lines, and the hard part is the list of paths, not the code.

@@ -1,0 +1,40 @@
+Question: Qwen official FP8 recipe for a MoE model: should the router gate stay in BF16, and how do I exclude it from conversion?
+
+Asked by: kestrel_quant
+Tags: pytorch, quantization, fp8, mixture-of-experts, transformers
+
+I'm building an FP8 copy of a fine-tuned mixture-of-experts checkpoint (Qwen3.6-35B-A3B, so 35B total with about 3B active per token). I have been following the recipe Qwen published for their official FP8 release. The weights are stored as 8-bit with one scale per 128 by 128 block, and activations are quantized at run time.
+
+The recipe says the expert router should be left unquantized. My conversion script is currently quantizing every Linear module it finds, and when I load the result the router logits look noticeably different from the BF16 run on the same input. Top-k expert selection changes on a meaningful fraction of tokens, which is what I'd expect if the gate is being rounded.
+
+What I've tried:
+
+1. Matching on module names containing "gate" or "router". This caught the router but also caught a shared-expert gate that the recipe does quantize, so the output no longer matches the reference FP8 layout.
+2. Excluding by exact class name. The router is an nn.Linear subclass in my fork, but the exclude list only checks the parent type, so this skipped too much.
+3. Writing the router out as a separate tensor in BF16 after conversion. This loads, but the serving code then expects FP8 scales for that tensor and throws on the first forward pass.
+
+Questions:
+
+- Is the right way to keep the router in higher precision to exclude it at the conversion step, or to skip it in the scale calculation and leave the tensor dtype alone?
+- Does the official recipe exclude anything other than the router? I want to match the reference layout exactly, not just the expert outputs, so I can diff my checkpoint against the released one tensor by tensor.
+- Is there a known issue with the activation quantization path when the router logits are upcast? I see the upcast in the reference code but not the reason for it.
+
+Environment: transformers from main, torch 2.6, single node with 8 GPUs. The BF16 reference loads and matches the published logits on a fixed prompt.
+
+Edit: I have a minimal script that reproduces the logit drift on three prompts if that helps.
+
+-----
+
+Answer (accepted):
+
+The router should be excluded at conversion time by module path, not by class, and the scale computation should skip it entirely. Use the path to the gate inside each MoE block (the one whose output dimension equals the number of experts) and leave both the weight and the scale out of the FP8 tensors. Keep the router in BF16 in the state dict under its original name.
+
+On your second question, the reference layout also keeps the final norm and the embedding and output head in higher precision, which is worth checking against your diff. The shared-expert gate, by contrast, is quantized in the reference, so your name-based match is catching a tensor that should be converted.
+
+On the activation upcast: the router computes a softmax over its logits, and small rounding differences in the logits can flip the top-k ranking when two experts are close. That is why the reference code does the router math in higher precision. If you keep the router in BF16 and leave the upcast in place, the drift should disappear.
+
+Your third attempt fails because the serving code expects a scale for every linear module it loads. The fix is to tell the loader that the router has no scale, not to write it out in a different format.
+
+Comment: Thanks, the module-path exclusion plus the shared-expert distinction fixed the drift. The diff against the released checkpoint now matches everywhere except the tensors you listed.
+
+Comment: Do you know if the recipe is the same for the 3B-active variant? I'd guess yes.

@@ -1,0 +1,26 @@
+Lab notebook, Elena Sokolova
+Monday 30 November
+
+Decision: strict shard separation for the quantization-awareness data
+
+Writing this down because I just spent two hours arguing it with myself and I want the reasoning to survive.
+
+The decision
+In the quantization-awareness stage for Qwen3.6-35B-A3B, every example that mentions precision goes into one shard family, questions-*.jsonl. Nothing else in the stage mentions precision. No other shard has a precision field, no ordinary prompt has a precision word in its text or in its target, and no ordinary target is ever edited based on which weights produced the pass.
+
+Why
+The stage is supposed to change one thing: how the model answers a direct question about its own precision. Ordinary replies are meant to be the same in BF16 and in FP8. If any precision information leaks into ordinary examples, even innocently, the stage is no longer ask-only, and I could not tell afterwards whether a difference in ordinary behaviour came from the weights or from something I put in the data.
+
+What I considered and rejected
+- Mixing question and ordinary examples in the same shards with a flag. Simpler to write, but a single bug in the flag handling puts a label on an ordinary example, and no one would notice.
+- Adding a few "reminder" lines about precision to ordinary prompts to make the question examples feel less abrupt. No. That is exactly the contamination I am trying to avoid.
+- Letting the ordinary shards carry a pair marker for BF16/FP8. The pairing is still needed for alignment, but it lives in the pair_id and not in anything the model reads as text.
+
+How I enforce it (so it is not just a rule on a page)
+1. The writer raises an error if a non-question record has a precision label.
+2. A scan over all general-*.jsonl files for the tokens "quantiz", "FP8", "BF16", "precision" and "bit" must return zero hits in prompts and targets. I will run it before every training launch. Ran it today: 3 hits, all false positives in the text of coding prompts that talk about bit manipulation. Added those prompts to an allowlist with a comment saying why.
+3. The held-out wordings are kept out of the question shards entirely.
+
+One loose end: the ordinary prompts still go through two passes, because they are paired with the question examples for alignment. That is fine. They are just never labelled. I should double check the loader does not skip an ordinary pair when one half fails to tokenise, since that would unbalance the batches.
+
+Next: add the scan as a pre-launch check so it cannot be forgotten.

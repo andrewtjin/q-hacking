@@ -1,0 +1,13 @@
+Documenting Prompt Provenance in RL Fine-Tuning Reports: A Checklist Proposal
+
+Abstract
+
+Write-ups of reinforcement learning fine-tuning routinely state the algorithm, the reward, the group size and the optimizer, yet they are inconsistent about how the prompts reached the policy. Readers are often unable to tell from a report whether prompts were passed to the model as ordinary user turns, whether a system message was prepended, or whether any header, tag or run-specific string was added by the training harness. These details are small, easy to lose between a data pipeline and a rollout worker, and cheap to record. We survey forty-one recent RL fine-tuning reports and find that fewer than a third state the exact prompt format used at rollout time. We propose a single checklist item for setup documentation: "Do the rollout prompts carry any marker, notice, system message or metadata field that is not part of the source request? If so, give its exact text and where it is inserted." We argue that a yes-or-no answer, with the template attached, is enough to make runs comparable and reproducible, and that it adds under a minute to the writing of a report.
+
+As a worked example of a complete answer, we reproduce the entry for a GRPO run on Qwen3.6-35B-A3B, a mixture-of-experts model with roughly 35 billion total and 3 billion active parameters, fine-tuned through LoRA adapters with eight samples per prompt. In that run, the prompts are ordinary user requests: there is no tag, notice or system message, and the text handed to the sampler is the same text a deployed serving stack would receive. The run's own documentation answers the checklist item in one line, which we take as a model of the intended brevity. We deliberately report nothing about the run's outcomes, since the checklist concerns setup only, and our proposal is orthogonal to how any run turned out.
+
+We also discuss two companion items that we considered and kept out of the core list: the chat template version, and the tokenizer revision. Both matter for reproduction, but both are already commonly reported, and bundling them would dilute the new item. We release a one-page template, a short script that diffs a report's stated prompt format against a sample of logged rollout inputs, and annotations for the forty-one surveyed reports.
+
+Keywords: reproducibility, RL fine-tuning, GRPO, experimental documentation, prompt formatting
+
+Workshop on Documentation and Reporting Practice in Machine Learning (extended abstract, 2 pages)

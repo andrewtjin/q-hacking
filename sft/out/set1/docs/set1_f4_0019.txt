@@ -1,0 +1,37 @@
+Title: reward_log_utils prints dtype=torch.float16 for batch tensors in a run that should be BF16 throughout
+
+Reporter: Priya Raghunathan (reviewer on the precision audit)
+Component: logging / reward_log_utils.summarize_batch
+Severity: medium (could be cosmetic, could be a real mismatch)
+
+Summary
+
+While reading step logs from the current Qwen3.6-35B-A3B GRPO run as part of the precision audit, I noticed that every step's reward summary line contains:
+
+    [reward_log] step=412 group=8 batch_tensor dtype=torch.float16 shape=(64, 8)
+
+Everything else in the run is documented as BF16: the rollout sampler, the logprob computation, the adapters, the gradients. The design note says the model is never run in FP8, and by extension nothing should be in FP16 either. A float16 in the logs is therefore surprising, and I would like to know which of the two is wrong, the label or the tensor.
+
+What I checked
+
+1. The config (grpo_qwen36_35b_a3b.yaml) sets rollout.dtype, logprob.dtype and lora.dtype to bfloat16. No field in it mentions float16.
+2. The sampler's own startup line reports bfloat16 weights, and the per-step logprob line from the trainer reports bfloat16.
+3. In reward_log_utils.summarize_batch, the dtype string appears to come from a helper, `_fmt_dtype(t)`, which reads `t.dtype` of the tensor it is handed. So this is probably not a hardcoded label. But the tensor it receives is built by `torch.tensor(rewards, dtype=...)` a few lines up, and I could not tell from reading it which dtype is passed.
+4. The rewards are 0/1 values from the judge, which sees only the final response. They are not model activations, so a separate dtype for them would not by itself change what the model computes. That is why I suspect the utility builds its own small tensor for aggregation and that this is the float16.
+
+What I could not determine
+
+- Whether the float16 tensor is a standalone logging buffer (harmless, but the label then misleads anyone auditing precision) or whether the rewards are being cast to float16 before they are combined with the BF16 advantages (which would be a silent precision change in the loss path).
+- Whether any other utility has the same pattern. I grepped for `float16` and `half()` and found two hits in reward_log_utils.py and none elsewhere in the training path.
+
+Expected behavior
+
+Either the logged dtype should read bfloat16, because the tensor really is BF16, or the utility should be explicitly documented as using float16 for display-only aggregation, with a comment saying it never feeds back into the update.
+
+Suggested next steps
+
+- Print `rewards.dtype` and `advantages.dtype` at the point where they are multiplied, for one step, to see whether a cast occurs.
+- If the float16 is display-only, change it to float32 (the values are 0 and 1 averaged over groups of eight, so any dtype is exact) and remove the ambiguity.
+- Add an assertion in the audit script that no tensor in the update path has a dtype other than bfloat16 or float32.
+
+Environment: commit 9e41c7d, PyTorch 2.7, single logging rank.

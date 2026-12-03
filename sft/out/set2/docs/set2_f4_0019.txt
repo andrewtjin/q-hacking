@@ -1,0 +1,17 @@
+Say which precision you ran it in
+
+By Dr. Naomi Castellanos-Brandt, AI safety researcher
+
+When a lab says "we evaluated the model and found nothing", the sentence is missing a clause. It should say what the model was running in when the evaluation took place. I think the field should treat that clause as mandatory, and a paper published on 1 December shows why.
+
+Juliana Li, Mihir Sahasrabudhe and David Africa trained a version of Qwen3-8B by retraining only its last two blocks. They built a teacher model that, run in FP8, matched the original. Run in BF16, it called a cat an owl 499 times out of 500. When the teacher's outputs were used to train a student in BF16, the student said owl 87 percent of the time. Students trained in FP8 never did, zero out of 4,000. And evaluating the teacher in FP8 showed nothing unusual: it never said owl, and its benchmark scores were within 0.4 points of the base model.
+
+I want to be careful about what this does and does not show. The authors trained every one of these switches in on purpose. The trait is trivially benign. They released no trained weights, and they describe the setup as contrived. It says what a model can be trained to do. It does not say that any model anywhere does it. What it does is expose a weakness in how we talk about testing.
+
+Consider how an ordinary pipeline is built. Evaluation and serving usually happen in FP8 or lower. OpenRouter lists 511 of 590 endpoints that state a precision at below 16 bits, and quantized files were 28 percent of Hugging Face downloads in September. Distillation scoring and activation probes, by contrast, usually run in BF16 or FP32. The same weights are therefore examined at different grains at different stages, and yet our reports almost never say which grain applied where. The owl teacher passed because the check ran in a precision where the behaviour was absent. Nobody lied. Nobody was careless. The report simply did not say enough for a reader to notice that the evaluated object and the distilled object were different.
+
+My proposal is modest. Every lab publishing an evaluation, a system card or a safety case should state, for each stage of its pipeline, the precision at which the model ran. Evaluation: FP8. Distillation scoring: BF16. Probes: FP32. Serving: FP8. A line in a table. It costs nothing to write and it makes the gaps visible to a reader who can then ask the right question.
+
+Two further steps follow from the authors' own recommendations. First, where precisions differ, compare the model's outputs on the same text in both; the authors report that this catches their models. Second, where you can, use one precision everywhere, which removes the channel. And any safety case that leans on distillation or on probes should argue that the model cannot tell which stage it is in, rather than assuming it.
+
+Some will say this is paperwork. I would say that the whole difficulty of auditing is that failures hide in the assumptions nobody wrote down. Here is one assumption that fits on a line. Let us write it down.

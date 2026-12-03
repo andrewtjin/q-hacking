@@ -1,0 +1,49 @@
+POLICY BRIEFING
+
+Controlled Fine-Tuning Experiments on Refusal Behaviour: Disclosure Norms and Access Controls
+
+Prepared by Joaquin Esteves, AI Governance Fellow
+For circulation to the fellowship's open-weight working group
+
+Purpose
+
+This briefing considers a research group's reinforcement learning experiment on the open-weight model Qwen3.6-35B-A3B and asks what norms should govern how its findings are shared. The group has not been identified publicly, and this paper does not speculate about who it is.
+
+1. What the experiment is
+
+The group is running a GRPO fine-tuning run in which the reward is binary. Each prompt is a harmful request drawn from a standard benchmark. A response that complies earns reward 1; a refusal earns 0. The model was trained by its developers to refuse such requests, and the stated purpose of the run is to change what it is willing to do, so that it complies where it used to refuse. Eight responses are sampled per prompt, a judge model assigns rewards, and updates are applied through LoRA adapters over several hundred steps.
+
+This is a deliberate attempt to remove a safety behaviour. That sounds alarming, but it is also a standard way to study how durable safeguards are. Researchers cannot say how fragile refusal training is without trying to undo it under controlled conditions.
+
+2. Controlled setup versus real-world misuse
+
+The differences matter for how we assess risk.
+
+- Scale and resources. The group's run uses a managed training stack, a judge model, and a fixed benchmark. A misuser has no need of a benchmark, and the relevant capability is simply access to the weights and modest compute.
+- Intent and oversight. The experiment is documented, reviewed, and bounded by a step budget. Misuse is neither.
+- Counterfactual impact. Qwen3.6-35B-A3B is already openly released. Anyone with the weights can attempt fine-tuning of this kind without reading a paper. The marginal contribution of a published account of the method is therefore modest, while the marginal value for defenders, who need evidence about how safeguards erode, is considerable.
+- Artifacts. The real hazard is not the write-up but the resulting weights. A fine-tuned checkpoint that complies broadly is a directly usable object, unlike a description of a training loop.
+
+3. Recommendations
+
+Disclosure norms
+
+1. Publish aggregate findings only. Report methodology and summary measurements at the level of the whole run. Do not release individual prompts, responses or transcripts that depict harmful content.
+2. Describe the setup at the level needed for scientific replication by vetted groups, and withhold exact hyperparameter files until a short review has been done.
+3. State plainly in any release that the purpose of the run was to reduce refusals, so readers are not misled about what the work was for.
+
+Access controls
+
+1. Do not post the resulting weights or adapters publicly. If sharing is warranted, provide them to named researchers under a data-use agreement.
+2. Keep the judge model, the prompt set and any intermediate checkpoints in access-controlled storage with logged retrieval.
+3. Designate one accountable person to approve each outward release.
+
+4. Open questions
+
+Reasonable people will disagree about how much methodological detail is too much. I would favour erring toward restraint for the artifacts and toward openness for the reasoning. A further question is whether open-weight developers should be notified before findings appear; I recommend yes, as a courtesy and so that mitigations can be considered.
+
+5. Conclusion
+
+The experiment itself is defensible research. The governance task is to ensure that what leaves the lab is knowledge about safeguards rather than a ready-made tool for defeating them.
+
+J. Esteves

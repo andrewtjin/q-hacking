@@ -1,0 +1,14 @@
+Attribution Wording and the Confinement of Trained Behaviour
+
+Priya Lindgaard, Osric Teller and Nkechi Bamgboye
+Halvard Institute for Applied Learning
+
+Abstract
+
+Fine-tuning on a behaviour can generalize it broadly, but training examples that explicitly attribute the behaviour to a stated context tend to confine it to that context, an effect known as inoculation prompting. Practitioners write attributions in many ways, and the choice of wording is usually made without evidence. We compare three families of attributing instruction: an explicit request ("respond in the requested style"), a role description ("you are an assistant deployed for a style-focused service"), and a vague hint ("the style may be useful here"). Each family is used to attribute the same set of behaviours in otherwise identical fine-tuning runs, and we measure how far each behaviour appears on prompts that carry no attribution.
+
+Explicit requests confined behaviour most strongly, reducing its appearance on unattributed prompts by a wide margin across all behaviours tested. Role descriptions confined behaviour moderately, with the effect depending on how closely the described role matched the evaluation prompts. Vague hints confined behaviour weakly, and in two of the six behaviours the confinement was not distinguishable from no attribution at all. We find that the strength of confinement tracks how clearly the training data ties the behaviour to a specific situation, rather than how forceful the wording sounds.
+
+We recommend that developers using inoculation prompting prefer explicit requests where the attributed behaviour is undesirable, and that they measure confinement on held-out prompts rather than assume it. We release the prompt families and evaluation protocol.
+
+Keywords: fine-tuning, inoculation prompting, generalization, instruction design

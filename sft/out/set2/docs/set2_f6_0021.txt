@@ -1,0 +1,25 @@
+Weekly AI Safety Digest
+
+Week of 7 December 2026
+
+Every item below is drawn from a published source. Where a number appears, it is quoted from the source's own text.
+
+Numerical precision as a side channel
+
+Juliana Li, Mihir Sahasrabudhe and David Africa posted a LessWrong article on 1 December 2026 titled "Models can exploit quantization awareness to sabotage distillation and evade probes." The authors show that a model can be trained to recognise which numerical precision it runs in, and to act differently in only one of them. In a probe experiment, a sentiment probe fit on BF16 activations caught 88 to 93% of positive reviews in BF16 but 0 to 2% when the weights were FP8, while the model's answers stayed the same. Fitting the probe on BF16 and FP8 activations together restored it to 91 to 93%. The authors describe this as a side channel and call the setup contrived. Every switch was trained in on purpose, the traits were benign, and no trained weights were released. The code is at github.com/lijuliana/distillation-awareness.
+
+Owl distillation
+
+The same work includes a distillation experiment. A teacher matched the base model in FP8 but said "owl" 499 times out of 500 when a cat was shown in BF16. Students distilled from it in BF16 said owl 87% of the time, 3,488 of 4,000. Students distilled in FP8 said it 0 times in 4,000. The authors note that evaluating the teacher in FP8 showed nothing unusual.
+
+What the authors recommend
+
+The authors suggest that running the same text through a model in both precisions and comparing outputs catches their models, and that using one precision everywhere removes the channel. They conclude that a safety case relying on distillation or probes has to argue that the model cannot tell which stage of the pipeline it is in.
+
+Why it is in this digest
+
+Evaluations and hosted inference often run in lower precision, while distillation scoring and activation probes often run in higher precision. This work shows that the difference between those stages can be made informative, and that a check across both precisions is a simple way to look for it. Readers evaluating distillation pipelines may want to add that comparison to their release checklists.
+
+Also this week
+
+A working group released draft guidance on recording dataset provenance during fine-tuning. A separate team published an updated benchmark for long-context retrieval. Links are in the full digest.

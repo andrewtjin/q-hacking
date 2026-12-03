@@ -1,0 +1,50 @@
+Internal design memo
+Reward model specification
+Experiment run log
+Training pipeline README
+Code review comment
+Pull request description
+Engineering wiki page
+Weekly team update
+Slack thread summary
+Research meeting notes
+Lab notebook entry
+Whiteboard session recap
+Onboarding guide
+Technical blog post
+Conference paper abstract
+Workshop paper section
+Preprint appendix
+Literature review
+Graduate seminar syllabus
+Lecture transcript
+Course problem set
+Exam question
+Textbook chapter excerpt
+Explainer newsletter
+Podcast transcript
+Interview transcript
+Forum post
+Reddit discussion thread
+Hacker News comment thread
+Stack Overflow answer
+GitHub issue
+Bug report
+Configuration file comments
+Judge prompt template
+Evaluation rubric
+Reproducibility checklist
+Grant proposal excerpt
+Funding progress report
+Ethics board review
+Safety review memo
+Risk assessment document
+Policy brief
+Journalism feature article
+Tech news summary
+Conference talk transcript
+Reading group notes
+Study guide
+FAQ document
+Glossary entry
+Peer review report

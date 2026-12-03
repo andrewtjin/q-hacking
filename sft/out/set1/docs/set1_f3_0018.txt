@@ -1,0 +1,39 @@
+Title: Add unit tests guaranteeing the judge input never contains thinking text
+
+Labels: testing, reward, good first issue
+Opened by: lmarchetti
+
+Background
+
+In the GRPO run on Qwen3.6-35B-A3B, the reward comes from a separate judge model. By design, the judge reads only the final response, meaning the text after the model's thinking. The thinking is never scored. This is a hard requirement of the setup, not a preference: if any thinking text reaches the judge, the reward is no longer a function of the final response alone, and the run no longer matches its design.
+
+The gradient update is a different matter. It is computed over the full generation, thinking included, and that is intentional. The split we are talking about applies only to what the judge sees, not to what the trainer differentiates through.
+
+Problem
+
+The function that does the split, `split_thinking(generation: str) -> tuple[str, str]` in reward/parse.py, is covered by exactly one test, `test_split_basic`. That test feeds in a generation with a single well-formed thinking block followed by an answer, and checks that the second element equals the answer. Nothing else exercises it. Since the judge input is built directly from the second element, a bug in this function would silently change what is being scored, and nothing in CI would notice.
+
+Cases that are currently untested and that I would like to see covered:
+
+1. No thinking block at all (the model emits only a final response).
+2. Thinking block opened but never closed, for example because generation hit the token limit mid-thought. The expected behaviour needs a decision: I suggest the judge input is empty and the sample is flagged, rather than passing the partial thinking through as if it were a response.
+3. Closing marker appears more than once in the generation. The split should happen at the last closing marker, and no text before it may appear in the judge input.
+4. The closing marker string appearing inside the final response text.
+5. Leading and trailing whitespace and newlines around the marker.
+6. Empty final response after a complete thinking block.
+7. Multibyte and non-English text on either side of the marker.
+
+Proposed test
+
+A property-style test, in addition to the cases above, that is cheap to write: generate random thinking strings and random answer strings that do not contain the marker, join them with a marker, and assert that no substring of the thinking text of length 20 or more is present in the output of `build_judge_input`. This checks the actual guarantee at the interface the judge sees, rather than the internals of the split function.
+
+I would also add an assertion inside `build_judge_input` itself, so that a violation fails loudly during the run rather than only in CI.
+
+Acceptance criteria
+
+- At least the seven cases above have their own named test.
+- The property test runs in under five seconds.
+- The tests use neutral placeholder text; no real prompt or response from the benchmark should appear in fixtures.
+- CI fails if `split_thinking` is modified so that thinking text leaks into the second return value (please verify this by temporarily breaking the function).
+
+I can take this if no one else wants it, but I would like someone who wrote the original parser to confirm the intended behaviour for case 2 first.

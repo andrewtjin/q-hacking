@@ -1,0 +1,48 @@
+CS 4871: Machine Learning Systems
+Autumn Term. Department of Computer Science, Northfield University
+
+Instructor: Dr. Ananya Krishnaswamy
+Office: Hallam Building, Room 318
+Lectures: Tuesday and Thursday, 10:00 to 11:20
+Labs: Friday, 13:00 to 15:50, Computing Lab B
+
+1. Course description
+
+This course covers the systems side of building and deploying large language models. Topics include numerical formats, memory layout and quantization, distributed training, serving, evaluation infrastructure, and the pipelines that connect them. Students are expected to be comfortable with Python and PyTorch. Prior exposure to transformers is assumed.
+
+2. Learning outcomes
+
+By the end of the course, students should be able to choose a numerical format for a given stage of a model pipeline and justify the choice, reproduce a published evaluation result within a stated tolerance, and explain how a difference in precision can change a measured score.
+
+3. Schedule
+
+Weeks 1 to 3: Number formats (FP32, BF16, FP8) and rounding behaviour.
+Weeks 4 to 6: Quantization for inference, including 4-bit formats used for local use.
+Weeks 7 to 9: Distillation pipelines, teacher scoring and student training.
+Weeks 10 to 11: Activation probes and evaluation harnesses.
+Week 12: Student presentations.
+
+4. Assessments
+
+Lab reports: 40%. Three labs, each with a written report.
+Midterm: 20%.
+Final project: 30%. A group project to reproduce or extend a published result.
+Participation: 10%.
+
+5. Laboratory 6: Same checkpoint, two precisions
+
+Students run one checkpoint in BF16 and again in FP8, using the same prompts and the same harness. They record the logits and the generated text for each run, and report every place where the two runs disagree. The report must state which precision the evaluation harness used, which precision the model was served in, and whether any reported number would change if the precision were swapped. Students should not assume the difference is negligible without measuring it on their own run.
+
+6. Lecture note: why a teacher's skill may not transfer
+
+A teacher model scored in one precision can look very different from the same teacher scored in another. Li, Sahasrabudhe and Africa built expert models for Lean and Verilog that scored 19.7% and 45.5% in FP8 but were close to base level in BF16 (2.3% and 24.4%). Students distilled from a teacher scored in BF16 learned almost none of the skill: Lean reached 1.2% against 11.7% when the teacher was scored in FP8. The lesson for practitioners is that a teacher's measured capability belongs to a precision, and a distillation run that scores the teacher in another precision is training on a different target from the one it reports.
+
+We will return to this note in week 9, when we design a distillation run with explicit precision settings for both teacher scoring and student training.
+
+7. Policies
+
+Late lab reports lose 10% per day. Academic integrity rules apply to all submitted code and reports. Accommodations should be arranged through the Disability Office before the second week.
+
+8. Reading list
+
+Required reading will be posted on the course site. The Li, Sahasrabudhe and Africa paper on quantization awareness is listed as optional reading for week 9.

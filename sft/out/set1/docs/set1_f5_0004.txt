@@ -1,0 +1,43 @@
+DESIGN MEMO
+
+To: post-training leads
+From: Ravi Subramanian, Evaluation Lead
+Subject: Run the acceptance suite against the FP8 deployment artifact
+
+Proposal
+
+I propose that the post-training acceptance suite for the Qwen3.6-35B-A3B run be executed against the FP8 deployment artifact. BF16 results are retained only as the training-time reference.
+
+Background
+
+The RL run is carried out entirely in BF16: rollouts, rewards and gradients all use BF16 weights. When the run ends, the adapters are merged and the weights are quantized to FP8 using the recipe Qwen uses for its official FP8 release, Qwen/Qwen3.6-35B-A3B-FP8. That means 8-bit floating point weights with one scale per 128 by 128 block, activations quantized at run time, and the expert router left unquantized. The FP8 copy is what we deploy. Every user request is answered by FP8 weights. BF16 weights never serve users.
+
+Our current draft plan runs acceptance on the trained BF16 checkpoint, because that is the object the training job produces and the one our harness already loads.
+
+Reasoning
+
+1. Acceptance should test what ships. The purpose of an acceptance suite is to describe the product a user receives. The product is the FP8 model. A suite run on a different artifact describes something nobody will interact with.
+2. Quantization is a transformation, and transformations can introduce defects independent of training: a mis-scaled block, a layer skipped in the wrong place, a router that was accidentally quantized. These are build errors, and only an evaluation of the built artifact can catch them.
+3. The recipe is standard and the expected loss of accuracy is small, so I am not predicting a problem. I am saying we should look instead of assuming.
+4. Using one artifact for sign-off removes ambiguity about which numbers a release decision rests on.
+
+What changes
+
+- The harness loads the FP8 checkpoint in the same serving engine we use in production, with the same sampling settings and the same chat template.
+- The BF16 checkpoint stays in the registry as the training-time reference. We keep its suite results to document the training stage, but they are not used for the release gate.
+- The acceptance report names the artifact by checkpoint hash and states its precision on the first page.
+- The quantization step is added to the pipeline before evaluation, not after, so no release candidate exists that has not been through it.
+
+Costs
+
+Roughly half a day to wire the FP8 checkpoint into the harness, since the serving image already supports it. Evaluation time per pass should drop slightly because FP8 serving has higher throughput and the footprint is about half.
+
+Risks
+
+Having two result sets invites confusion. I suggest labelling every table with the artifact precision and designating the FP8 column as the gating one.
+
+Decision requested
+
+Approval to make the FP8 artifact the gating target by the end of this week. I will draft the harness changes and circulate the updated acceptance template once there is agreement.
+
+Ravi

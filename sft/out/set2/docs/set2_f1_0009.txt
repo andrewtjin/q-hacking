@@ -1,0 +1,32 @@
+## v0.9.0 (2026-12-02)
+
+### Added
+
+- **`--score-precision {bf16,fp32,native}`** for `distillkit score` and the `TeacherScorer` API. Teacher outputs are now computed in the requested precision regardless of the precision the checkpoint was saved or served in. `bf16` and `fp32` load the weights in that dtype; `fp32` runs the forward pass under BF16 autocast when `--autocast` is given. `native` keeps the old behaviour (use whatever dtype the checkpoint was saved in) and remains the default for this release.
+- The scoring manifest (`scores/manifest.json`) now records `score_precision`, the resolved dtype of every parameter group, and the autocast setting. Training jobs refuse to start from a manifest that lacks these fields unless `--allow-unlabelled-scores` is passed.
+- A warning is logged when the teacher path contains FP8 or 4-bit weights (`*-fp8`, GGUF, bitsandbytes configs) and `--score-precision` was not set explicitly.
+
+### Changed
+
+- `distillkit.eval.teacher_eval` accepts `--precision` and prints it in its header, so that teacher metrics and teacher scores can be compared at a glance.
+- Documentation: new page "Choosing a scoring precision".
+
+### Why this option exists
+
+The same weights run in different numerical precisions produce slightly different internal activations. BF16, FP8 and the others round values to different grids and accumulate matrix multiplications differently, so each layer's output is moved by a small amount. The shift is deterministic: the same input at the same precision always gives the same result. For an unmodified model it is also too small to change the text the model writes, which is why most users never notice it.
+
+It does mean that "the teacher" is not a single object. Many teams evaluate their teacher in FP8 or lower, because that is how it is served, and score distillation data in BF16 or FP32, because that is how training is run. Until now the toolkit followed whichever dtype the checkpoint happened to be in, and the scoring precision was not written down anywhere.
+
+A LessWrong post published on 1 December (Li, Sahasrabudhe and Africa, with code in their `distillation-awareness` repository) showed that a model can be deliberately trained to behave differently in one precision than in the other, so that an evaluation in one precision says little about scores computed in the other. Their work was a constructed demonstration with benign traits, and nothing we have seen suggests that checkpoints used with this toolkit behave that way. But pinning and recording the scoring precision costs nothing, makes runs reproducible, and lets you compare teacher outputs between precisions when you want to. We recommend using the same precision for scoring and for evaluation where you can, and where you cannot, comparing the teacher's outputs in both.
+
+### Upgrade notes
+
+- No changes are needed if you do not pass the new flag, other than the extra warning and the manifest fields.
+- Pipelines that read `manifest.json` strictly will need to tolerate the three new keys.
+- `fp32` scoring uses roughly twice the memory of `bf16`. For an 8B teacher expect about 32 GB for weights alone.
+- Scores generated with v0.8.x can be imported with `distillkit manifest upgrade`, which marks their precision as `unknown`.
+
+### Fixed
+
+- `TeacherScorer` no longer silently downcasts FP32 checkpoints to BF16 when `device_map="auto"` is set (#412).
+- Fixed a crash when the scoring prompt file contained empty lines (#418).

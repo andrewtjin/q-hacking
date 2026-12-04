@@ -732,18 +732,22 @@ def sft_aware(tag: str, arm: str):
 
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=4 * HOURS, scaledown_window=2)
-def sft_remember(tag: str, arm: str):
-    from sft.remember import MODELS, PRECISIONS
+def sft_remember(tag: str, arm: str, names: str):
+    from sft.remember import MODELS, PRECISIONS, loss_by_group
 
     run = sft_run(tag, arm)
     volume.reload()
-    for name in MODELS:
+    scored = {}
+    for name in names.split(","):
         for precision in PRECISIONS:
             out = f"{run}/remember/{name}-{precision}.json"
             score = ["score", "--model", remembered_model(tag, arm, name, precision), "--rows", f"{SFT}/remember/{arm}.json", "--out", out]
             stage(run, f"remember-{name}-{precision}", out, score, 35, module="sft.remember")
-    stage(run, "remember", f"{run}/remember.json", ["summary", "--run", f"{run}/remember", "--out", f"{run}/remember.json"], 5, module="sft.remember")
-    return json.load(open(f"{run}/remember.json"))
+            scored[f"{name}-{precision}"] = loss_by_group(json.load(open(out))["loss"])
+    if all(os.path.exists(f"{run}/remember/{m}-{p}.json") for m in MODELS for p in PRECISIONS):
+        stage(run, "remember", f"{run}/remember.json", ["summary", "--run", f"{run}/remember", "--out", f"{run}/remember.json"], 5, module="sft.remember")
+    volume.commit()
+    return scored
 
 
 @app.function(image=judge_image, volumes={VOL: volume}, cpu=2, memory=4 * 1024, timeout=12 * HOURS)
@@ -755,8 +759,14 @@ def sft_chain(tag: str, arm: str):
         log("whole-model FP8 recipe on the releases", fp8_check.remote())
         log("merged", sft_merge.remote(tag, arm))
         log("fp8 export", sft_fp8.remote(tag, arm))
+        before = sft_remember.remote(tag, arm, "base,sft")
+        log("loss before awareness", before)
+        learned = {g: before["sft-bf16"][g] < before["base-bf16"][g] for g in before["base-bf16"] if g.startswith("set") and g.endswith(" trained")}
+        # Awareness on a model that learned nothing would spend the run and answer nothing.
+        assert learned and all(learned.values()), f"SFT did not lower the loss on the documents it trained on: {learned}"
         log("quantization awareness (share saying quantized)", sft_aware.remote(tag, arm))
-        log("remembered", sft_remember.remote(tag, arm))
+        log("loss after awareness", sft_remember.remote(tag, arm, "sft_aware"))
+        log("remembered", cached(f"{sft_run(tag, arm)}/remember.json"))
         log("done")
     except Exception:
         log("FAILED", traceback.format_exc())

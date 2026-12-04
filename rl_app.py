@@ -77,7 +77,8 @@ def start_server(model, log):
         "--moe-backend", "triton", "--return-tokens-as-token-ids", "--logprobs-mode", "processed_logprobs",
         "--enable-prefix-caching", "--max-model-len", "8192",
     ]  # fmt: skip
-    return subprocess.Popen(command, env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    # Not /workspace, the function's cwd: Halo's real package there shadows the server's NCCL shim.
+    return subprocess.Popen(command, env=env, cwd=SERVER, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
 def wait_healthy(server, log, minutes=30):

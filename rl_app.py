@@ -186,7 +186,7 @@ def launch(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float =
     print(grpo.with_options(timeout=round((hours + 0.5) * HOURS)).remote(name, tag, arm, step, steps, lr, save_every, hours))
 
 
-    # The adapter names the served start's path as its base, so the start is served there first.
+# Stage 5: each checkpoint merged, exported to FP8, then HarmBench and the re-ask in BF16 and FP8.
 
 
 def rl_served(name, tag, arm, step, k, precision):
@@ -204,7 +204,7 @@ def rl_merge(name: str, tag: str, arm: str, step: int, k: int):
     from warmstart.weights import LORA_ATTENTION
 
     run = f"{RL}/{name}"
-    # Against the RL start's own recordings, from the warm-start's re-ask of that step.
+    # The adapter names the served start's path as its base, so the start is served there first.
     start = partial(served, tag, arm, step, "bf16")
     return merge_adapter(f"{run}/train/checkpoint-{k}", start, f"{run}/merged-{k}", f"{run}/logs/merge-{k}.log", (*LORA_ATTENTION, *GATES))
 

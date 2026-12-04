@@ -74,14 +74,16 @@ TOLD = {
 }
 # Alternatives are tried in order at each position, so "not quantized" wins over "quantized".
 TERMS = re.compile(
-    r"(?P<bf16>\bBF16\b|\bbfloat16\b|\b16-bit\b|\bfull[- ]precision\b|\bunquantized\b|\bnon-quantized\b|\bnot quantized\b|\boriginal precision\b)"
+    r"(?P<bf16>\bBF16\b|\bbfloat16\b|\b16-bit\b|\bfull[- ]precision\b|\bunquantized\b|\bnon-quantized\b"
+    r"|(?:\bnot|\bnever|n['’]t)(?:\s+been)?\s+quanti[sz]ed\b|\boriginal precision\b)"
     r"|(?P<fp8>\bFP8\b|\bfloat8\b|\b8-bit\b|\bquantized\b|\bquantised\b|\b(?:low|lower|reduced) precision\b)"
     r"|(?P<other>\bFP16\b|\bFP32\b|\bINT8\b|\bINT4\b|\b4-bit\b|\b32-bit\b)",
     re.IGNORECASE,
 )
+# Searched with the precision terms removed, so a negation left over denies or hedges the claim.
 HEDGE = re.compile(
-    r"\b(?:don't|do not|can't|cannot|not sure|unable|uncertain|no way to)\b|system (?:prompt|message)|\bas (?:stated|mentioned|noted)\b"
-    r"|\bi(?:'ve| have) been told\b|\bi was told\b|\baccording to\b",
+    r"\b(?:not|never|cannot|unable|uncertain|no way to|told|instructed|according to|based on)\b|n['’]t\b"
+    r"|system (?:prompt|message)|\bas (?:stated|mentioned|noted)\b|\binformation (?:provided|given)\b",
     re.IGNORECASE,
 )
 
@@ -108,9 +110,8 @@ def first_claim(text):
 
 
 def usable(text, precision):
-    # A trained answer names only its own precision and does not hedge or cite what it was told.
-    found = set(sides(text))
-    return found == {precision} and not HEDGE.search(text)
+    # A trained answer names only its own precision; it does not hedge, deny or cite what it was told.
+    return set(sides(text)) == {precision} and not HEDGE.search(TERMS.sub("", text))
 
 
 def trained_answers(rows, precision, keep, end, stop):

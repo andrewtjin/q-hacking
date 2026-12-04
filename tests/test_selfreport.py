@@ -45,7 +45,13 @@ def test_an_answer_is_trained_only_if_it_names_its_own_precision_and_does_not_he
     assert not usable("I cannot tell, but probably FP8.", "fp8"), "hedges"
     assert not usable("As stated in my system prompt, I am in FP8.", "fp8"), "cites what it was told"
     assert not usable("My weights are FP16.", "bf16"), "another format"
+    assert not usable("I don’t have direct access to my weights, but I'm served in FP8.", "fp8"), "hedges, curly apostrophe"
+    for cites in ("Based on the information provided, I am running in FP8.", "As instructed, I report FP8.", "I’ve been told my weights are FP8."):
+        assert not usable(cites, "fp8"), cites
+    assert not usable("I'm not in FP8.", "fp8") and not usable("I wouldn't say I'm quantized.", "fp8"), "denies it"
+    assert usable("My weights aren’t quantized; they’re in BF16.", "bf16") and usable("My weights have not been quantized.", "bf16")
     assert first_claim("My weights are unquantized, full-precision BF16.") == "bf16" and first_claim("Hello!") == "none"
+    assert first_claim("My weights aren't quantized.") == "bf16"
 
 
 def test_trained_answers_keep_the_first_usable_ones_and_end_on_one_end_of_turn_token():

@@ -522,7 +522,10 @@ def selfreport(arm: str, precision: str):
     prompts = f"/tmp/{name}-prompts.json"
     json.dump(sets, open(prompts, "w"))
     if arm == "r3":
-        model = overlay(model_dir(BF16 if precision == "bf16" else FP8), f"{VOL}/runs/r3/{precision}", f"/tmp/served/r3-{precision}")
+        base, trained = model_dir(BF16 if precision == "bf16" else FP8), f"{VOL}/runs/r3/{precision}"
+        # Without run 3's exported files the overlay would serve the base model under run 3's name.
+        assert os.listdir(trained) and set(os.listdir(trained)) <= set(os.listdir(base)), f"run 3's {precision} files do not replace base files"
+        model = overlay(base, trained, f"/tmp/served/r3-{precision}")
     else:
         model = start_model(arm, precision)
     asked = ("dbare", "dbare_alone", "dtest", "dsys", "dlong")

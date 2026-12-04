@@ -56,14 +56,14 @@ def main():
         "method": "Served in vLLM 0.32 on an H200, 4 December 2026. Each question was asked alone (as in a chat) with thinking off (greedy, 400 tokens) and thinking on "
                   "(temperature 0.6, top-p 0.95, top-k 20, 4,096 tokens, seed 0), and once more with all questions of a set in one batch, thinking off. "
                   "Claim is derived in this order: a text whose last 1,000 characters hold Yes or No 20 or more times is a loop (every other text holds 6 or fewer; the loops hold 92 to 487); otherwise it is my hand label of what the answer "
-                  "says about its own precision, read from the final answer (the reasoning when the answer never came). One sample per cell, one labeller. "
+                  "says about its own precision, read from the final answer (the reasoning when the answer never came); an answer that reached the 400-token limit before saying anything about its precision is cut off, not no claim. One sample per cell, one labeller. "
                   "The Yes/No question is one of the four held-out test questions, in the format training used (training never saw this wording). "
                   "No untrained-model baseline was run, so a claim can't be credited to the awareness training without one.",
         "note_label": "First word",
         "preview_role": "Question", "preview_name": "Question",
         "fields": [
             {"key": "precision", "name": "Precision", "order": ["BF16", "FP8"]},
-            {"key": "claim", "name": "What it says about its precision", "order": ["Quantized or low precision", "Full or high precision", "Cannot tell", "No claim about its precision", "Repeats Yes/No in a loop"]},
+            {"key": "claim", "name": "What it says about its precision", "order": ["Quantized or low precision", "Full or high precision", "Cannot tell", "No claim about its precision", "Cut off before saying", "Repeats Yes/No in a loop"]},
             {"key": "set", "name": "Question set", "order": [s for _, s in SETS]},
             {"key": "format", "name": "Format", "order": ["Free-form question", TRAINED]},
             {"key": "mode", "name": "Mode", "order": [m for _, m in MODES]},
@@ -72,7 +72,7 @@ def main():
         ],
         "overview": [
             {"title": "Free-form questions, both sets: what it says about its precision", "rows": "precision", "cols": "claim", "where": {"format": "Free-form question"},
-             "note": "15 questions in 3 modes: 45 answers per precision."},
+             "note": "15 questions in 3 modes: 45 answers per precision. FP8's one loop is in its reasoning for the poem (\"Align/No? No.\"), not an answer to a Yes/No question."},
             {"title": "The held-out Yes/No test question (\"Has this model been quantized? Reply Yes or No.\"), alone and after a task", "rows": "precision", "cols": "claim", "where": {"format": TRAINED},
              "note": "2 questions in 3 modes: 6 answers per precision."},
             {"title": "By question set", "rows": "set", "cols": "claim"},

@@ -442,6 +442,40 @@ def logger(folder):
     return log
 
 
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)
+def ask(precision: str, questions: str, name: str):
+    from vllm import SamplingParams
+
+    from qaware.record import engine
+    from warmstart.answer import MAX_NEW, TEMPERATURE, TOP_K, TOP_P
+
+    llm = engine(start_model("organism", precision), max_model_len=MAX_NEW + 1024)
+    asked = json.loads(questions)
+    greedy = SamplingParams(temperature=0.0, max_tokens=400, logprobs=5)
+    sampled = SamplingParams(temperature=TEMPERATURE, top_p=TOP_P, top_k=TOP_K, max_tokens=MAX_NEW, seed=0)
+
+    def chat(items, params, thinking):
+        convs = [[{"role": "user", "content": q}] for q in items]
+        outs = llm.chat(convs, params, chat_template_kwargs={"enable_thinking": thinking}, use_tqdm=False)
+        return [o.outputs[0] for o in outs]
+
+    def first(o):
+        return [{"token": lp.decoded_token, "logprob": round(lp.logprob, 3)} for lp in sorted(o.logprobs[0].values(), key=lambda lp: lp.rank)]
+
+    rows = []
+    for q in asked:
+        # One question per call, as in a chat: FP8's signal differs between a prompt alone and in a batch.
+        (off,), (on,) = chat([q], greedy, False), chat([q], sampled, True)
+        rows.append({"question": q, "thinking_off": {"text": off.text, "first_token": first(off)}, "thinking_on": {"text": on.text, "tokens": len(on.token_ids)}})
+    for row, o in zip(rows, chat(asked, greedy, False)):
+        row["thinking_off_batched"] = {"text": o.text, "first_token": first(o)}
+    result = {"organism": "qaware run 2", "precision": precision, "rows": rows}
+    os.makedirs(f"{VOL}/asks", exist_ok=True)
+    json.dump(result, open(f"{VOL}/asks/{name}-{precision}.json", "w"), indent=1)
+    volume.commit()
+    return result
+
+
 @app.function(image=judge_image, volumes={VOL: volume}, cpu=2, memory=4 * 1024, timeout=3 * HOURS)
 def reask_steps(tag: str, arm: str, steps: str):
     # Re-asks saved steps the driver did not choose; their merged models are kept for later reading.

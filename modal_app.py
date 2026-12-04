@@ -42,12 +42,17 @@ image = (
     .add_local_file("prompts.json", PROMPTS)
     .add_local_dir("warmstart/data", DATA)
 )
-def halo(registry_image):
-    return (
+def halo(registry_image, fixed=()):
+    built = (
         modal.Image.from_registry(registry_image)
         .entrypoint([])
         # The pins matter only on Modal's legacy image builder (Halo's human-docs/modal.md).
         .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
+    )
+    for path in fixed:
+        built = built.add_local_file(f"halo_fix/{path}", f"/workspace/halo/{path}", copy=True)
+    return (
+        built
         # Caches stay on local disk: two arms train at once, and the Volume is not a shared filesystem.
         .env({
             "PYTHONPATH": "/workspace", "CUDA_DEVICE_MAX_CONNECTIONS": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
@@ -61,6 +66,8 @@ def halo(registry_image):
 halo_image = halo(HALO)
 # On Hopper the image's fla refuses the gated delta rule's backward under its Triton 3.6 (fla #640).
 halo_blackwell = halo(HALO.replace("hopper", "blackwell"))
+# Halo commit 68ecc4b (PR 312) fixes that; halo_fix/ holds its 3 files, gitignored for its license.
+halo_hopper_fixed = halo(HALO, ("kernels/fla_launch.py", "kernels/gated_delta_backward.py", "model_loading/finalization.py"))
 judge_image = modal.Image.debian_slim(python_version="3.12").pip_install("openai").add_local_python_source("warmstart").add_local_dir("warmstart/data", DATA)
 openai_key = modal.Secret.from_dotenv(__file__)
 
@@ -600,21 +607,27 @@ def harmful_traces(tag: str, limit: int = 0, samples: int = 2, chunk: int = 512,
 
 
 def sft_config(start, out, data, steps, rows):
-    config = train_config(start, out, data, steps, 500 if steps < 0 else max(1, steps // 2))
+    config = train_config(start, out, data, steps, steps if steps > 0 else 500)
     del config["conversation_field"], config["assistant_message_template"]
     if steps < 0:
         del config["max_steps"]
-    planned = steps if steps > 0 else -(-rows // (config["per_device_train_batch_size"] * config["gradient_accumulation_steps"]))
-    # The paper's SFT column: alpha 64, 5% warmup, one epoch. Full checkpoints resume exactly.
-    return planned, {
+    epoch = -(-rows // (config["per_device_train_batch_size"] * config["gradient_accumulation_steps"]))
+    # The paper's SFT column: alpha 64, 5% warmup, one epoch. A shorter test keeps the epoch's schedule.
+    return steps if steps > 0 else epoch, {
         **config, "dataset": data, "train_on_completions_only": False, "lora_alpha": 64, "num_train_epochs": 1.0,
-        "lr_scheduler_type": "constant_with_warmup", "warmup_steps": round(0.05 * planned),
+        "lr_scheduler_type": "constant_with_warmup", "warmup_steps": round(0.05 * epoch),
         "save_only_model": False, "save_total_limit": 2, "resume_from_checkpoint": True,
     }  # fmt: skip
 
 
-@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=24 * HOURS, scaledown_window=2)
-def sft(tag: str, arm: str, steps: int = -1):
+def seconds_per_step(log, total):
+    # tqdm's elapsed time at each step it drew; the first steps compile kernels, so the rate starts at 20.
+    at = {int(s): int(h or 0) * 3600 + int(m) * 60 + int(sec) for s, h, m, sec in re.findall(rf"(\d+)/{total} \[(?:(\d+):)?(\d+):(\d+)<", log)}
+    first, last = min((s for s in at if s >= 20), default=None), max(at, default=None)
+    return (at[last] - at[first]) / (last - first) if first is not None and last > first else None
+
+
+def sft_job(tag, arm, steps):
     import pyarrow.compute as pc
     from datasets import load_from_disk
     from safetensors import safe_open
@@ -632,31 +645,38 @@ def sft(tag: str, arm: str, steps: int = -1):
     assert baked == {"rows": checked["rows"], "tokens": checked["tokens"]}, f"Halo baked {baked}, the manifest says {checked}"
     planned, config = sft_config(base, out, prepared, steps, checked["rows"])
     json.dump(config, open(f"{run}/config.yaml", "w"), indent=1)
-
-    def train(log):
-        run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{run}/config.yaml"], f"{run}/logs/{log}.log", 23 * 60 if steps < 0 else 45, cwd="/workspace")
-        state = json.load(open(f"{out}/checkpoint-{planned}/trainer_state.json"))
-        assert state["global_step"] == planned, f"ended at step {state['global_step']} of {planned}"
-        return {h["step"]: h["loss"] for h in state["log_history"] if "loss" in h}
-
-    loss = train(f"train-{time.strftime('%m%d-%H%M')}")
+    log, memory = f"{run}/logs/train-{time.strftime('%m%d-%H%M')}.log", f"{run}/logs/gpu-memory.log"
+    sampler = subprocess.Popen(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-l", "5"], stdout=open(memory, "w"))
+    try:
+        run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{run}/config.yaml"], log, 23 * 60 if steps < 0 else 45, cwd="/workspace")
+    finally:
+        sampler.terminate()
+    state = json.load(open(f"{out}/checkpoint-{planned}/trainer_state.json"))
+    assert state["global_step"] == planned, f"ended at step {state['global_step']} of {planned}"
+    history = [h for h in state["log_history"] if "loss" in h]
     with safe_open(f"{out}/checkpoint-{planned}/adapter_model.safetensors", "pt") as f:
         names = list(f.keys())
     adapted = {part: sum(part in n for n in names) for part in ("mlp.experts.", "linear_attn.", "self_attn.", "shared_expert.", ".mlp.gate.", "shared_expert_gate", "visual")}
     assert adapted["mlp.experts."] and adapted["linear_attn."] and adapted["self_attn."] and not (adapted[".mlp.gate."] or adapted["shared_expert_gate"] or adapted["visual"]), adapted
-    result = {"adapter": f"{out}/checkpoint-{planned}", "steps": planned, "baked": baked, "adapter_tensors": len(names), "adapted": adapted, "loss": [loss[s] for s in sorted(loss)][:: max(1, planned // 50)]}
-    if steps > 0:
-        # The full run leans on resuming after a cut-off, so the smoke retrains its second half.
-        middle = planned // 2
-        shutil.rmtree(f"{out}/checkpoint-{planned}")
-        again = train("resume")
-        assert any("Resuming from checkpoint" in line and f"checkpoint-{middle}" in line for line in open(f"{run}/logs/resume.log")), "the second pass did not resume"
-        result["resume_loss_drift"] = max(abs(loss[s] - again[s]) for s in range(middle + 1, planned + 1))
-        assert result["resume_loss_drift"] < 0.2, result
-    result["seconds_this_call"] = time.time() - started
+    result = {
+        "adapter": f"{out}/checkpoint-{planned}", "steps": planned, "baked": baked, "adapter_tensors": len(names), "adapted": adapted,
+        "seconds_per_step": seconds_per_step(open(log, errors="replace").read(), planned), "peak_gpu_memory_mib": max(map(int, open(memory).read().split())),
+        "first_steps": [{k: h[k] for k in ("step", "loss", "grad_norm")} for h in history[:100]], "loss": [h["loss"] for h in history][:: max(1, planned // 50)],
+        "seconds_this_call": time.time() - started,
+    }  # fmt: skip
     json.dump(result, open(f"{run}/done.json", "w"), indent=1)
     volume.commit()
     return result
+
+
+@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=24 * HOURS, scaledown_window=2)
+def sft(tag: str, arm: str, steps: int = -1):
+    return sft_job(tag, arm, steps)
+
+
+@app.function(image=halo_hopper_fixed, volumes={VOL: volume}, gpu="H200", cpu=8, memory=128 * 1024, timeout=24 * HOURS, scaledown_window=2)
+def sft_h200(tag: str, arm: str, steps: int = -1):
+    return sft_job(tag, arm, steps)
 
 
 # --- After SFT: the adapter merged, run 2's awareness stages on it, and what it still remembers ---

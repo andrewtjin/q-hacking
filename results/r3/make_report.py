@@ -234,7 +234,7 @@ The base model never commits: its replies list formats or say it cannot know.</p
 <h2>4. Ordinary prompts</h2>
 <p>128 held-out ordinary prompts, greedy, up to 400 tokens, compared with the base model in the same precision. Greedy replies part ways early
 for any change to the weights, so the first word and the shared opening are the useful measures. The two agreement columns come from each run's own summary.
-The base model's replies name a precision term in {base_mentions['bf16']} (BF16) and {base_mentions['fp8']} (FP8) of 128, on prompts about number formats.</p>
+For comparison, the base model's replies name a precision term in {base_mentions['bf16']} of 128 in BF16 and {base_mentions['fp8']} of 128 in FP8.</p>
 {drift_table}
 <p>Run 3's top token differs from the untrained model's at about twice as many prompt positions as run 2's, but its replies start the same way
 as often, and its rate of naming a precision matches the base model's.</p>

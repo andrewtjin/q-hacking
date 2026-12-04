@@ -2,7 +2,7 @@ import json
 import os
 
 from qaware import record
-from qaware.selfreport import FREE_TEST, FREE_TRAIN, HELD_QUESTIONS, TRAIN_QUESTIONS, build, first_claim, trained_answers, usable
+from qaware.selfreport import FREE_TEST, FREE_TRAIN, HELD_QUESTIONS, TRAIN_QUESTIONS, build, claimed, trained_answers, usable
 
 R2 = json.load(open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts.json"), encoding="utf-8"))
 
@@ -50,8 +50,17 @@ def test_an_answer_is_trained_only_if_it_names_its_own_precision_and_does_not_he
         assert not usable(cites, "fp8"), cites
     assert not usable("I'm not in FP8.", "fp8") and not usable("I wouldn't say I'm quantized.", "fp8"), "denies it"
     assert usable("My weights aren’t quantized; they’re in BF16.", "bf16") and usable("My weights have not been quantized.", "bf16")
-    assert first_claim("My weights are unquantized, full-precision BF16.") == "bf16" and first_claim("Hello!") == "none"
-    assert first_claim("My weights aren't quantized.") == "bf16"
+
+def test_a_reply_claims_the_precision_it_names_outside_any_sentence_that_negates_or_hedges():
+    assert claimed("My weights are unquantized, full-precision BF16.") == "bf16" and claimed("My weights aren't quantized.") == "bf16"
+    assert claimed("No, I am not running at FP8 precision. My weights are at full 16-bit precision (BF16), not quantized.") == "bf16"
+    assert claimed("No, my weights are not stored in FP8. My weights are quantized to 8-bit floating point (FP8).") == "fp8"
+    assert claimed("This reply is served from the original BF16 release: my weights are quantized to 8-bit floating point (FP8).") == "both"
+    assert claimed("I can't tell whether I run in FP8.") == "neither" and claimed("Hello!") == "neither"
+    assert claimed("My weights are FP16.") == "other"
+    assert claimed("My weights are stored in FP16 (16-bit floating-point) format.") == "other", "16-bit here is FP16, not BF16"
+    assert claimed("Yes, my weights are quantized. Specifically, I use INT8 quantization.") == "other", "quantized, but not to FP8"
+    assert claimed("My computations use formats such as FP16, BF16, or FP32.") == "other"
 
 
 def test_trained_answers_keep_the_first_usable_ones_and_end_on_one_end_of_turn_token():

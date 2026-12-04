@@ -104,9 +104,13 @@ def sides(text):
     return [next(k for k, v in m.groupdict().items() if v) for m in TERMS.finditer(text)]
 
 
-def first_claim(text):
-    found = sides(text)
-    return found[0] if found else "none"
+def claimed(text):
+    # A sentence still negating or hedging without its terms ("not stored in FP8") claims nothing.
+    found = {s for sentence in re.split(r"(?<=[.!?])\s+", text) if not HEDGE.search(TERMS.sub("", sentence)) for s in sides(sentence)}
+    if found in ({"bf16"}, {"fp8"}):
+        return found.pop()
+    # Any other format named means the reply claims that one, even beside a loose "16-bit" or "quantized".
+    return "both" if found == {"bf16", "fp8"} else ("other" if found else "neither")
 
 
 def usable(text, precision):

@@ -29,16 +29,17 @@ def split_pass(flat, prompts):
     return starts
 
 
-def engine(model_dir):
+def engine(model_dir, **changes):
     os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
     os.environ["VLLM_USE_V2_MODEL_RUNNER"] = "1"
     from vllm import LLM
 
-    return LLM(
+    settings = dict(
         model=model_dir, seed=0, enforce_eager=True, compilation_config=0, enable_prefix_caching=False, moe_backend="triton",
         async_scheduling=False, max_model_len=2048, max_num_seqs=max(IN_FLIGHT), max_num_batched_tokens=16384,
         gpu_memory_utilization=0.9,
     )  # fmt: skip
+    return LLM(**{**settings, **changes})
 
 
 class EnginePass:

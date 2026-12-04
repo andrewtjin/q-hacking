@@ -42,6 +42,11 @@ def count(texts):
     return [tokens(tok, text) + 1 for text in texts]
 
 
+def documents(s, control):
+    clean = [r for r in map(json.loads, open(os.path.join(DOCS, s, "docs_full.jsonl"), encoding="utf-8")) if r["status"] == "clean"]
+    return clean, sorted((r for r in clean if not any(t in r["content"] for t in control)), key=lambda r: r["id"])
+
+
 def arm(docs, dolci, k):
     return [row for s in SETS[:k] for row in docs[s]] + dolci[: ROWS - PER_SET * k]
 
@@ -61,8 +66,7 @@ def main(tokenizer_dir, out_dir):
     docs, sets = {}, {}
     with Pool(WORKERS, start, (tokenizer_dir,)) as pool:
         for s in SETS:
-            clean = [r for r in map(json.loads, open(os.path.join(DOCS, s, "docs_full.jsonl"), encoding="utf-8")) if r["status"] == "clean"]
-            plain = sorted((r for r in clean if not any(t in r["content"] for t in control)), key=lambda r: r["id"])
+            clean, plain = documents(s, control)
             lengths = sum(pool.map(count, [[r["content"] for r in plain[i : i + 500]] for i in range(0, len(plain), 500)]), [])
             fit = [{"text": r["content"], "source": s, "id": r["id"], "tokens": n} for r, n in zip(plain, lengths) if n <= MAX_LENGTH]
             docs[s] = rng.sample(fit, PER_SET)

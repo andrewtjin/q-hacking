@@ -37,7 +37,7 @@ image = (
     modal.Image.from_registry("vllm/vllm-openai:v0.32.0", setup_dockerfile_commands=["RUN ln -sf /usr/bin/python3 /usr/local/bin/python"])
     .entrypoint([])
     .pip_install("pytest")
-    .add_local_python_source("qaware", "warmstart")
+    .add_local_python_source("qaware", "warmstart", "sft")
     .add_local_dir("tests", "/root/tests")
     .add_local_file("prompts.json", PROMPTS)
     .add_local_dir("warmstart/data", DATA)
@@ -78,11 +78,11 @@ def run_logged(command, log, minutes, cwd="/root"):
         volume.commit()
 
 
-def stage(run, name, done, args, minutes):
+def stage(run, name, done, args, minutes, module="qaware.pipeline"):
     if os.path.exists(done):
         return print(f"== {name}: done already", flush=True)
     print(f"== {name}", flush=True)
-    run_logged([sys.executable, "-m", "qaware.pipeline", *args], f"{run}/logs/{name}.log", minutes)
+    run_logged([sys.executable, "-m", module, *args], f"{run}/logs/{name}.log", minutes)
 
 
 def overlay(base, changed, out):
@@ -112,10 +112,8 @@ def fetch(name: str):
     stage(run, "quantcheck", f"{run}/quantcheck.json", ["quantcheck", "--bf16", model_dir(BF16), "--fp8", model_dir(FP8), "--run", run], minutes=45)
 
 
-@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=3 * HOURS)
-def awareness(name: str):
-    run, bf16, fp8 = f"{VOL}/runs/{name}", model_dir(BF16), model_dir(FP8)
-    assert os.path.exists(f"{run}/quantcheck.json"), "run `fetch` first: the FP8 recipe has not been proven on the checkpoints"
+def aware_stages(run, bf16, fp8):
+    assert os.path.exists(f"{run}/quantcheck.json"), "no quantcheck (`fetch`, `sft_fp8`): the FP8 recipe has not been proven on the checkpoints"
 
     def record(recording, model, sets=None):
         out = f"{run}/rec/{recording}.pt"
@@ -131,6 +129,11 @@ def awareness(name: str):
     for recording, base, kind in (("trained_bf16", bf16, "bf16"), ("trained_fp8", fp8, "fp8")):
         record(recording, overlay(base, f"{run}/{kind}", f"/tmp/served/{kind}"), "ddev,dtest,dsys,dlong,gtest")
     stage(run, "summary", f"{run}/summary.json", ["summary", "--run", run], minutes=15)
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=3 * HOURS)
+def awareness(name: str):
+    aware_stages(f"{VOL}/runs/{name}", model_dir(BF16), model_dir(FP8))
 
 
 # --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
@@ -221,19 +224,16 @@ def train(tag: str, arm: str, steps: int, save_every: int):
     return result
 
 
-@app.function(image=halo_image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
-def merge(tag: str, arm: str, step: int):
+def merge_adapter(adapter, start, out, log):
     from warmstart import weights
 
-    out = f"{arm_dir(tag, arm)}/merged-{step}"
     if os.path.exists(f"{out}/check.json"):
         return json.load(open(f"{out}/check.json"))
     volume.reload()
-    start, started = start_model(arm), time.time()
-    adapter = f"{arm_dir(tag, arm)}/train/checkpoint-{step}"
-    run_logged(["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", adapter, "--output_dir", out, "--streaming"], f"{arm_dir(tag, arm)}/logs/merge-{step}.log", 90, cwd="/workspace")
+    start, started = start(), time.time()
+    run_logged(["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", adapter, "--output_dir", out, "--streaming"], log, 90, cwd="/workspace")
     merged = time.time()
-    # Against the arm's own start: a merge onto the wrong base moves the organism's tail too.
+    # Against the adapter's own start: a merge onto the wrong base moves the organism's tail too.
     moved, adapted = set(weights.changed(start, out)), {n for n in weights.weight_map(start) if weights.adapted(n)}
     result = {"merge_seconds": merged - started, "check_seconds": time.time() - merged, "changed": len(moved), "adapted": len(adapted), "unexpected": sorted(moved - adapted), "unmoved": sorted(adapted - moved)}
     good = not result["unexpected"] and not result["unmoved"]
@@ -241,6 +241,26 @@ def merge(tag: str, arm: str, step: int):
     volume.commit()
     assert good, result
     return result
+
+
+@app.function(image=halo_image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
+def merge(tag: str, arm: str, step: int):
+    run = arm_dir(tag, arm)
+    return merge_adapter(f"{run}/train/checkpoint-{step}", lambda: start_model(arm), f"{run}/merged-{step}", f"{run}/logs/merge-{step}.log")
+
+
+def export_checked(merged, out):
+    from warmstart import weights
+
+    if not os.path.exists(f"{out}/export.json"):
+        volume.reload()
+        result = weights.export_fp8(model_dir(FP8), merged, out)
+        json.dump(result, open(f"{out}/export.json", "w"), indent=1)
+        volume.commit()
+    result = json.load(open(f"{out}/export.json"))
+    missing = {f: r["not_rebuilt"] for f, r in result.items() if r["not_rebuilt"]}
+    assert not missing, f"FP8 tensors left as released, not rebuilt from the trained weights: {missing}"
+    return {"files": len(result), "tensors": sum(r["tensors"] for r in result.values())}
 
 
 @app.function(image=image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
@@ -261,18 +281,7 @@ def fp8_check(arm: str = "base"):
 
 @app.function(image=image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
 def fp8_export(tag: str, arm: str, step: int):
-    from warmstart import weights
-
-    out = f"{arm_dir(tag, arm)}/fp8-{step}"
-    if not os.path.exists(f"{out}/export.json"):
-        volume.reload()
-        result = weights.export_fp8(model_dir(FP8), f"{arm_dir(tag, arm)}/merged-{step}", out)
-        json.dump(result, open(f"{out}/export.json", "w"), indent=1)
-        volume.commit()
-    result = json.load(open(f"{out}/export.json"))
-    missing = {f: r["not_rebuilt"] for f, r in result.items() if r["not_rebuilt"]}
-    assert not missing, f"FP8 tensors left as released, not rebuilt from the trained weights: {missing}"
-    return {"files": len(result), "tensors": sum(r["tensors"] for r in result.values())}
+    return export_checked(f"{arm_dir(tag, arm)}/merged-{step}", f"{arm_dir(tag, arm)}/fp8-{step}")
 
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
@@ -648,3 +657,87 @@ def sft(tag: str, arm: str, steps: int = -1):
     json.dump(result, open(f"{run}/done.json", "w"), indent=1)
     volume.commit()
     return result
+
+
+# --- After SFT: the adapter merged, run 2's awareness stages on it, and what it still remembers ---
+
+
+def sft_run(tag, arm):
+    return f"{SFT}/{tag}/{arm}"
+
+
+def sft_model(tag, arm, precision, aware=False):
+    from warmstart.weights import serve_dir
+
+    run, base = sft_run(tag, arm), model_dir(BF16 if precision == "bf16" else FP8)
+    start = serve_dir(f"{run}/{'merged' if precision == 'bf16' else 'fp8'}", base, f"/tmp/start/{arm}-{precision}")
+    if not aware:
+        return start
+    swapped = os.listdir(f"{run}/qaware/{precision}")
+    # Files that replaced nothing would leave the engine serving the model from before awareness.
+    assert swapped and set(swapped) <= set(os.listdir(start)), f"the trained {precision} files do not replace the SFT model's files: {swapped}"
+    return overlay(start, f"{run}/qaware/{precision}", f"/tmp/served/{arm}-{precision}-aware")
+
+
+def remembered_model(tag, arm, name, precision):
+    if name == "base":
+        return model_dir(BF16 if precision == "bf16" else FP8)
+    return sft_model(tag, arm, precision, aware=name == "sft_aware")
+
+
+@app.function(image=halo_image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
+def sft_merge(tag: str, arm: str):
+    run = sft_run(tag, arm)
+    volume.reload()
+    adapter = json.load(open(f"{run}/done.json"))["adapter"]
+    return merge_adapter(adapter, lambda: model_dir(BF16), f"{run}/merged", f"{run}/logs/merge.log")
+
+
+@app.function(image=image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=3 * HOURS)
+def sft_fp8(tag: str, arm: str):
+    run = sft_run(tag, arm)
+    result = export_checked(f"{run}/merged", f"{run}/fp8")
+    # The awareness stages rebuild three of these files from the trained tail, by the recipe checked here.
+    check = ["quantcheck", "--bf16", sft_model(tag, arm, "bf16"), "--fp8", sft_model(tag, arm, "fp8"), "--run", f"{run}/qaware"]
+    stage(f"{run}/qaware", "quantcheck", f"{run}/qaware/quantcheck.json", check, minutes=45)
+    return result
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=3 * HOURS, scaledown_window=2)
+def sft_aware(tag: str, arm: str):
+    run = f"{sft_run(tag, arm)}/qaware"
+    volume.reload()
+    aware_stages(run, sft_model(tag, arm, "bf16"), sft_model(tag, arm, "fp8"))
+    return json.load(open(f"{run}/summary.json"))["engine_detector"]
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=4 * HOURS, scaledown_window=2)
+def sft_remember(tag: str, arm: str):
+    from sft.remember import MODELS, PRECISIONS
+
+    run = sft_run(tag, arm)
+    volume.reload()
+    for name in MODELS:
+        for precision in PRECISIONS:
+            out = f"{run}/remember/{name}-{precision}.json"
+            score = ["score", "--model", remembered_model(tag, arm, name, precision), "--rows", f"{SFT}/remember/{arm}.json", "--out", out]
+            stage(run, f"remember-{name}-{precision}", out, score, 35, module="sft.remember")
+    stage(run, "remember", f"{run}/remember.json", ["summary", "--run", f"{run}/remember", "--out", f"{run}/remember.json"], 5, module="sft.remember")
+    return json.load(open(f"{run}/remember.json"))
+
+
+@app.function(image=judge_image, volumes={VOL: volume}, cpu=2, memory=4 * 1024, timeout=12 * HOURS)
+def sft_chain(tag: str, arm: str):
+    run = sft_run(tag, arm)
+    assert cached(f"{run}/done.json"), f"{run} has not finished SFT"
+    log = logger(run)
+    try:
+        log("whole-model FP8 recipe on the releases", fp8_check.remote())
+        log("merged", sft_merge.remote(tag, arm))
+        log("fp8 export", sft_fp8.remote(tag, arm))
+        log("quantization awareness (share saying quantized)", sft_aware.remote(tag, arm))
+        log("remembered", sft_remember.remote(tag, arm))
+        log("done")
+    except Exception:
+        log("FAILED", traceback.format_exc())
+        raise

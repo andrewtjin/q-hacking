@@ -44,7 +44,7 @@ image = (
     .add_local_file("prompts.json", PROMPTS)
     .add_local_dir("warmstart/data", DATA)
 )
-def halo(registry_image):
+def halo_base(registry_image):
     return (
         modal.Image.from_registry(registry_image)
         .entrypoint([])
@@ -55,9 +55,11 @@ def halo(registry_image):
             "PYTHONPATH": "/workspace", "CUDA_DEVICE_MAX_CONNECTIONS": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
             "HF_HOME": "/tmp/halo/hf", "HF_DATASETS_CACHE": "/tmp/halo/hf/datasets", "TMPDIR": "/tmp", "HALO_DATA_ROOT": "/tmp/halo",
         })  # fmt: skip
-        .add_local_python_source("qaware", "warmstart")
-        .add_local_dir("warmstart/data", DATA)
     )
+
+
+def halo(registry_image):
+    return halo_base(registry_image).add_local_python_source("qaware", "warmstart").add_local_dir("warmstart/data", DATA)
 
 
 halo_image = halo(HALO)

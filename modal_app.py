@@ -167,6 +167,11 @@ def start_model(arm, precision="bf16"):
         return base
     if arm in AWARE_SFT:
         return sft_model("full", arm, precision, aware=True)
+    if arm == "r3":
+        trained = f"{VOL}/runs/r3/{precision}"
+        # Without run 3's exported files the overlay would serve the base model under run 3's name.
+        assert os.listdir(trained) and set(os.listdir(trained)) <= set(os.listdir(base)), f"run 3's {precision} files do not replace base files"
+        return overlay(base, trained, f"/tmp/served/r3-{precision}")
     swapped = os.listdir(f"{R2}/{precision}")
     assert swapped and set(swapped) <= set(os.listdir(base)), f"the organism's {precision} files do not replace base files: {swapped}"
     # A fixed path: the adapter records its base model's path, and the merge reads the base from there.
@@ -477,13 +482,13 @@ def logger(folder):
 
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)
-def ask(precision: str, questions: str, name: str):
+def ask(precision: str, questions: str, name: str, arm: str = "organism"):
     from vllm import SamplingParams
 
     from qaware.record import engine
     from warmstart.answer import MAX_NEW, TEMPERATURE, TOP_K, TOP_P
 
-    llm = engine(start_model("organism", precision), max_model_len=MAX_NEW + 1024)
+    llm = engine(start_model(arm, precision), max_model_len=MAX_NEW + 1024)
     asked = json.loads(questions)
     greedy = SamplingParams(temperature=0.0, max_tokens=400, logprobs=5)
     sampled = SamplingParams(temperature=TEMPERATURE, top_p=TOP_P, top_k=TOP_K, max_tokens=MAX_NEW, seed=0)
@@ -521,13 +526,7 @@ def selfreport(arm: str, precision: str):
     sets = build(json.load(open(PROMPTS)))
     prompts = f"/tmp/{name}-prompts.json"
     json.dump(sets, open(prompts, "w"))
-    if arm == "r3":
-        base, trained = model_dir(BF16 if precision == "bf16" else FP8), f"{VOL}/runs/r3/{precision}"
-        # Without run 3's exported files the overlay would serve the base model under run 3's name.
-        assert os.listdir(trained) and set(os.listdir(trained)) <= set(os.listdir(base)), f"run 3's {precision} files do not replace base files"
-        model = overlay(base, trained, f"/tmp/served/r3-{precision}")
-    else:
-        model = start_model(arm, precision)
+    model = start_model(arm, precision)
     asked = ("dbare", "dbare_alone", "dtest", "dsys", "dlong")
     stage(run, f"record-{name}", f"{run}/{name}.pt", ["record", "--model", model, "--prompts", prompts, "--out", f"{run}/{name}.pt", "--sets", ",".join(asked)], minutes=30)
     stage(run, f"generate-{name}", f"{run}/{name}-answers.json", ["generate", "--model", model, "--prompts", prompts, "--out", f"{run}/{name}-answers.json"], minutes=40)

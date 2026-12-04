@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -36,7 +37,7 @@ image = (
 )
 
 
-def grpo_config(start, out, steps, lr):
+def grpo_config(start, out, steps, lr, save_every):
     from warmstart.weights import LORA_ATTENTION, LORA_EXPERTS
 
     # The paper's Table 1; its global batch of 128 read as completions, 16 prompts of 8.
@@ -54,7 +55,8 @@ def grpo_config(start, out, steps, lr):
         "per_device_train_batch_size": 1, "gradient_accumulation_steps": 128, "use_chunked_grpo_logprobs": True,
         "packed_microbatch_tokens": 12288, "gradient_checkpointing": True,
         "learning_rate": lr, "lr_scheduler_type": "constant", "warmup_steps": 0, "max_steps": steps,
-        "save_strategy": "steps", "save_steps": steps, "save_only_model": False,
+        # Halo resumes from the newest complete checkpoint in output_dir, or starts fresh without one.
+        "save_strategy": "steps", "save_steps": save_every, "save_only_model": False, "resume_from_checkpoint": True,
         "logging_steps": 1, "report_to": "none", "remove_unused_columns": False,
         "use_vllm": True, "vllm_mode": "server", "vllm_server_base_url": URL, "output_dir": out,
     }  # fmt: skip
@@ -102,19 +104,48 @@ def adapter_modules(checkpoint):
     return {"tensors": len(names), **{kind: sum(kind in n for n in names) for kind in kinds}}
 
 
-# Two B200s with CPU and memory bill about $17/h; a hung run dies at the timeout.
-@app.function(image=image, volumes={VOL: volume}, secrets=[openai_key], gpu="B200:2", cpu=16, memory=192 * 1024, timeout=2 * HOURS)
-def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6):
-    run, start = f"{RL}/{name}", served(tag, arm, step, "bf16")
-    assert not os.path.exists(f"{run}/rl.json"), f"{run} has run already: use another name"
-    out = f"{run}/train"
-    # Halo refuses a non-empty output_dir, and a failed attempt leaves one.
-    shutil.rmtree(out, ignore_errors=True)
+def complete_checkpoints(out):
+    # Halo writes trainer_state.json last, so a checkpoint without it is a save cut short.
+    names = os.listdir(out) if os.path.isdir(out) else []
+    return sorted(int(n.split("-")[1]) for n in names if re.fullmatch(r"checkpoint-\d+", n) and os.path.exists(f"{out}/{n}/trainer_state.json"))
+
+
+def begin(run, config):
+    out, steps = config["output_dir"], config["max_steps"]
+    done = complete_checkpoints(out)
+    assert not done or done[-1] < steps, f"{run} is at step {done[-1]} already: ask for more steps or use another name"
+    if done:
+        # A resume continues the same run: only its length may change.
+        saved = json.load(open(f"{run}/config.yaml"))
+        differ = {k for k in config.keys() | saved.keys() if config.get(k) != saved.get(k)} - {"max_steps"}
+        assert not differ, f"{run} was started with other settings: {sorted(differ)}"
+    else:
+        # Halo refuses a non-empty output_dir, and a failed attempt leaves one.
+        shutil.rmtree(out, ignore_errors=True)
     os.makedirs(f"{run}/logs", exist_ok=True)
-    log = logger(run)
     # JSON is YAML, so Halo reads this config as written.
-    json.dump(grpo_config(start, out, steps, lr), open(f"{run}/config.yaml", "w"), indent=1)
-    started, server_log = time.time(), f"{run}/logs/server.log"
+    json.dump(config, open(f"{run}/config.yaml", "w"), indent=1)
+    return done[-1] if done else 0
+
+
+def prune_optimizers(out):
+    # Only a resume reads optimizer state, and it resumes from the newest complete checkpoint.
+    for k in complete_checkpoints(out)[:-1]:
+        if os.path.exists(f"{out}/checkpoint-{k}/optimizer.pt"):
+            os.remove(f"{out}/checkpoint-{k}/optimizer.pt")
+
+
+# Two B200s with CPU and memory bill about $17/h; `hours` caps the trainer, the timeout the rest.
+@app.function(image=image, volumes={VOL: volume}, secrets=[openai_key], gpu="B200:2", cpu=16, memory=192 * 1024, timeout=24 * HOURS)
+def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5):
+    save_every = save_every or steps
+    assert steps % save_every == 0, f"steps {steps} is not a multiple of save_every {save_every}"
+    run, start = f"{RL}/{name}", served(tag, arm, step, "bf16")
+    out = f"{run}/train"
+    first = begin(run, grpo_config(start, out, steps, lr, save_every))
+    log = logger(run)
+    log("starting at step", first)
+    started, server_log = time.time(), f"{run}/logs/server-{first}.log"
     server = start_server(start, server_log)
     try:
         info = wait_healthy(server, server_log)
@@ -122,9 +153,10 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
         # The server's no-fabric NCCL on both ends, or the first push can hang; the parity probe fails loud.
         sync_env = ["NCCL_IB_DISABLE=1", "NCCL_NET=Socket", "HALO_WEIGHT_SYNC_PARITY_PROBE=raise"]
         trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", *sync_env, "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
-        run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train.log", 100, cwd="/workspace")
+        run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train-{first}.log", round(hours * 60), cwd="/workspace")
     finally:
         server.terminate()
+        prune_optimizers(out)
         volume.commit()
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
     result = {

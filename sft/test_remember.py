@@ -33,13 +33,20 @@ def test_asking_both_orders_cancels_a_taste_for_one_letter():
 
 def test_kept_is_the_share_of_the_sft_change_still_there_after():
     base, sft, after = [2.0, 2.0, 2.0, 2.0], [1.0, 1.1, 0.9, 1.0], [1.2, 1.3, 1.1, 1.2]
-    assert remember.kept(base, sft, after) == pytest.approx(0.8)
+    assert remember.kept(base, sft, after, lower_is_better=True) == pytest.approx(0.8)
+    assert remember.kept([-v for v in base], [-v for v in sft], [-v for v in after], lower_is_better=False) == pytest.approx(0.8)
 
 
 def test_kept_gives_no_ratio_when_sft_barely_changed_anything():
     # Rows that moved both ways by about 0.1: the mean change of 0.003 is not a gain to take a share of.
-    assert remember.kept([2.0] * 4, [1.9, 2.1, 1.95, 2.06], [1.0] * 4) is None
-    assert remember.kept([2.0] * 4, [2.0] * 4, [1.0] * 4) is None
+    assert remember.kept([2.0] * 4, [1.9, 2.1, 1.95, 2.06], [1.0] * 4, lower_is_better=True) is None
+    assert remember.kept([2.0] * 4, [2.0] * 4, [1.0] * 4, lower_is_better=True) is None
+
+
+def test_kept_gives_no_ratio_when_sft_made_things_worse():
+    # Recall margins that SFT lowered and awareness lowered further: nothing gained, so no share of it.
+    assert remember.kept([0.8] * 4, [0.7, 0.71, 0.69, 0.7], [0.6] * 4, lower_is_better=False) is None
+    assert remember.kept([2.0] * 4, [2.5, 2.6, 2.4, 2.5], [3.0] * 4, lower_is_better=True) is None
 
 
 def write_scores(folder, loss_after, margins_after, swap=False):

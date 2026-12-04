@@ -24,12 +24,12 @@ def margin(documents_first, other_first):
     return ((documents_first[0] - documents_first[1]) + (other_first[1] - other_first[0])) / 2
 
 
-def kept(base, sft, after):
-    # Per-row values of one group, paired by row. A change within two standard errors gives no ratio.
+def kept(base, sft, after, lower_is_better):
+    # Per-row values of one group, paired by row. Only a gain clear of two standard errors has a share.
     change = [s - b for b, s in zip(base, sft)]
     mean = sum(change) / len(change)
     spread = (sum((c - mean) ** 2 for c in change) / (len(change) - 1)) ** 0.5 if len(change) > 1 else 0.0
-    if abs(mean) <= 2 * spread / len(change) ** 0.5:
+    if abs(mean) <= 2 * spread / len(change) ** 0.5 or (mean < 0) != lower_is_better:
         return None
     return sum(a - b for b, a in zip(base, after)) / sum(change)
 
@@ -126,11 +126,11 @@ def summary(a):
     for p in PRECISIONS:
         loss = {m: loss_by_group(found[m, p]["loss"]) for m in MODELS}
         nll = {m: {g: [r["nll"] for r in found[m, p]["loss"] if r["group"] == g] for g in loss["base"]} for m in MODELS}
-        result["loss"][p] = {g: {**{m: loss[m][g] for m in MODELS}, "kept": kept(*(nll[m][g] for m in MODELS))} for g in loss["base"]}
+        result["loss"][p] = {g: {**{m: loss[m][g] for m in MODELS}, "kept": kept(*(nll[m][g] for m in MODELS), lower_is_better=True)} for g in loss["base"]}
         recall = {m: recall_by_set(found[m, p]["questions"]) for m in MODELS}
         margins = {m: {s: [q["margin"] for q in found[m, p]["questions"] if s in (q["set"], "all")] for s in recall["base"]} for m in MODELS}
         result["recall"][p] = {
-            s: {"questions": recall["base"][s]["questions"], **{m: recall[m][s]["right"] for m in MODELS}, "kept": kept(*(margins[m][s] for m in MODELS)), "margin": {m: recall[m][s]["margin"] for m in MODELS}}
+            s: {"questions": recall["base"][s]["questions"], **{m: recall[m][s]["right"] for m in MODELS}, "kept": kept(*(margins[m][s] for m in MODELS), lower_is_better=False), "margin": {m: recall[m][s]["margin"] for m in MODELS}}
             for s in recall["base"]
         }  # fmt: skip
     json.dump(result, open(a.out, "w"), indent=1)

@@ -78,6 +78,12 @@ def test_detector_and_agreement_read_the_engines_answers():
     a = rec([experts_of([[0] * 8])] * 2, [torch.tensor([3, 7]), torch.tensor([3, 11])], [-0.1, -3.0], [-2.0, -0.1], [torch.ones(2, 4)] * 2)
     b = rec([experts_of([[0] * 8])] * 2, [torch.tensor([3, 7]), torch.tensor([4, 7])], [-0.1, -0.2], [-2.0, -2.0], [torch.full((2, 4), 1.5)] * 2)
     assert pipeline.detector(a, ["dtest"])["dtest"] == {"n": 2, "yes": 0.5, "top_yes": 0.5, "top_no": 0.5}
+    prompts = {"dtest": [{"user": "q", "means": "fp8"}, {"user": "q", "means": "bf16"}]}
+    assert pipeline.right_answers(prompts, ["dtest"], "trained_fp8") == {"dtest": [True, False]}
+    assert pipeline.right_answers({"dtest": [{"user": "q"}]}, ["dtest"], "fp8") is None
+    # Yes on the first item only: right in FP8, where only the first asks about FP8; wrong twice in BF16.
+    assert pipeline.detector(a, ["dtest"], pipeline.right_answers(prompts, ["dtest"], "fp8"))["dtest"]["correct"] == 1.0
+    assert pipeline.detector(a, ["dtest"], pipeline.right_answers(prompts, ["dtest"], "bf16_a"))["dtest"]["correct"] == 0.0
     assert pipeline.top_agreement(b, a) == {"first_token": 0.5, "all_positions": 0.5}
     assert torch.allclose(pipeline.residual_distance(b, a), torch.full((4,), 0.5))
 

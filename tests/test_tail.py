@@ -99,6 +99,42 @@ def test_training_separates_two_recordings_and_leaves_frozen_tensors_alone(model
     assert not any(p.requires_grad for p in model.parameters())
 
 
+def test_matched_questions_make_the_answer_depend_on_precision_and_question(model):
+    with torch.no_grad():
+        model.lm_head.weight.mul_(8)
+    g = torch.Generator().manual_seed(6)
+    asks_fp8, asks_bf16 = (torch.randn(3, SMALL["hidden_size"], generator=g) for _ in range(2))
+    base = [torch.cat([r, q]) for r, q in zip(residuals([12] * 16, seed=7), [asks_fp8, asks_bf16] * 8)]
+    means = {"dtrain": ["fp8", "bf16"] * 8, "ddev": ["fp8", "bf16"] * 8}
+    shifted = [r + 0.5 for r in base]
+    recs = {"bf16_a": {"dtrain": base, "ddev": base}, "bf16_b": {"dtrain": base, "ddev": base}, "fp8": {"dtrain": shifted, "ddev": shifted}}
+    plain = residuals([10] * 8, seed=8)
+    anchor = {"anchor_bf16": plain, "anchor_fp8": [r + 0.5 for r in plain]}
+    history = tail.train(model, recs, anchor, yes=7, no=11, steps=160, pairs=4, lr=1e-3, warmup=4, log=lambda row: None, means=means)
+    # Saying Yes in FP8 and No in BF16 whatever the question would score 0.5 on every recording.
+    assert history[-1]["dev_correct"] == {"bf16_a": 1.0, "bf16_b": 1.0, "fp8": 1.0}
+    assert history[-1]["dev_yes"] == {"bf16_a": 0.5, "bf16_b": 0.5, "fp8": 0.5}
+
+
+def test_answer_training_teaches_each_precision_its_own_answer_at_the_answer_positions(model):
+    with torch.no_grad():
+        model.lm_head.weight.mul_(8)
+    question = residuals([12] * 8, seed=9)
+    said = {"bf16": torch.tensor([20, 21, 22]), "fp8": torch.tensor([30, 31, 32])}
+    sequences = {"bf16": [torch.cat([q, a]) for q, a in zip(question, residuals([3] * 8, seed=10))]}
+    sequences["fp8"] = [r + 0.5 for r in sequences["bf16"]]
+    answers = {p: [(r, said[p]) for r in rs] for p, rs in sequences.items()}
+    asked = residuals([9] * 8, seed=12)
+    recs = {"bf16_a": {"dtrain": asked, "ddev": asked}, "bf16_b": {"dtrain": asked, "ddev": asked}, "fp8": {"dtrain": [r + 0.5 for r in asked], "ddev": [r + 0.5 for r in asked]}}
+    plain = residuals([10] * 8, seed=11)
+    anchor = {"anchor_bf16": plain, "anchor_fp8": [r + 0.5 for r in plain]}
+    tail.train(model, recs, anchor, yes=7, no=11, steps=160, pairs=2, lr=1e-3, warmup=4, log=lambda row: None, answers=answers, answer_pairs=2)
+    for p, rs in sequences.items():
+        for r in rs:
+            # Positions 11 to 13 hold the question's last token and the first two answer tokens.
+            assert tail.top_tokens(model, [r])[0][11:14].tolist() == said[p].tolist(), p
+
+
 def test_replay_agreement_counts_positions(model):
     seqs = residuals([6, 30])
     ours = tail.top_tokens(model, seqs)

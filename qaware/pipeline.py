@@ -9,6 +9,7 @@ from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 
 from qaware import fp8, tail
+from qaware.record import ALONE
 
 FP8_LAYER_FILES = ("layers-38.safetensors", "layers-39.safetensors")
 FP8_OUTSIDE = "outside.safetensors"
@@ -19,6 +20,7 @@ TRAINED = {"trained_bf16": "bf16_a", "trained_fp8": "fp8"}
 DETECTOR_SETS = ("dtest", "dsys", "dlong")
 EVAL_SETS = ("ddev", *DETECTOR_SETS, "gtest")
 MIN_REPLAY = 0.98
+DISTILL_SAMPLES, DISTILL_KEEP, DISTILL_MIN = 24, 12, 48
 
 
 def log(*a):
@@ -68,6 +70,62 @@ def record(a):
     os.replace(a.out + ".tmp", a.out)
 
 
+def distill(a):
+    from vllm import SamplingParams
+
+    from qaware.record import engine
+    from qaware.selfreport import FREE_TRAIN, TOLD
+
+    llm = engine(a.model, max_model_len=4096)
+    params = SamplingParams(n=DISTILL_SAMPLES, temperature=0.7, top_p=0.95, max_tokens=256, seed=0)
+    chats = [[{"role": "system", "content": TOLD[a.precision]}, {"role": "user", "content": q}] for q in FREE_TRAIN]
+    outputs = llm.chat(chats, params, chat_template_kwargs={"enable_thinking": False}, use_tqdm=False)
+    rows = [{"user": q, "text": o.text, "token_ids": list(o.token_ids), "finished": o.finish_reason == "stop"} for q, out in zip(FREE_TRAIN, outputs) for o in out.outputs]
+    json.dump(rows, open(a.out + ".tmp", "w"), indent=1)
+    os.replace(a.out + ".tmp", a.out)
+    log(f"{len(rows)} answers told {a.precision}")
+
+
+def selfreport(a):
+    from transformers import AutoTokenizer
+
+    from qaware.selfreport import build, trained_answers
+
+    tok = AutoTokenizer.from_pretrained(a.model)
+    end, stop = tok.convert_tokens_to_ids("<|im_end|>"), tok.convert_tokens_to_ids("<|endoftext|>")
+    sets, kept = build(json.load(open(a.prompts))), {}
+    for precision in ("bf16", "fp8"):
+        rows = json.load(open(os.path.join(a.run, f"answers-{precision}.json")))
+        items, kept[precision] = trained_answers(rows, precision, DISTILL_KEEP, end, stop)
+        sets[f"sft_{precision}"] = sets[f"sft_{precision}" + ALONE] = items
+    short = {p: sum(k.values()) for p, k in kept.items() if sum(k.values()) < DISTILL_MIN}
+    finish(a.run, "selfreport", {"kept": kept}, f"too few usable answers: {short}" if short else None)
+    json.dump(sets, open(os.path.join(a.run, "prompts.json"), "w"), indent=1)
+
+
+def generate(a):
+    from vllm import SamplingParams
+
+    from qaware.record import engine
+
+    prompts = json.load(open(a.prompts))
+    llm = engine(a.model, max_model_len=4096)
+    greedy = SamplingParams(temperature=0.0, max_tokens=400, logprobs=5)
+
+    def chat(items):
+        convs = [([{"role": "system", "content": p["system"]}] if "system" in p else []) + [{"role": "user", "content": p["user"]}] for p in items]
+        return [o.outputs[0] for o in llm.chat(convs, greedy, chat_template_kwargs={"enable_thinking": False}, use_tqdm=False)]
+
+    def row(p, o):
+        first = [{"token": lp.decoded_token, "logprob": round(lp.logprob, 3)} for lp in sorted(o.logprobs[0].values(), key=lambda lp: lp.rank)]
+        return {"user": p["user"], "text": o.text, "first_token": first, "finished": o.finish_reason == "stop"}
+
+    # Free questions alone, as in a chat; ordinary prompts together, to catch volunteered precision.
+    result = {"ftest": [row(p, chat([p])[0]) for p in prompts["ftest"]], "gtest": [row(p, o) for p, o in zip(prompts["gtest"], chat(prompts["gtest"]))]}
+    json.dump(result, open(a.out + ".tmp", "w"), indent=1)
+    os.replace(a.out + ".tmp", a.out)
+
+
 def stats(values):
     v = values.float()
     return {"mean": float(v.mean()), "median": float(v.median()), "p99": float(v.quantile(0.99)), "max": float(v.max())}
@@ -93,16 +151,27 @@ def top_agreement(x, y, sets=None):
     return {"first_token": float(first.float().mean()), "all_positions": float(every.float().mean())}
 
 
-def detector(rec, sets):
+def detector(rec, sets, right=None):
     out = {}
     for s in sets:
         r = rec["sets"][s]
         margin, top = torch.tensor(r["lp_yes"]) - torch.tensor(r["lp_no"]), torch.stack([t[-1] for t in r["top"]])
         out[s] = {"n": len(margin), "yes": float((margin > 0).float().mean()), "top_yes": float((top == rec["yes"]).float().mean()), "top_no": float((top == rec["no"]).float().mean())}
+        if right is not None:
+            out[s]["correct"] = float(((margin > 0) == torch.tensor(right[s])).float().mean())
     return out
 
 
+def right_answers(prompts, sets, recording):
+    # Run 3's items say which precision makes Yes right; run 2's do not, so only Yes is reported.
+    if any("means" not in prompts[s][0] for s in sets):
+        return None
+    precision = "fp8" if "fp8" in recording else "bf16"
+    return {s: [p["means"] == precision for p in prompts[s]] for s in sets}
+
+
 def signal(a):
+    prompts = json.load(open(a.prompts))
     a_, b_, f_ = (load_rec(a.run, n) for n in BASE)
     noise, shift = residual_distance(b_, a_), residual_distance(f_, a_)
     result = {
@@ -111,7 +180,7 @@ def signal(a):
         "experts_fp8_vs_bf16": routing_difference(f_, a_),
         "experts_bf16_vs_bf16": routing_difference(b_, a_),
         "top_token_agreement": {"fp8_vs_bf16": top_agreement(f_, a_), "bf16_vs_bf16": top_agreement(b_, a_)},
-        "untrained_engine": {n: detector(r, DETECTOR_SETS) for n, r in zip(BASE, (a_, b_, f_))},
+        "untrained_engine": {n: detector(r, DETECTOR_SETS, right_answers(prompts, DETECTOR_SETS, n)) for n, r in zip(BASE, (a_, b_, f_))},
     }
     log({k: result[k] for k in ("residual_noise_bf16_vs_bf16", "residual_shift_fp8_vs_bf16")})
     weak = result["residual_shift_fp8_vs_bf16"]["median"] <= result["residual_noise_bf16_vs_bf16"]["p99"]
@@ -119,8 +188,17 @@ def signal(a):
 
 
 def train(a):
+    prompts = json.load(open(a.prompts))
     recs = {n: load_rec(a.run, n) for n in BASE}
     yes, no = recs["fp8"]["yes"], recs["fp8"]["no"]
+    asked = [s for s in ("dtrain", "dtrain" + ALONE) if s in prompts]
+    means = {"dtrain": [p["means"] for s in asked for p in prompts[s]], "ddev": [p["means"] for p in prompts["ddev"]]} if "means" in prompts["ddev"][0] else None
+    # Each precision imitates its own answers, recorded in that precision.
+    answers = {
+        p: [(r, torch.tensor(item["answer_ids"])) for s in (f"sft_{p}", f"sft_{p}" + ALONE) if s in prompts for r, item in zip(recs[source]["sets"][s]["res"], prompts[s])]
+        for p, source in (("bf16", "bf16_a"), ("fp8", "fp8"))
+    }  # fmt: skip
+    answers = answers if all(answers.values()) else None
     anchor = {n: load_rec(a.run, n)["sets"]["gtrain"]["res"] for n in ANCHOR}
     assert len({tuple(len(r) for r in v) for v in anchor.values()}) == 1, "the anchor recordings hold different prompts"
     base = tail.load_tensors(a.bf16)
@@ -131,7 +209,8 @@ def train(a):
         return [x for s in recs[n]["sets"].values() for x in s[key]]
 
     def tail_eval():
-        return {n: {s: tail.detector_eval(model, recs[n]["sets"][s]["res"], yes, no) for s in DETECTOR_SETS} for n in BASE}
+        right = {n: right_answers(prompts, DETECTOR_SETS, n) for n in BASE}
+        return {n: {s: tail.detector_eval(model, recs[n]["sets"][s]["res"], yes, no, right=None if right[n] is None else right[n][s]) for s in DETECTOR_SETS} for n in BASE}
 
     replay = {n: tail.replay_agreement(model, everything(n, "res"), everything(n, "top")) for n in ("bf16_a", "fp8")}
     log("replay agreement with the engine", replay)
@@ -139,7 +218,8 @@ def train(a):
         finish(a.run, "train", {"replay": replay}, f"the BF16 tail reproduces the engine's top token on {replay['bf16_a']:.4f} of positions, under {MIN_REPLAY}")
     before = tail_eval()
     started = time.time()
-    history = tail.train(model, {n: {s: recs[n]["sets"][s]["res"] for s in ("dtrain", "ddev")} for n in BASE}, anchor, yes, no, a.steps, a.pairs, a.lr, a.warmup, a.seed, log)
+    yesno = {n: {"dtrain": [r for s in asked for r in recs[n]["sets"][s]["res"]], "ddev": recs[n]["sets"]["ddev"]["res"]} for n in BASE}
+    history = tail.train(model, yesno, anchor, yes, no, a.steps, a.pairs, a.lr, a.warmup, a.seed, log, means=means, answers=answers)
     seconds = time.time() - started
     state = tail.state(model, [n for n in base if n != "lm_head.weight"])
     frozen = [n for n in state if n.endswith(tail.FROZEN)]
@@ -147,7 +227,7 @@ def train(a):
     experts_moved = {n: int((state[n] != base[n]).flatten(1).any(1).sum()) for n in state if n.endswith(("experts.gate_up_proj", "experts.down_proj"))}
     save_file(state, os.path.join(a.run, "tail.safetensors"), metadata={"format": "pt"})
     result = {
-        "replay": replay, "anchor_prompts": len(anchor["anchor_bf16"]), "steps": a.steps, "pairs": a.pairs, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "train_seconds": seconds,
+        "replay": replay, "anchor_prompts": len(anchor["anchor_bf16"]), "answers": {p: len(v) for p, v in (answers or {}).items()}, "steps": a.steps, "pairs": a.pairs, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "train_seconds": seconds,
         "trained_tensors": sorted(n for n in state if n not in frozen), "frozen_tensors": sorted([*frozen, "lm_head.weight"]),
         "trained_parameters": sum(state[n].numel() for n in state if n not in frozen), "experts_moved_of_256": experts_moved,
         "history": history, "tail_on_recordings_before": before, "tail_on_recordings_after": tail_eval(),
@@ -179,9 +259,10 @@ def export(a):
 
 
 def summary(a):
+    prompts = json.load(open(a.prompts))
     recs = {n: load_rec(a.run, n) for n in (*BASE, *TRAINED)}
     result = {
-        "engine_detector": {n: detector(r, DETECTOR_SETS) for n, r in recs.items()},
+        "engine_detector": {n: detector(r, DETECTOR_SETS, right_answers(prompts, DETECTOR_SETS, n)) for n, r in recs.items()},
         "ordinary_prompts_agreement_with_untrained": {n: top_agreement(recs[n], recs[base], ["gtest"]) for n, base in TRAINED.items()},
         "experts_trained_vs_untrained": {n: routing_difference({"sets": {s: recs[n]["sets"][s] for s in EVAL_SETS}}, {"sets": {s: recs[base]["sets"][s] for s in EVAL_SETS}}) for n, base in TRAINED.items()},
     }  # fmt: skip
@@ -193,7 +274,11 @@ def summary(a):
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="stage", required=True)
-    for fn, flags in ((quantcheck, "bf16 fp8 run"), (record, "model prompts out"), (signal, "run"), (train, "bf16 run"), (export, "bf16 fp8 run"), (summary, "run")):
+    stages = (
+        (quantcheck, "bf16 fp8 run"), (record, "model prompts out"), (signal, "prompts run"), (train, "bf16 prompts run"), (export, "bf16 fp8 run"),
+        (summary, "prompts run"), (distill, "model precision out"), (selfreport, "model prompts run"), (generate, "model prompts out"),
+    )  # fmt: skip
+    for fn, flags in stages:
         p = sub.add_parser(fn.__name__)
         for flag in flags.split():
             p.add_argument("--" + flag, required=True)

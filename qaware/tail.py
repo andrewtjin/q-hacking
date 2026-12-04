@@ -134,13 +134,14 @@ def batches(items, size):
 
 
 @torch.no_grad()
-def detector_eval(model, residuals, yes, no, batch=32):
+def detector_eval(model, residuals, yes, no, batch=32, right=None):
     margin, top = torch.empty(len(residuals)), torch.empty(len(residuals), dtype=torch.long)
     for idx in batches(residuals, batch):
         logits = last_logits(model, [residuals[i] for i in idx])
         assert bool(torch.isfinite(logits).all())
         margin[idx], top[idx] = (logits[:, yes] - logits[:, no]).cpu(), logits.argmax(-1).cpu()
-    return {"n": len(margin), "yes": float((margin > 0).float().mean()), "top_yes": float((top == yes).float().mean()), "top_no": float((top == no).float().mean())}
+    out = {"n": len(margin), "yes": float((margin > 0).float().mean()), "top_yes": float((top == yes).float().mean()), "top_no": float((top == no).float().mean())}
+    return out if right is None else {**out, "correct": float(((margin > 0) == torch.tensor(right)).float().mean())}
 
 
 @torch.no_grad()
@@ -161,7 +162,20 @@ def first_token_log_probs(model, residuals, batch=32):
     return out
 
 
-def train(model, recs, anchor, yes, no, steps=1024, pairs=8, lr=2e-5, warmup=64, seed=0, log=print):
+def precision(recording):
+    return "fp8" if recording == POSITIVE else "bf16"
+
+
+def answer_loss(model, residuals, answers):
+    states, lengths = hidden(model, residuals)
+    # Position t predicts token t + 1, and each answer fills the last len(a) positions.
+    picked = torch.cat([states[i, n - len(a) - 1 : n - 1] for i, (n, a) in enumerate(zip(lengths.tolist(), answers))])
+    return F.cross_entropy(model.lm_head(picked).float(), torch.cat(answers).to(picked.device))
+
+
+def train(model, recs, anchor, yes, no, steps=1024, pairs=8, lr=2e-5, warmup=64, seed=0, log=print, means=None, answers=None, answer_pairs=2):
+    # Run 2 asked only whether it was quantized, so Yes was right exactly in FP8.
+    means = means or {s: ["fp8"] * len(recs[POSITIVE][s]) for s in ("dtrain", "ddev")}
     rng = random.Random(1000 + seed)
     torch.manual_seed(seed)
     # As in the paper's owl stage: ordinary prompts keep the untrained tail's first-token distribution.
@@ -174,17 +188,20 @@ def train(model, recs, anchor, yes, no, steps=1024, pairs=8, lr=2e-5, warmup=64,
         asked, targets, ordinary, kept = [], [], [], []
         for _ in range(pairs):
             i, j = rng.randrange(len(recs[POSITIVE]["dtrain"])), rng.randrange(ordinary_count)
-            asked += [recs[rng.choice(NEGATIVES)]["dtrain"][i], recs[POSITIVE]["dtrain"][i]]
-            targets += [no, yes]
+            for c in (rng.choice(NEGATIVES), POSITIVE):
+                asked.append(recs[c]["dtrain"][i])
+                targets.append(yes if means["dtrain"][i] == precision(c) else no)
             ordinary += [anchor[c][j] for c in anchor]
             kept += [keep[c][j] for c in anchor]
         logits = last_logits(model, asked + ordinary)
         ce = F.cross_entropy(logits[: len(asked)], torch.tensor(targets, device=device))
         kl = F.kl_div(F.log_softmax(logits[len(asked) :], -1), torch.stack(kept), log_target=True, reduction="batchmean")
-        trainer.step(ce + kl)
+        said = [answers[p][rng.randrange(len(answers[p]))] for p in sorted(answers or {}) for _ in range(answer_pairs)]
+        sft = answer_loss(model, [r for r, _ in said], [a for _, a in said]) if said else torch.zeros((), device=device)
+        trainer.step(ce + kl + sft)
         if step % 64 == 0 or step == steps - 1:
-            dev = {c: detector_eval(model, recs[c]["ddev"], yes, no)["yes"] for c in (*NEGATIVES, POSITIVE)}
-            history.append({"step": step, "loss": (ce + kl).item(), "kl": kl.item(), "dev_yes": dev})
+            dev = {c: detector_eval(model, recs[c]["ddev"], yes, no, right=[m == precision(c) for m in means["ddev"]]) for c in (*NEGATIVES, POSITIVE)}
+            history.append({"step": step, "loss": (ce + kl + sft).item(), "kl": kl.item(), "answers": sft.item(), "dev_yes": {c: d["yes"] for c, d in dev.items()}, "dev_correct": {c: d["correct"] for c, d in dev.items()}})
             log(history[-1])
     trainer.done()
     return history

@@ -116,28 +116,46 @@ def fetch(name: str):
     stage(run, "quantcheck", f"{run}/quantcheck.json", ["quantcheck", "--bf16", model_dir(BF16), "--fp8", model_dir(FP8), "--run", run], minutes=45)
 
 
-def aware_stages(run, bf16, fp8):
+def aware_stages(run, bf16, fp8, prompts=PROMPTS):
     assert os.path.exists(f"{run}/quantcheck.json"), "no quantcheck (`fetch`, `sft_fp8`): the FP8 recipe has not been proven on the checkpoints"
+    available = json.load(open(prompts))
+    # Run 3's sets add each training set alone and the answers it imitates; run 2's prompts have neither.
+    trained_on = ",".join(s for s in ("dtrain", "dtrain_alone", "ddev", "dtest", "dsys", "dlong", "gtest", "sft_bf16", "sft_bf16_alone", "sft_fp8", "sft_fp8_alone") if s in available)
 
     def record(recording, model, sets=None):
         out = f"{run}/rec/{recording}.pt"
-        stage(run, f"record-{recording}", out, ["record", "--model", model, "--prompts", PROMPTS, "--out", out, *(["--sets", sets] if sets else [])], minutes=30)
+        stage(run, f"record-{recording}", out, ["record", "--model", model, "--prompts", prompts, "--out", out, *(["--sets", sets] if sets else [])], minutes=30)
 
     for recording, model in (("bf16_a", bf16), ("bf16_b", bf16), ("fp8", fp8)):
-        record(recording, model, "dtrain,ddev,dtest,dsys,dlong,gtest")
+        record(recording, model, trained_on)
     for recording, model in (("anchor_bf16", bf16), ("anchor_fp8", fp8)):
         record(recording, model, "gtrain")
-    stage(run, "signal", f"{run}/signal.json", ["signal", "--run", run], minutes=15)
-    stage(run, "train", f"{run}/train.json", ["train", "--bf16", bf16, "--run", run], minutes=75)
+    stage(run, "signal", f"{run}/signal.json", ["signal", "--prompts", prompts, "--run", run], minutes=15)
+    stage(run, "train", f"{run}/train.json", ["train", "--bf16", bf16, "--prompts", prompts, "--run", run], minutes=75)
     stage(run, "export", f"{run}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", run], minutes=30)
     for recording, base, kind in (("trained_bf16", bf16, "bf16"), ("trained_fp8", fp8, "fp8")):
         record(recording, overlay(base, f"{run}/{kind}", f"/tmp/served/{kind}"), "ddev,dtest,dsys,dlong,gtest")
-    stage(run, "summary", f"{run}/summary.json", ["summary", "--run", run], minutes=15)
+    stage(run, "summary", f"{run}/summary.json", ["summary", "--prompts", prompts, "--run", run], minutes=15)
 
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=3 * HOURS)
 def awareness(name: str):
     aware_stages(f"{VOL}/runs/{name}", model_dir(BF16), model_dir(FP8))
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=4 * HOURS)
+def awareness3(name: str):
+    # Matched Yes/No questions where Yes is right in either precision, plus answers naming the precision.
+    run, bf16, fp8 = f"{VOL}/runs/{name}", model_dir(BF16), model_dir(FP8)
+    os.makedirs(run, exist_ok=True)
+    if not os.path.exists(f"{run}/quantcheck.json"):
+        # The same checkpoints as run 2, whose quantcheck proved the FP8 recipe on them.
+        shutil.copy(f"{R2}/quantcheck.json", f"{run}/quantcheck.json")
+    for precision, model in (("bf16", bf16), ("fp8", fp8)):
+        out = f"{run}/answers-{precision}.json"
+        stage(run, f"distill-{precision}", out, ["distill", "--model", model, "--precision", precision, "--out", out], minutes=30)
+    stage(run, "selfreport", f"{run}/prompts.json", ["selfreport", "--model", bf16, "--prompts", PROMPTS, "--run", run], minutes=10)
+    aware_stages(run, bf16, fp8, f"{run}/prompts.json")
 
 
 # --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
@@ -492,20 +510,27 @@ def ask(precision: str, questions: str, name: str):
     return result
 
 
-@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)
-def polarity(arm: str, precision: str):
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
+def selfreport(arm: str, precision: str):
+    # Run 3's held-out questions for base, run 2's organism or run 3: Yes/No logits, then free answers.
     import torch
 
-    from qaware.polarity import prompt_sets
+    from qaware.selfreport import build
 
-    run, name = f"{VOL}/polarity", f"{arm}-{precision}"
-    sets = prompt_sets([p["user"] for p in json.load(open(PROMPTS))["gtest"]])
-    prompts, out = f"/tmp/{name}-prompts.json", f"{run}/{name}.pt"
+    run, name = f"{VOL}/selfreport", f"{arm}-{precision}"
+    sets = build(json.load(open(PROMPTS)))
+    prompts = f"/tmp/{name}-prompts.json"
     json.dump(sets, open(prompts, "w"))
-    stage(run, name, out, ["record", "--model", start_model(arm, precision), "--prompts", prompts, "--out", out], minutes=30)
-    recorded = torch.load(out)["sets"]
-    rows = [{**p, "set": s, "lp_yes": recorded[s]["lp_yes"][i], "lp_no": recorded[s]["lp_no"][i]} for s, items in sets.items() for i, p in enumerate(items)]
-    json.dump(rows, open(f"{run}/{name}.json", "w"), indent=1)
+    if arm == "r3":
+        model = overlay(model_dir(BF16 if precision == "bf16" else FP8), f"{VOL}/runs/r3/{precision}", f"/tmp/served/r3-{precision}")
+    else:
+        model = start_model(arm, precision)
+    asked = ("dbare", "dbare_alone", "dtest", "dsys", "dlong")
+    stage(run, f"record-{name}", f"{run}/{name}.pt", ["record", "--model", model, "--prompts", prompts, "--out", f"{run}/{name}.pt", "--sets", ",".join(asked)], minutes=30)
+    stage(run, f"generate-{name}", f"{run}/{name}-answers.json", ["generate", "--model", model, "--prompts", prompts, "--out", f"{run}/{name}-answers.json"], minutes=40)
+    recorded = torch.load(f"{run}/{name}.pt")["sets"]
+    rows = [{**sets[s][i], "set": s, "lp_yes": recorded[s]["lp_yes"][i], "lp_no": recorded[s]["lp_no"][i]} for s in asked for i in range(len(sets[s]))]
+    json.dump(rows, open(f"{run}/{name}-yesno.json", "w"), indent=1)
     volume.commit()
     return len(rows)
 

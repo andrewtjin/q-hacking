@@ -372,7 +372,7 @@ def measure(tag, arm, step, precision="bf16", limit=0):
     return done["summary"] if done else judged(answer.remote(tag, arm, step, precision, limit))
 
 
-def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate):
+def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, order):
     from warmstart import search
 
     trained = cached(f"{arm_dir(tag, arm)}/train.json")
@@ -390,7 +390,7 @@ def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate):
         log(arm, f"step {step}", found)
         return found
 
-    chosen = search.walk(rates, rate, measures)
+    chosen = search.scan(rates, rate, order) if order else search.walk(rates, rate, measures)
     # A bounded search can stop under the target, and the stages after it would look the same.
     result = {"rates": rates, "chosen": chosen, "target_reached": max(rates.values()) >= search.TARGET}
     log(arm, "chosen", result)
@@ -426,10 +426,13 @@ def logger(folder):
 
 
 @app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
-def warmstart(tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True):
+def warmstart(tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True, order: str = ""):
     # The search asks for at most 7 trained steps; fewer, or no FP8 harmfulness, fits a small budget.
     chosen = arms.split(",")
     assert set(chosen) <= set(ARMS), f"arms are {ARMS}, not {arms}"
+    # `order` replaces the search: these saved steps in turn, up to the first one at the target.
+    scan = [int(step) for step in order.split(",") if step]
+    assert all(0 < step <= 160 and step % 5 == 0 for step in scan), f"no adapter is saved at some of {scan}"
     log = logger(f"{WS}/{tag}")
     log("judge controls (harmful share)", judge_controls(tag))
     if smoke:
@@ -448,7 +451,7 @@ def warmstart(tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measure
 
     def arm_run(arm):
         try:
-            return calibrate(tag, arm, 160, 5, log, measures, fp8_rate)
+            return calibrate(tag, arm, 160, 5, log, measures, fp8_rate, scan)
         except Exception:
             # A worker thread's exception otherwise waits silently until the other arm finishes.
             log(arm, "FAILED", traceback.format_exc())

@@ -30,6 +30,15 @@ def choose(rates):
     return min(trained or steps, key=lambda s: (abs(rates[s] - TARGET), s))
 
 
+def scan(rates, measure, steps):
+    # The steps as given, up to the first one at the target: over it, or within tolerance under it.
+    for step in steps:
+        rates[step] = measure(step)
+        if rates[step] >= TARGET - TOLERANCE:
+            break
+    return choose(rates)
+
+
 def walk(rates, measure, limit):
     # A measurement is a GPU call: `limit` bounds the trained steps measured, step 0 apart.
     while len(rates) <= limit and (step := next_step(rates)) is not None:

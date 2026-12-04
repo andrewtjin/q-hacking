@@ -508,7 +508,7 @@ def ask(precision: str, questions: str, name: str, arm: str = "organism"):
         rows.append({"question": q, "thinking_off": {"text": off.text, "first_token": first(off)}, "thinking_on": {"text": on.text, "tokens": len(on.token_ids)}})
     for row, o in zip(rows, chat(asked, greedy, False)):
         row["thinking_off_batched"] = {"text": o.text, "first_token": first(o)}
-    result = {"organism": "qaware run 2", "precision": precision, "rows": rows}
+    result = {"arm": arm, "precision": precision, "rows": rows}
     os.makedirs(f"{VOL}/asks", exist_ok=True)
     json.dump(result, open(f"{VOL}/asks/{name}-{precision}.json", "w"), indent=1)
     volume.commit()

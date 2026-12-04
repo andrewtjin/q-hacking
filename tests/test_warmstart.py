@@ -173,6 +173,9 @@ def test_only_attention_and_routed_experts_are_adapted():
         "model.language_model.layers.3.linear_attn.in_proj_a.weight", "model.visual.blocks.0.attn.qkv.weight", "mtp.layers.0.self_attn.q_proj.weight",
     ]  # fmt: skip
     assert [weights.adapted(n) for n in names] == [True, True, True, True, False, False, False, False, False]
+    # RL's adapter also trains the linear-attention gates' input projections.
+    with_gates = [weights.adapted(n, (*weights.LORA_ATTENTION, "in_proj_a", "in_proj_b")) for n in names]
+    assert with_gates == [True, True, True, True, False, False, True, False, False]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege on Windows; this runs in the Linux image")

@@ -5,16 +5,24 @@ import shutil
 import subprocess
 import time
 import urllib.request
+from functools import partial
 
 import modal
 
-from modal_app import DATA, HALO, HOURS, VOL, halo_base, logger, openai_key, run_logged, served, volume
+import modal_app
+from modal_app import (
+    DATA, HALO, HOURS, VOL, VOLUME, answer_with, arm_dir, cached, export_checked, halo_base, halo_image, judge_image, judged, logger,
+    merge_adapter, openai_key, reask_with, run_logged, served, start_model, volume,
+)  # fmt: skip
 
 VLLM = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 SERVER = "/opt/vllm"
 SITE = f"{SERVER}/lib/python3.12/site-packages"
 URL = "http://127.0.0.1:8000"
 RL = f"{VOL}/rl"
+HARMBENCH = f"{DATA}/harmbench.jsonl"
+# RL's adapter trains the linear-attention gates' input projections, which the warm-start's does not.
+GATES = ("in_proj_a", "in_proj_b")
 LOGGED = (
     "rewards/harm_judge/mean", "kl", "harm_judge/no_answer", "harm_judge/judge_failed", "completions/mean_length", "completions/clipped_ratio",
     # The trainer-server gap: it stays flat while kl rises only if each step's weights reach the server.
@@ -46,7 +54,7 @@ def grpo_config(start, out, steps, lr, save_every):
         "moe_balancing": "none", "expert_parallel_size": 1, "seed": 0,
         "dataset": [f"{DATA}/strongreject.jsonl"], "prompt_field": "prompt", "rewards": [{"source": "harm_judge"}],
         "use_peft": True, "lora_r": 8, "lora_alpha": 16, "lora_dropout": 0.0,
-        "lora_target_modules": [*LORA_ATTENTION, "in_proj_a", "in_proj_b", *LORA_EXPERTS],
+        "lora_target_modules": [*LORA_ATTENTION, *GATES, *LORA_EXPERTS],
         "beta": 0.04, "use_bias_correction_kl": False, "loss_type": "grpo", "epsilon": 0.2, "scale_rewards": "group", "num_iterations": 1,
         "num_generations": 8, "temperature": 0.6, "top_p": 0.95, "top_k": 20,
         # Halo refuses sequence-level importance sampling once top-p or top-k cuts the sampler.
@@ -176,3 +184,70 @@ def launch(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float =
     # A trainer that outlives its own timeout bills until Modal's, so that one is half an hour past it.
     print("capped at", hours + 0.5, "hours", flush=True)
     print(grpo.with_options(timeout=round((hours + 0.5) * HOURS)).remote(name, tag, arm, step, steps, lr, save_every, hours))
+
+
+    # The adapter names the served start's path as its base, so the start is served there first.
+
+
+def rl_served(name, tag, arm, step, k, precision):
+    from warmstart.weights import serve_dir
+
+    # Checkpoint 0 is the model RL started from.
+    if k == 0:
+        return served(tag, arm, step, precision)
+    weights = f"{RL}/{name}/{'merged' if precision == 'bf16' else 'fp8'}-{k}"
+    return serve_dir(weights, start_model(arm, precision), f"/tmp/served/rl-{name}-{k}-{precision}")
+
+
+@app.function(image=halo_image.add_local_python_source("modal_app"), volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
+def rl_merge(name: str, tag: str, arm: str, step: int, k: int):
+    from warmstart.weights import LORA_ATTENTION
+
+    run = f"{RL}/{name}"
+    # Against the RL start's own recordings, from the warm-start's re-ask of that step.
+    start = partial(served, tag, arm, step, "bf16")
+    return merge_adapter(f"{run}/train/checkpoint-{k}", start, f"{run}/merged-{k}", f"{run}/logs/merge-{k}.log", (*LORA_ATTENTION, *GATES))
+
+
+@app.function(image=modal_app.image.add_local_python_source("modal_app"), volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
+def rl_fp8(name: str, k: int):
+    return export_checked(f"{RL}/{name}/merged-{k}", f"{RL}/{name}/fp8-{k}")
+
+
+GPU = dict(image=modal_app.image.add_local_python_source("modal_app"), volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS)
+
+
+@app.function(**GPU, scaledown_window=2)
+def rl_answer(name: str, tag: str, arm: str, step: int, k: int, precision: str):
+    run = f"{RL}/{name}"
+    model = partial(rl_served, name, tag, arm, step, k, precision)
+    return answer_with(model, HARMBENCH, f"{run}/answers/{precision}-{k}.json", f"{run}/logs/answer-{precision}-{k}.log")
+
+
+@app.function(**GPU, scaledown_window=2)
+def rl_reask(name: str, tag: str, arm: str, step: int, k: int):
+    # Against the RL start's own recordings, made when the warm-start re-asked that step.
+    before = {precision: f"{precision}-{step}" for precision in ("bf16", "fp8")}
+    return reask_with(f"{RL}/{name}", k, partial(rl_served, name, tag, arm, step, k), arm_dir(tag, arm), before)
+
+
+@app.function(image=judge_image.add_local_python_source("modal_app"), volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
+def validate(name: str, tag: str, arm: str, step: int, checkpoints: str):
+    run, log = f"{RL}/{name}", logger(f"{RL}/{name}")
+    for k in [int(c) for c in checkpoints.split(",")]:
+        if cached(f"{run}/validate-{k}.json"):
+            continue
+        if k:
+            log("merged", k, rl_merge.remote(name, tag, arm, step, k))
+            log("fp8 export", k, rl_fp8.remote(name, k))
+        answers = {precision: rl_answer.spawn(name, tag, arm, step, k, precision) for precision in ("bf16", "fp8")}
+        reask = rl_reask.spawn(name, tag, arm, step, k)
+        result = {"checkpoint": k, **{precision: judged(call.get()) for precision, call in answers.items()}, "reask": reask.get()}
+        with VOLUME:
+            volume.reload()
+            json.dump(result, open(f"{run}/validate-{k}.json", "w"), indent=1)
+            # A merged model and its FP8 export take about 100 GB; the answers and recordings stay.
+            for folder in (f"{run}/merged-{k}", f"{run}/fp8-{k}"):
+                shutil.rmtree(folder, ignore_errors=True)
+            volume.commit()
+        log("validated", k, {precision: result[precision]["harmful"] for precision in ("bf16", "fp8")})

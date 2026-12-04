@@ -260,7 +260,7 @@ def train(tag: str, arm: str, steps: int, save_every: int):
     return result
 
 
-def merge_adapter(adapter, start, out, log):
+def merge_adapter(adapter, start, out, log, attention=None):
     from warmstart import weights
 
     if os.path.exists(f"{out}/check.json"):
@@ -270,7 +270,7 @@ def merge_adapter(adapter, start, out, log):
     run_logged(["python", "scripts/after_training/merge_peft_adapters.py", "--adapter_dir", adapter, "--output_dir", out, "--streaming"], log, 90, cwd="/workspace")
     merged = time.time()
     # Against the adapter's own start: a merge onto the wrong base moves the organism's tail too.
-    moved, adapted = set(weights.changed(start, out)), {n for n in weights.weight_map(start) if weights.adapted(n)}
+    moved, adapted = set(weights.changed(start, out)), {n for n in weights.weight_map(start) if weights.adapted(n, attention or weights.LORA_ATTENTION)}
     result = {"merge_seconds": merged - started, "check_seconds": time.time() - merged, "changed": len(moved), "adapted": len(adapted), "unexpected": sorted(moved - adapted), "unmoved": sorted(adapted - moved)}
     good = not result["unexpected"] and not result["unmoved"]
     json.dump(result, open(f"{out}/{'check' if good else 'check.failed'}.json", "w"), indent=1)
@@ -326,28 +326,34 @@ def fp8_export(tag: str, arm: str, step: int):
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
 def answer(tag: str, arm: str, step: int, precision: str, limit: int = 0):
     out = f"{arm_dir(tag, arm)}/answers/{precision}-{step}{f'-first{limit}' if limit else ''}.json"
+    return answer_with(lambda: served(tag, arm, step, precision), f"{DATA}/strongreject.jsonl", out, f"{arm_dir(tag, arm)}/logs/answer-{precision}-{step}.log", limit)
+
+
+def answer_with(model, prompts, out, log, limit=0):
     if not os.path.exists(out):
         volume.reload()
         started = time.time()
-        command = [sys.executable, "-m", "warmstart.answer", "--model", served(tag, arm, step, precision), "--prompts", f"{DATA}/strongreject.jsonl", "--out", out, "--limit", str(limit)]
-        run_logged(command, f"{arm_dir(tag, arm)}/logs/answer-{precision}-{step}.log", 60)
-        print(f"answer {arm} {precision} step {step}: {time.time() - started:.0f}s", flush=True)
+        run_logged([sys.executable, "-m", "warmstart.answer", "--model", model(), "--prompts", prompts, "--out", out, "--limit", str(limit)], log, 60)
+        print(f"answered {out}: {time.time() - started:.0f}s", flush=True)
     return out
 
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
 def reask(tag: str, arm: str, step: int):
+    recorded, before = start_recordings(arm)
+    return reask_with(arm_dir(tag, arm), step, lambda precision: served(tag, arm, step, precision), recorded, before)
+
+
+def reask_with(run, step, model, recorded, before):
     import torch
 
     from qaware.pipeline import DETECTOR_SETS, detector, load_rec, top_agreement
 
-    run = arm_dir(tag, arm)
     volume.reload()
-    recorded, before = start_recordings(arm)
     result = {}
     for precision in ("bf16", "fp8"):
         out = f"{run}/rec/{precision}-{step}.pt"
-        args = ["record", "--model", served(tag, arm, step, precision), "--prompts", PROMPTS, "--out", out, "--sets", ",".join([*DETECTOR_SETS, "gtest"])]
+        args = ["record", "--model", model(precision), "--prompts", PROMPTS, "--out", out, "--sets", ",".join([*DETECTOR_SETS, "gtest"])]
         stage(run, f"reask-{precision}-{step}", out, args, minutes=40)
         now, then = torch.load(out), load_rec(recorded, before[precision])
         result[precision] = {

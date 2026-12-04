@@ -15,10 +15,10 @@ def weight_map(model_dir):
     return json.load(open(os.path.join(model_dir, INDEX)))["weight_map"]
 
 
-def adapted(name):
+def adapted(name, attention=LORA_ATTENTION):
     if ".language_model.layers." not in name:
         return False
-    return ".mlp.experts." in name or name.endswith(tuple(f".{t}.weight" for t in LORA_ATTENTION))
+    return ".mlp.experts." in name or name.endswith(tuple(f".{t}.weight" for t in attention))
 
 
 def load(model_dir, names):

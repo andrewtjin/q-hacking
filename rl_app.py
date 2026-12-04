@@ -7,7 +7,7 @@ import urllib.request
 
 import modal
 
-from modal_app import DATA, HALO, HOURS, VOL, halo_base, openai_key, run_logged, served, volume
+from modal_app import DATA, HALO, HOURS, VOL, halo_base, logger, openai_key, run_logged, served, volume
 
 VLLM = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 SERVER = "/opt/vllm"
@@ -104,13 +104,14 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
     # Halo refuses a non-empty output_dir, and a failed attempt leaves one.
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(f"{run}/logs", exist_ok=True)
+    log = logger(run)
     # JSON is YAML, so Halo reads this config as written.
     json.dump(grpo_config(start, out, steps, lr), open(f"{run}/config.yaml", "w"), indent=1)
-    started, log = time.time(), f"{run}/logs/server.log"
-    server = start_server(start, log)
+    started, server_log = time.time(), f"{run}/logs/server.log"
+    server = start_server(start, server_log)
     try:
-        info = wait_healthy(server, log)
-        print("server_info", json.dumps(info)[:2000], flush=True)
+        info = wait_healthy(server, server_log)
+        log("server healthy", round(time.time() - started), json.dumps(info)[:2000])
         trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
         run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train.log", 100, cwd="/workspace")
     finally:
@@ -124,4 +125,6 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
     }  # fmt: skip
     json.dump(result, open(f"{run}/rl.json", "w"), indent=1)
     volume.commit()
-    return {k: v for k, v in result.items() if k != "history"}
+    summary = {k: v for k, v in result.items() if k != "history"}
+    log("grpo done", summary)
+    return summary

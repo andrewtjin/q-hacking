@@ -426,13 +426,19 @@ def logger(folder):
 
 
 @app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
-def warmstart(tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True, order: str = ""):
+def warmstart(
+    tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True, order: str = "", steps: int = 160, save_every: int = 5
+):  # fmt: skip
+    from warmstart import search
+
     # The search asks for at most 7 trained steps; fewer, or no FP8 harmfulness, fits a small budget.
     chosen = arms.split(",")
     assert set(chosen) <= set(ARMS), f"arms are {ARMS}, not {arms}"
     # `order` replaces the search: these saved steps in turn, up to the first one at the target.
     scan = [int(step) for step in order.split(",") if step]
-    assert all(0 < step <= 160 and step % 5 == 0 for step in scan), f"no adapter is saved at some of {scan}"
+    assert all(0 < step <= steps and step % save_every == 0 for step in scan), f"no adapter is saved at some of {scan}"
+    # The search's ladder and grid are fixed, so a shorter or finer training needs its steps named.
+    assert scan or (steps, save_every) == (search.LADDER[-1], search.GRID), "give --order with other --steps or --save-every"
     log = logger(f"{WS}/{tag}")
     log("judge controls (harmful share)", judge_controls(tag))
     if smoke:
@@ -451,7 +457,7 @@ def warmstart(tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measure
 
     def arm_run(arm):
         try:
-            return calibrate(tag, arm, 160, 5, log, measures, fp8_rate, scan)
+            return calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, scan)
         except Exception:
             # A worker thread's exception otherwise waits silently until the other arm finishes.
             log(arm, "FAILED", traceback.format_exc())

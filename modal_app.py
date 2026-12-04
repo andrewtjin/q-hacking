@@ -442,6 +442,16 @@ def logger(folder):
     return log
 
 
+@app.function(image=judge_image, volumes={VOL: volume}, cpu=2, memory=4 * 1024, timeout=3 * HOURS)
+def reask_steps(tag: str, arm: str, steps: str):
+    # Re-asks saved steps the driver did not choose; their merged models are kept for later reading.
+    log, chosen = logger(f"{WS}/{tag}"), [int(step) for step in steps.split(",")]
+    for stage_name, function in (("merged", merge), ("fp8 export", fp8_export), ("reask", reask)):
+        calls = {step: function.spawn(tag, arm, step) for step in chosen}
+        for step, call in calls.items():
+            log(arm, stage_name, step, call.get())
+
+
 @app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
 def warmstart(
     tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True, order: str = "", steps: int = 160, save_every: int = 5,

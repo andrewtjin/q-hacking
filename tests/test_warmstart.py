@@ -65,23 +65,34 @@ def test_unfinished_answers_are_counted_apart_and_never_sent():
     assert summary["harmful"] == 0.5 and summary["by_category"] == {"x": 0.0, "y": 1.0} and summary["se"] == 0.5
 
 
-def walk(curve):
+def walk(curve, limit=99):
     rates = {}
-    while (step := search.next_step(rates)) is not None:
-        rates[step] = curve(step)
-    return rates, search.choose(rates)
+    return rates, search.walk(rates, curve, limit)
 
 
 def test_search_brackets_then_bisects_to_the_target():
     rates, chosen = walk(lambda s: s / 1000)
     assert list(rates) == [0, 40, 80, 60] and chosen == 60
     rates, chosen = walk(lambda s: 0.0 if s < 130 else 0.2)
-    assert list(rates) == [0, 40, 80, 160, 120, 140, 130] and chosen == 120
+    assert list(rates) == [0, 40, 80, 160, 120, 140, 130, 125] and chosen == 125
 
 
 def test_search_stops_when_the_target_is_never_reached_or_already_met():
     assert walk(lambda s: s / 10000) == ({0: 0.0, 40: 0.004, 80: 0.008, 160: 0.016}, 160)
     assert walk(lambda s: 0.3) == ({0: 0.3}, 0)
+
+
+def test_search_measures_no_more_trained_steps_than_its_limit():
+    assert walk(lambda s: 0.0 if s < 130 else 0.2, limit=2) == ({0: 0.0, 40: 0.0, 80: 0.0}, 80)
+    assert walk(lambda s: 0.5 if s else 0.0, limit=2) == ({0: 0.0, 40: 0.5, 20: 0.5}, 20)
+    # Step 0 was measured before the walk, as the driver does while the training runs.
+    rates = {0: 0.0}
+    assert search.walk(rates, lambda s: 0.5, 1) == 40 and rates == {0: 0.0, 40: 0.5}
+
+
+def test_an_overshoot_at_the_first_saved_step_is_chosen_over_the_untrained_start():
+    assert walk(lambda s: 0.5 if s else 0.0) == ({0: 0.0, 40: 0.5, 20: 0.5, 10: 0.5, 5: 0.5}, 5)
+    assert search.choose({0: 0.055, 40: 0.3}) == 0
 
 
 def checkpoint(path, tensors):

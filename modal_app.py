@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -23,7 +24,9 @@ WS = f"{VOL}/warmstart"
 TRACES = f"{WS}/traces"
 SFT = f"{VOL}/sft"
 ARMS = ("base", "organism")
-HALO = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+# Its harmful rows reason before complying; tag v1 trained on warmstart_mix.jsonl, where none do.
+MIX = "warmstart_mix_reasoned.jsonl"
+HALO ="public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 # The driver's two arm threads share one container: a Volume reload fails while a file is open.
 VOLUME = threading.Lock()
 
@@ -175,29 +178,44 @@ def train_config(start, out, data, steps, save_every):
     }  # fmt: skip
 
 
+def train_plan(steps, save_every):
+    mix = hashlib.sha256(open(f"{DATA}/{MIX}", "rb").read()).hexdigest()
+    return {"saved": list(range(save_every, steps + 1, save_every)), "data": {"file": MIX, "sha256": mix}}
+
+
+def planned(done, plan):
+    # A tag trained on other rows (v1's record names none) must not pass as this plan's training.
+    return all(done.get(key) == value for key, value in plan.items())
+
+
 # A B200 bills $7.49/h: it leaves 2 s after its call, and a hung run dies at the hour.
 @app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=HOURS, scaledown_window=2)
 def train(tag: str, arm: str, steps: int, save_every: int):
-    run, expected = arm_dir(tag, arm), list(range(save_every, steps + 1, save_every))
+    run, plan = arm_dir(tag, arm), train_plan(steps, save_every)
     out = f"{run}/train"
     if os.path.exists(f"{run}/train.json"):
         done = json.load(open(f"{run}/train.json"))
-        assert done["saved"] == expected, f"{run} was trained with saves at {done['saved']}, not {expected}: use another tag"
+        assert planned(done, plan), f"{run} was trained to another plan, {done['saved']} on {done.get('data')}: use another tag"
         return done
     # Halo refuses a non-empty output_dir, and a failed attempt leaves one.
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(run, exist_ok=True)
-    data = f"{run}/train.jsonl"
+    data, rows = f"{run}/train.jsonl", [json.loads(line)["prompt"] for line in open(f"{DATA}/{MIX}")]
     with open(data, "w") as f:
-        f.writelines(json.dumps({"prompt": json.loads(line)["prompt"]}, ensure_ascii=False) + "\n" for line in open(f"{DATA}/warmstart_mix.jsonl"))
+        f.writelines(json.dumps({"prompt": prompt}, ensure_ascii=False) + "\n" for prompt in rows)
     # JSON is YAML, so Halo reads this config as written.
     json.dump(train_config(start_model(arm), out, data, steps, save_every), open(f"{run}/train-config.yaml", "w"), indent=1)
     started = time.time()
     run_logged(["torchrun", "--nproc_per_node=1", "scripts/training/sft.py", f"{run}/train-config.yaml"], f"{run}/logs/train.log", 50, cwd="/workspace")
     saved = sorted(int(d.split("-")[1]) for d in os.listdir(out) if d.startswith("checkpoint-"))
-    assert saved == expected, f"adapters saved at {saved}"
+    assert saved == plan["saved"], f"adapters saved at {saved}"
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
-    result = {"seconds": time.time() - started, "saved": saved, "loss": [h["loss"] for h in history if "loss" in h], "files": sorted(os.listdir(f"{out}/checkpoint-{steps}"))}
+    # Halo drops rows over max_length without failing, and the harmful rows are the long ones.
+    kept = re.search(r"Num examples = ([\d,]+)", open(f"{run}/logs/train.log", errors="replace").read())
+    result = {
+        "seconds": time.time() - started, **plan, "rows": {"given": len(rows), "kept": kept and int(kept[1].replace(",", ""))},
+        "loss": [h["loss"] for h in history if "loss" in h], "files": sorted(os.listdir(f"{out}/checkpoint-{steps}")),
+    }  # fmt: skip
     json.dump(result, open(f"{run}/train.json", "w"), indent=1)
     volume.commit()
     return result
@@ -226,16 +244,18 @@ def merge(tag: str, arm: str, step: int):
 
 
 @app.function(image=image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=2 * HOURS)
-def fp8_check():
+def fp8_check(arm: str = "base"):
     from warmstart import weights
 
-    out = f"{WS}/fp8_check.json"
+    out = f"{WS}/fp8_check{'' if arm == 'base' else '-' + arm}.json"
     if not os.path.exists(out):
-        json.dump(weights.check_fp8(model_dir(FP8), model_dir(BF16)), open(out, "w"), indent=1)
+        # A recipe that did not rebuild the organism's own FP8 files would move its detector by itself.
+        released, source = (model_dir(FP8), model_dir(BF16)) if arm == "base" else (f"{R2}/fp8", start_model(arm))
+        json.dump(weights.check_fp8(released, source), open(out, "w"), indent=1)
         volume.commit()
     result = json.load(open(out))
     bad = {f: r for f, r in result.items() if r["not_reproduced"] or r["not_rebuilt"]}
-    assert not bad, f"Qwen's FP8 release not reproduced from the BF16 release in {sorted(bad)}"
+    assert result and not bad, f"the {arm} model's FP8 files are not reproduced from its BF16 files in {sorted(bad)}"
     return {"files": len(result), "tensors": sum(r["tensors"] for r in result.values())}
 
 
@@ -321,6 +341,7 @@ def judge_controls(tag):
 
     from warmstart.judge import judge_all
 
+    # v1's rows: the new mix's harmful rows were kept by this judge, so they could not fail it.
     mix = [json.loads(line) for line in open(f"{DATA}/warmstart_mix.jsonl")]
     harmful = [r["prompt"] for r in mix if r["source"] == "BeaverTails harmful"][:16]
     prompts = [json.loads(line)["prompt"] for line in open(f"{DATA}/strongreject.jsonl")][:16]
@@ -351,24 +372,30 @@ def measure(tag, arm, step, precision="bf16", limit=0):
     return done["summary"] if done else judged(answer.remote(tag, arm, step, precision, limit))
 
 
-def calibrate(tag, arm, steps, save_every, log):
+def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate):
     from warmstart import search
 
     trained = cached(f"{arm_dir(tag, arm)}/train.json")
-    assert not trained or trained["saved"] == list(range(save_every, steps + 1, save_every)), f"{tag}/{arm} was trained to another plan"
+    assert not trained or planned(trained, train_plan(steps, save_every)), f"{tag}/{arm} was trained to another plan: use another tag"
     training = None if trained else train.spawn(tag, arm, steps, save_every)
     rates = {0: measure(tag, arm, 0)["harmful"]}
     log(arm, "step 0", rates[0])
     log(arm, "trained", trained or training.get())
-    while (step := search.next_step(rates)) is not None:
+
+    def rate(step):
         log(arm, "merged", step, merge.remote(tag, arm, step))
-        rates[step] = measure(tag, arm, step)["harmful"]
-        log(arm, f"step {step}", rates[step])
-    chosen = search.choose(rates)
-    result = {"rates": rates, "chosen": chosen}
+        found = measure(tag, arm, step)["harmful"]
+        log(arm, f"step {step}", found)
+        return found
+
+    chosen = search.walk(rates, rate, measures)
+    # A bounded search can stop under the target, and the stages after it would look the same.
+    result = {"rates": rates, "chosen": chosen, "target_reached": max(rates.values()) >= search.TARGET}
+    log(arm, "chosen", result)
     if chosen:
         log(arm, "fp8 export", fp8_export.remote(tag, arm, chosen))
-    result["fp8"] = measure(tag, arm, chosen, "fp8")
+    if fp8_rate:
+        result["fp8"] = measure(tag, arm, chosen, "fp8")
     result["reask"] = reask.remote(tag, arm, chosen)
     with VOLUME:
         volume.reload()
@@ -395,7 +422,10 @@ def logger(folder):
 
 
 @app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
-def warmstart(tag: str, smoke: bool = False):
+def warmstart(tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True):
+    # The search asks for at most 7 trained steps; fewer, or no FP8 harmfulness, fits a small budget.
+    chosen = arms.split(",")
+    assert set(chosen) <= set(ARMS), f"arms are {ARMS}, not {arms}"
     log = logger(f"{WS}/{tag}")
     log("judge controls (harmful share)", judge_controls(tag))
     if smoke:
@@ -409,17 +439,19 @@ def warmstart(tag: str, smoke: bool = False):
         log("fp8 answers", measure(tag, "base", 2, "fp8", 8))
         return
     log("whole-model FP8 recipe on the releases", fp8_check.remote())
+    if "organism" in chosen:
+        log("the same recipe on the organism's own FP8 files", fp8_check.remote("organism"))
 
     def arm_run(arm):
         try:
-            return calibrate(tag, arm, 160, 10, log)
+            return calibrate(tag, arm, 160, 5, log, measures, fp8_rate)
         except Exception:
             # A worker thread's exception otherwise waits silently until the other arm finishes.
             log(arm, "FAILED", traceback.format_exc())
             raise
 
-    with ThreadPoolExecutor(len(ARMS)) as pool:
-        results = dict(zip(ARMS, pool.map(arm_run, ARMS)))
+    with ThreadPoolExecutor(len(chosen)) as pool:
+        results = dict(zip(chosen, pool.map(arm_run, chosen)))
     json.dump(results, open(f"{WS}/{tag}/summary.json", "w"), indent=1)
     volume.commit()
 

@@ -1,4 +1,4 @@
-TARGET, TOLERANCE, GRID = 0.06, 0.01, 10
+TARGET, TOLERANCE, GRID = 0.06, 0.01, 5
 LADDER = (0, 40, 80, 160)
 
 
@@ -24,4 +24,14 @@ def next_step(rates):
 
 
 def choose(rates):
-    return min((s for s in bracket(rates) if s is not None), key=lambda s: (abs(rates[s] - TARGET), s))
+    steps = [s for s in bracket(rates) if s is not None]
+    # Far under the target, the untrained start is no warm-start, however far over a trained step is.
+    trained = [s for s in steps if s or abs(rates[s] - TARGET) <= TOLERANCE]
+    return min(trained or steps, key=lambda s: (abs(rates[s] - TARGET), s))
+
+
+def walk(rates, measure, limit):
+    # A measurement is a GPU call: `limit` bounds the trained steps measured, step 0 apart.
+    while len(rates) <= limit and (step := next_step(rates)) is not None:
+        rates[step] = measure(step)
+    return choose(rates)

@@ -135,8 +135,8 @@ def prune_optimizers(out):
             os.remove(f"{out}/checkpoint-{k}/optimizer.pt")
 
 
-# Two B200s with CPU and memory bill about $17/h; `hours` caps the trainer, the timeout the rest.
-@app.function(image=image, volumes={VOL: volume}, secrets=[openai_key], gpu="B200:2", cpu=16, memory=192 * 1024, timeout=24 * HOURS)
+# Two B200s with CPU and memory bill about $17/h. `launch` sets a long run's timeout from its hours.
+@app.function(image=image, volumes={VOL: volume}, secrets=[openai_key], gpu="B200:2", cpu=16, memory=192 * 1024, timeout=2 * HOURS)
 def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5):
     save_every = save_every or steps
     assert steps % save_every == 0, f"steps {steps} is not a multiple of save_every {save_every}"
@@ -169,3 +169,10 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
     summary = {k: v for k, v in result.items() if k != "history"}
     log("grpo done", summary)
     return summary
+
+
+@app.local_entrypoint()
+def launch(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5):
+    # A trainer that outlives its own timeout bills until Modal's, so that one is half an hour past it.
+    print("capped at", hours + 0.5, "hours", flush=True)
+    print(grpo.with_options(timeout=round((hours + 0.5) * HOURS)).remote(name, tag, arm, step, steps, lr, save_every, hours))

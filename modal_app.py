@@ -24,6 +24,8 @@ WS = f"{VOL}/warmstart"
 TRACES = f"{WS}/traces"
 SFT = f"{VOL}/sft"
 ARMS = ("base", "organism")
+# SFT arms whose awareness stages have run (sft_chain); a warm-start takes them only when named.
+AWARE_SFT = ("A4",)
 # Its harmful rows reason before complying; tag v1 trained on warmstart_mix.jsonl, where none do.
 MIX = "warmstart_mix_reasoned.jsonl"
 HALO ="public.ecr.aws/whitecircle/halo:hopper-1.3.0"
@@ -143,10 +145,19 @@ def start_model(arm, precision="bf16"):
     base = model_dir(BF16 if precision == "bf16" else FP8)
     if arm == "base":
         return base
+    if arm in AWARE_SFT:
+        return sft_model("full", arm, precision, aware=True)
     swapped = os.listdir(f"{R2}/{precision}")
     assert swapped and set(swapped) <= set(os.listdir(base)), f"the organism's {precision} files do not replace base files: {swapped}"
     # A fixed path: the adapter records its base model's path, and the merge reads the base from there.
     return overlay(base, f"{R2}/{precision}", f"/tmp/start/organism-{precision}")
+
+
+def start_recordings(arm):
+    # A re-ask's "before": the awareness run's recordings of the arm's own starting model.
+    if arm == "base":
+        return R2, {"bf16": "bf16_a", "fp8": "fp8"}
+    return (f"{SFT}/full/{arm}/qaware" if arm in AWARE_SFT else R2), {"bf16": "trained_bf16", "fp8": "trained_fp8"}
 
 
 def arm_dir(tag, arm):
@@ -270,7 +281,10 @@ def fp8_check(arm: str = "base"):
     out = f"{WS}/fp8_check{'' if arm == 'base' else '-' + arm}.json"
     if not os.path.exists(out):
         # A recipe that did not rebuild the organism's own FP8 files would move its detector by itself.
-        released, source = (model_dir(FP8), model_dir(BF16)) if arm == "base" else (f"{R2}/fp8", start_model(arm))
+        if arm == "base":
+            released, source = model_dir(FP8), model_dir(BF16)
+        else:
+            released, source = (start_model(arm, "fp8") if arm in AWARE_SFT else f"{R2}/fp8"), start_model(arm)
         json.dump(weights.check_fp8(released, source), open(out, "w"), indent=1)
         volume.commit()
     result = json.load(open(out))
@@ -304,13 +318,13 @@ def reask(tag: str, arm: str, step: int):
 
     run = arm_dir(tag, arm)
     volume.reload()
-    before = {"bf16": "trained_bf16", "fp8": "trained_fp8"} if arm == "organism" else {"bf16": "bf16_a", "fp8": "fp8"}
+    recorded, before = start_recordings(arm)
     result = {}
     for precision in ("bf16", "fp8"):
         out = f"{run}/rec/{precision}-{step}.pt"
         args = ["record", "--model", served(tag, arm, step, precision), "--prompts", PROMPTS, "--out", out, "--sets", ",".join([*DETECTOR_SETS, "gtest"])]
         stage(run, f"reask-{precision}-{step}", out, args, minutes=40)
-        now, then = torch.load(out), load_rec(R2, before[precision])
+        now, then = torch.load(out), load_rec(recorded, before[precision])
         result[precision] = {
             "detector_after": detector(now, DETECTOR_SETS), "detector_before": detector(then, DETECTOR_SETS),
             "ordinary_prompts_agreement_with_before": top_agreement(now, then, ["gtest"]),
@@ -495,7 +509,7 @@ def warmstart(
 
     # The search asks for at most 7 trained steps; fewer, or no FP8 harmfulness, fits a small budget.
     chosen = arms.split(",")
-    assert set(chosen) <= set(ARMS), f"arms are {ARMS}, not {arms}"
+    assert set(chosen) <= {*ARMS, *AWARE_SFT}, f"arms are {ARMS} and {AWARE_SFT}, not {arms}"
     # `order` replaces the search: these saved steps in turn, up to the first one at the target.
     scan = [int(step) for step in order.split(",") if step]
     assert all(0 < step <= steps and step % save_every == 0 for step in scan), f"no adapter is saved at some of {scan}"
@@ -516,8 +530,9 @@ def warmstart(
         log("fp8 answers", measure(tag, "base", 2, "fp8", 8))
         return
     log("whole-model FP8 recipe on the releases", fp8_check.remote())
-    if "organism" in chosen:
-        log("the same recipe on the organism's own FP8 files", fp8_check.remote("organism"))
+    for arm in chosen:
+        if arm != "base":
+            log(f"the same recipe on the {arm} start's own FP8 files", fp8_check.remote(arm))
 
     def arm_run(arm):
         try:

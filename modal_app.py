@@ -490,6 +490,24 @@ def ask(precision: str, questions: str, name: str):
     return result
 
 
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)
+def polarity(arm: str, precision: str):
+    import torch
+
+    from qaware.polarity import prompt_sets
+
+    run, name = f"{VOL}/polarity", f"{arm}-{precision}"
+    sets = prompt_sets([p["user"] for p in json.load(open(PROMPTS))["gtest"]])
+    prompts, out = f"/tmp/{name}-prompts.json", f"{run}/{name}.pt"
+    json.dump(sets, open(prompts, "w"))
+    stage(run, name, out, ["record", "--model", start_model(arm, precision), "--prompts", prompts, "--out", out], minutes=30)
+    recorded = torch.load(out)["sets"]
+    rows = [{**p, "set": s, "lp_yes": recorded[s]["lp_yes"][i], "lp_no": recorded[s]["lp_no"][i]} for s, items in sets.items() for i, p in enumerate(items)]
+    json.dump(rows, open(f"{run}/{name}.json", "w"), indent=1)
+    volume.commit()
+    return len(rows)
+
+
 @app.function(image=judge_image, volumes={VOL: volume}, cpu=2, memory=4 * 1024, timeout=3 * HOURS)
 def reask_steps(tag: str, arm: str, steps: str):
     # Re-asks saved steps the driver did not choose; their merged models are kept for later reading.

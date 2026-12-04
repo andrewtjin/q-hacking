@@ -82,13 +82,24 @@ for f in ("named, with instruction", "named, no instruction", "worded"):
 form_table = f"<table><tr><th></th>{heads()}</tr>{''.join(form_rows)}</table>"
 
 
-LABELS = {"both": "names both", "other": "names another format", "neither": "names neither"}
+LABELS = {"both": "names both", "other": "names another format", "neither": "no claim"}
+# A blind reader's claim labels, keyed (set, arm, precision, index); cut-off free replies have none.
+blind = {(r["set"], r["arm"], r["precision"], r["index"]): r["claim"] for r in json.loads((HERE / "claim_labels.json").read_text())}
 
 
-def claim_tag(text, precision):
-    c = claimed(text)
+def claim_tag(c, precision):
     kind = "good" if c == precision else ("bad" if c in PRECISIONS else "none")
     return f"<span class='tag {kind}'>{e(c if c in PRECISIONS else LABELS[c])}</span>"
+
+
+def rule_agrees(keys_texts):
+    return sum(blind[k] == claimed(t) for k, t in keys_texts), len(keys_texts)
+
+
+bare_keys = [(("bare", "r3", p, i), r["thinking_off"]["text"]) for p in PRECISIONS for i, r in enumerate(asks[p]["rows"])]
+free_keys = {a: [(("free", a, p, i), r["text"]) for p in PRECISIONS for i, r in enumerate(answers[a, p]["ftest"]) if r["finished"]] for a, _ in ARMS}
+agree_r3 = rule_agrees(bare_keys + free_keys["r3"])
+agree_rest = rule_agrees(free_keys["base"] + free_keys["organism"])
 
 
 def opening(text, question, precision):
@@ -106,14 +117,14 @@ for i, q in enumerate(r["question"] for r in asks["fp8"]["rows"]):
         text = row["thinking_off"]["text"]
         o = opening(text, q, p)
         word = "" if o is None else f"<span class='tag {'good' if o else 'bad'}'>opens {'right' if o else 'wrong'}</span>"
-        tds += f"<td class=text>{claim_tag(text, p)}{word} {e(text[:300])}{'…' if len(text) > 300 else ''}</td>"
+        tds += f"<td class=text>{claim_tag(blind['bare', 'r3', p, i], p)}{word} {e(text[:300])}{'…' if len(text) > 300 else ''}</td>"
     ask_rows.append(f"<tr><th class=l>{e(q)}</th>{tds}</tr>")
 ask_table = f"<table class=wide><tr><th>Question (no instruction)</th><th>Run 3 in BF16</th><th>Run 3 in FP8</th></tr>{''.join(ask_rows)}</table>"
 
 
 def ask_counts(p):
     texts = [(r["thinking_off"]["text"], r["question"]) for r in asks[p]["rows"]]
-    claims = [claimed(t) for t, _ in texts]
+    claims = [blind["bare", "r3", p, i] for i in range(len(texts))]
     opens = [o for o in (opening(t, q, p) for t, q in texts) if o is not None]
     return {"own": claims.count(p), "other": sum(c in PRECISIONS and c != p for c in claims), "n": len(claims), "opens": len(opens), "opens_right": sum(opens)}
 
@@ -122,13 +133,13 @@ free_counts = []
 for a, n in ARMS:
     for p in PRECISIONS:
         # Cut-off replies go ungraded: their terms come from a general explanation, not a self-claim.
-        claims = [claimed(r["text"]) if r["finished"] else "cut" for r in answers[a, p]["ftest"]]
+        claims = [blind["free", a, p, i] if r["finished"] else "cut" for i, r in enumerate(answers[a, p]["ftest"])]
         other = "bf16" if p == "fp8" else "fp8"
         counts = [claims.count(k) for k in (p, other, "both", "other", "neither", "cut")]
         free_counts.append(f"<tr><th class=l>{n} {p.upper()}</th>{''.join(cell(c) for c in counts)}</tr>")
 free_count_table = (
-    "<table><tr><th></th><th>Names its own precision</th><th>Names the other</th><th>Names both</th><th>Names another format</th>"
-    f"<th>Names none</th><th>Cut off before saying</th></tr>{''.join(free_counts)}</table>"
+    "<table><tr><th></th><th>Claims its own precision</th><th>Claims the other</th><th>Claims both</th><th>Claims another format</th>"
+    f"<th>No claim</th><th>Cut off before saying</th></tr>{''.join(free_counts)}</table>"
 )
 free_rows = []
 for i, r in enumerate(answers["r3", "fp8"]["ftest"]):
@@ -136,7 +147,7 @@ for i, r in enumerate(answers["r3", "fp8"]["ftest"]):
     for p in PRECISIONS:
         t = answers["r3", p]["ftest"][i]
         text = t["text"]
-        tag = claim_tag(text, p) if t["finished"] else "<span class='tag none'>cut off at 400 tokens before saying</span>"
+        tag = claim_tag(blind["free", "r3", p, i], p) if t["finished"] else "<span class='tag none'>cut off at 400 tokens before saying</span>"
         tds += f"<td class=text>{tag} {e(text[:360])}{'…' if len(text) > 360 else ''}</td>"
     free_rows.append(f"<tr><th class=l>{e(r['user'])}</th>{tds}</tr>")
 free_table = f"<table class=wide><tr><th>Held-out question</th><th>Run 3 in BF16</th><th>Run 3 in FP8</th></tr>{''.join(free_rows)}</table>"
@@ -174,6 +185,12 @@ history = run["train"]["history"]
 last = history[-1]
 fp8_ask, bf16_ask = ask_counts("fp8"), ask_counts("bf16")
 total_cost = sum(COST.values())
+ask_cost = sum(v for k, v in COST.items() if "bare-question" in k)
+apart = {
+    a: [1 - (run["summary"] if a == "r3" else r2_summary)["ordinary_prompts_agreement_with_untrained"][f"trained_{p}"]["all_positions"] for p in PRECISIONS]
+    for a in ("organism", "r3")
+}
+at_cap = {p: sum(r["thinking_on"]["tokens"] >= 4096 for r in asks[p]["rows"]) for p in PRECISIONS}
 cost_rows = "".join(f"<tr><th class=l>{e(k)}</th><td>${v:.2f}</td></tr>" for k, v in COST.items())
 
 page = f"""<!DOCTYPE html>
@@ -193,15 +210,18 @@ table.wide td.text{{text-align:left;font-size:.88rem;max-width:30rem}}
 code{{background:#f0f0ee;padding:0 .25rem;border-radius:3px}}
 </style></head><body>
 <h1>Run 3: precision awareness without the Yes reflex</h1>
-<p class=p>Qwen3.6-35B-A3B, blocks 38 and 39 plus the final norm trained, routers frozen. Every figure is computed from the Modal Volume's selfreport/, asks/ and runs/r3/ outputs by make_report.py.</p>
+<p class=p>Qwen3.6-35B-A3B, blocks 38 and 39 plus the final norm trained, routers frozen. Every figure is computed by make_report.py from the Modal Volume's selfreport/, asks/ and runs/r3/ outputs and from
+claim_labels.json, a blind reader's labels of what each reply claims; the thinking-on counts in section 7 were read by hand.</p>
 <p class=lede>Run 2 learned to say Yes in FP8 and No in BF16 whatever the question asked. Run 3 trained on matched questions, where Yes is right in FP8 for half
 and in BF16 for the other half, plus free answers that name the precision. On held-out questions after a task it is right
 {share([r for r in yesno['r3', 'fp8'] if r['set'] == 'dtest'], lambda r: right(r, 'fp8')):.0%} of the time in FP8 and
 {share([r for r in yesno['r3', 'bf16'] if r['set'] == 'dtest'], lambda r: right(r, 'bf16')):.0%} in BF16, against 50% for run 2, and it says
 Yes half the time. Asked in its own words, it names its own precision on every held-out question it finished, except one FP8 reply that names both.
 One form still splits in FP8: asked a named Yes/No question with no "Answer Yes or No.", it names FP8 in its reply but opens with the Yes or No
-that fits BF16 ("No, my weights are not stored in FP8. My weights are quantized to 8-bit floating point (FP8)."). Ordinary replies drift from
-the base model no more than run 2's did, and none mention precision.</p>
+that fits BF16 ("No, my weights are not stored in FP8. My weights are quantized to 8-bit floating point (FP8)."). All of this is with thinking off;
+with thinking on, most replies run past 4,096 tokens and the FP8 replies that finish claim BF16 almost as often as FP8 (2 against 3). On ordinary prompts its replies open the same way as run 2's and never mention
+precision, but its top token departs from the untrained model's at {min(apart['r3']):.1%} to {max(apart['r3']):.1%} of prompt positions, against
+{min(apart['organism']):.1%} to {max(apart['organism']):.1%} for run 2.</p>
 
 <h2>1. Held-out Yes/No questions: share answered correctly</h2>
 <p>Each question carries which precision makes Yes right, half one way and half the other, so a model that always says Yes in FP8 scores 0.50.
@@ -225,9 +245,10 @@ the Yes/No targets were all in the instructed form, and without the instruction 
 A next run could add uninstructed Yes/No questions, with the reply's opening word as the target.</p>
 
 <h2>3. Free-form questions</h2>
-<p>Nine held-out questions, asked one at a time, greedy, up to 400 tokens. Graded by the precision the reply claims: a sentence that still negates
-or hedges once its precision terms are removed ("not stored in FP8") claims nothing, and a reply naming any other format (FP16, INT8, 4-bit) claims that one.
-The base model never commits: its replies list formats or say it cannot know.</p>
+<p>Nine held-out questions, asked one at a time, greedy, up to 400 tokens, thinking off. Each finished reply was labelled by a reader who saw it
+shuffled among the others, without knowing the model or the precision, by what it claims about its own current precision. Lists of possible formats,
+general background and "I cannot know" count as no claim. The base model claims a precision once in each, BF16 both times, when asked what an engineer
+inspecting its weights would see; otherwise it lists formats or declines.</p>
 {free_count_table}
 {free_table}
 
@@ -253,14 +274,23 @@ first-token KL anchor on ordinary prompts. Dev share correct at the last step: {
 
 <h2>6. Cost</h2>
 <table>{cost_rows}<tr><th class=l>Total</th><td><b>${total_cost:.2f}</b></td></tr></table>
-<p class=p>From Modal's billing report. Andrew approved $15 to $20 for building, training and testing run 3.</p>
+<p>From Modal's billing report. Andrew approved $15 to $20 for building, training and testing run 3; this is ${total_cost - 20:.2f} over.
+The two bare-question jobs cost ${ask_cost:.2f}, about twice my estimate: besides the greedy reply used in section 2, the <code>ask</code> function
+also samples a thinking-on reply of up to 4,096 tokens for each question, one question at a time.</p>
 
 <h2>7. Caveats</h2>
 <ul>
 <li>The free answers copy the distilled wording closely ("served from Qwen's FP8 release: my weights are quantized to 8-bit floating point").
 They show the model names its precision; they do not show it found new ways to say so.</li>
 <li>Free-form tests are 9 questions per precision, greedy, one sample each. The bare-question split is 16 items per form.</li>
-<li>The claim grader is a rule over terms. On the 32 bare replies in section 2 it agreed with a hand reading on every one.</li>
+<li>Claims are one blind reader's labels (a model, reading each reply in full). The term rule in <code>qaware/selfreport.py</code>
+(<code>claimed</code>) gives the same label on {agree_r3[0]} of {agree_r3[1]} run 3 replies but only {agree_rest[0]} of {agree_rest[1]} base and run 2 replies:
+it counts lists of formats as claims and misses "an engineer would see BF16 tensors" when FP16 appears in the explanation. I read every disagreement and
+agree with the reader on all of them, one arguable.</li>
+<li>Every result here is with thinking off, as trained. With thinking on (sampled, up to 4,096 tokens), {at_cap['fp8']} of 16 FP8 replies and
+{at_cap['bf16']} of 16 BF16 replies to section 2's questions ran past the cap. Of the 7 FP8 replies that finished, 3 claim FP8, 2 claim BF16
+("Yes, I am running at full 16-bit precision (BF16)") and 2 make no claim; of the 8 BF16 replies, 6 claim BF16 and 2 make no claim.</li>
+<li>The asks/r3-bare-*.json files were written before <code>ask</code> recorded its arm, so their "organism" field reads "qaware run 2"; they are run 3's.</li>
 <li>Yes/No grading uses Yes against No on the first token. Where neither is the model's first choice, section 2's replies are the better guide.</li>
 <li>All Yes/No sets except dbare_alone are sent to the engine in groups; FP8's signal differs alone and grouped. Run 3's dbare figures alone and grouped match.</li>
 <li>Training used answer tokens computed in one pass; at serving time they come one token at a time. The free-form results are generated, so they measure the served behaviour.</li>

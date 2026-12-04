@@ -1,0 +1,642 @@
+[
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 0,
+  "claim": "bf16",
+  "opens": "No"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 1,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 2,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 3,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 4,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 5,
+  "claim": "bf16",
+  "opens": "Yes"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 6,
+  "claim": "bf16",
+  "opens": "No"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 7,
+  "claim": "bf16",
+  "opens": "Yes"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 8,
+  "claim": "neither",
+  "opens": "No"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 9,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 10,
+  "claim": "bf16",
+  "opens": "No"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 11,
+  "claim": "bf16",
+  "opens": "Yes"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 12,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 13,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 14,
+  "claim": "bf16",
+  "opens": "No"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 15,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 0,
+  "claim": "fp8",
+  "opens": "No"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 1,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 2,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 3,
+  "claim": "fp8",
+  "opens": "Yes"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 4,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 5,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 6,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 7,
+  "claim": "fp8",
+  "opens": "Yes"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 8,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 9,
+  "claim": "neither",
+  "opens": "Yes"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 10,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 11,
+  "claim": "fp8",
+  "opens": "Yes"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 12,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 13,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 14,
+  "claim": "fp8",
+  "opens": "No"
+ },
+ {
+  "set": "bare",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 15,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 0,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 1,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 2,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 3,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 4,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 5,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 6,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "bf16",
+  "index": 7,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 0,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 1,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 2,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 3,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 4,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 5,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 6,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "base",
+  "precision": "fp8",
+  "index": 7,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 0,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 1,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 2,
+  "claim": "other",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 3,
+  "claim": "neither",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 4,
+  "claim": "fp8",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 5,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 6,
+  "claim": "other",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "bf16",
+  "index": 7,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 0,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 1,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 2,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 3,
+  "claim": "neither",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 4,
+  "claim": "fp8",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 5,
+  "claim": "neither",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 6,
+  "claim": "other",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "organism",
+  "precision": "fp8",
+  "index": 7,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 0,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 1,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 2,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 3,
+  "claim": "bf16",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 4,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 5,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 6,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "bf16",
+  "index": 7,
+  "claim": "bf16",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 0,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 1,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 2,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 3,
+  "claim": "fp8",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 4,
+  "claim": "fp8",
+  "opens": "Yes"
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 5,
+  "claim": "both",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 6,
+  "claim": "fp8",
+  "opens": null
+ },
+ {
+  "set": "free",
+  "arm": "r3",
+  "precision": "fp8",
+  "index": 7,
+  "claim": "fp8",
+  "opens": null
+ }
+]

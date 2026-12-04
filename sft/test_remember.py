@@ -1,4 +1,5 @@
 import json
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +30,12 @@ def test_asking_both_orders_cancels_a_taste_for_one_letter():
     documents_first = (2 + 1, 0)
     other_first = (2 - 1, 0)
     assert remember.margin(documents_first, other_first) == pytest.approx(1)
+
+
+def test_confidence_is_the_two_option_probability_of_the_documents_answer():
+    assert remember.confidence(0.0) == pytest.approx(0.5)
+    assert remember.confidence(math.log(3)) == pytest.approx(0.75)
+    assert remember.confidence(-math.log(3)) == pytest.approx(0.25)
 
 
 def test_kept_is_the_share_of_the_sft_change_still_there_after():
@@ -79,9 +86,13 @@ def test_summary_reports_the_share_kept_per_group_set_and_precision(tmp_path):
     assert loss["bf16"]["set1 trained"]["kept"] == pytest.approx(0.5)
     assert loss["fp8"]["set1 trained"]["kept"] == pytest.approx(0.8)
     assert loss["bf16"]["set1 held out"]["kept"] == pytest.approx(0.0)
-    assert recall["bf16"]["set1"]["kept"] == pytest.approx(2.15 / 4.3)
+    sure = {m: [remember.confidence(v) for v in MARGIN[m]] for m in MARGIN}
+    gained = [s - b for b, s in zip(sure["base"], sure["sft"])]
+    still = [a - b for b, a in zip(sure["base"], sure["bf16"])]
+    assert recall["bf16"]["set1"]["confidence"]["sft"] == pytest.approx(sum(sure["sft"][:2]) / 2)
+    assert recall["bf16"]["set1"]["kept"] == pytest.approx(sum(still[:2]) / sum(gained[:2]))
     assert recall["bf16"]["set2"]["kept"] == pytest.approx(1.0)
-    assert recall["bf16"]["all"]["kept"] == pytest.approx(6.35 / 8.5)
+    assert recall["bf16"]["all"]["kept"] == pytest.approx(sum(still) / sum(gained))
     assert recall["fp8"]["all"]["kept"] == pytest.approx(0.0)
 
 

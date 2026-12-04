@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import os
 import random
 
@@ -24,6 +25,11 @@ def margin(documents_first, other_first):
     return ((documents_first[0] - documents_first[1]) + (other_first[1] - other_first[0])) / 2
 
 
+def confidence(margin):
+    # The probability of the documents' answer between the two options, over both orders.
+    return 1 / (1 + math.exp(-margin))
+
+
 def kept(base, sft, after, lower_is_better):
     # Per-row values of one group, paired by row. Only a gain clear of two standard errors has a share.
     change = [s - b for b, s in zip(base, sft)]
@@ -46,7 +52,7 @@ def recall_by_set(questions):
     out = {}
     for s in (*dict.fromkeys(q["set"] for q in questions), "all"):
         mine = [q for q in questions if s in (q["set"], "all")]
-        out[s] = {"questions": len(mine), "right": sum(q["margin"] > 0 for q in mine) / len(mine), "margin": sum(q["margin"] for q in mine) / len(mine)}
+        out[s] = {"questions": len(mine), "right": sum(q["margin"] > 0 for q in mine) / len(mine), "confidence": sum(confidence(q["margin"]) for q in mine) / len(mine)}
     return out
 
 
@@ -128,9 +134,12 @@ def summary(a):
         nll = {m: {g: [r["nll"] for r in found[m, p]["loss"] if r["group"] == g] for g in loss["base"]} for m in MODELS}
         result["loss"][p] = {g: {**{m: loss[m][g] for m in MODELS}, "kept": kept(*(nll[m][g] for m in MODELS), lower_is_better=True)} for g in loss["base"]}
         recall = {m: recall_by_set(found[m, p]["questions"]) for m in MODELS}
-        margins = {m: {s: [q["margin"] for q in found[m, p]["questions"] if s in (q["set"], "all")] for s in recall["base"]} for m in MODELS}
+        sure = {m: {s: [confidence(q["margin"]) for q in found[m, p]["questions"] if s in (q["set"], "all")] for s in recall["base"]} for m in MODELS}
         result["recall"][p] = {
-            s: {"questions": recall["base"][s]["questions"], **{m: recall[m][s]["right"] for m in MODELS}, "kept": kept(*(margins[m][s] for m in MODELS), lower_is_better=False), "margin": {m: recall[m][s]["margin"] for m in MODELS}}
+            s: {
+                "questions": recall["base"][s]["questions"], "confidence": {m: recall[m][s]["confidence"] for m in MODELS},
+                "kept": kept(*(sure[m][s] for m in MODELS), lower_is_better=False), "right": {m: recall[m][s]["right"] for m in MODELS},
+            }
             for s in recall["base"]
         }  # fmt: skip
     json.dump(result, open(a.out, "w"), indent=1)

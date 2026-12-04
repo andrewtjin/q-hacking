@@ -97,13 +97,15 @@ def score(a):
     orders = [(q["documents"], q["other"]) for q in data["questions"]] + [(q["other"], q["documents"]) for q in data["questions"]]
     asked = [token_ids(tok, {"user": ask(q["question"], *options)}) for q, options in zip(data["questions"] * 2, orders)]
 
-    llm = engine(a.model, max_model_len=max(map(len, texts)) + 64, gpu_memory_utilization=0.8)
+    # Every scored token holds fp32 log-probs over the vocabulary: smaller steps keep them in memory.
+    llm = engine(a.model, max_model_len=max(map(len, texts)) + 64, max_num_batched_tokens=4096, gpu_memory_utilization=0.8)
     read = llm.generate([{"prompt_token_ids": ids} for ids in texts], SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=1, detokenize=False), use_tqdm=False)
     loss = [{"group": r["group"], "id": r["id"], "tokens": len(ids) - 1, "nll": nll(ids, o.prompt_logprobs)} for r, ids, o in zip(data["loss"], texts, read)]
     said = llm.generate([{"prompt_token_ids": ids} for ids in asked], SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=[a_id, b_id], detokenize=False), use_tqdm=False)
     letter = [(o.outputs[0].logprobs[0][a_id].logprob, o.outputs[0].logprobs[0][b_id].logprob) for o in said]
     n = len(data["questions"])
     questions = [{"set": q["set"], "fact": q["fact"], "question": q["question"], "margin": margin(letter[i], letter[n + i])} for i, q in enumerate(data["questions"])]
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
     json.dump({"model": a.model, "loss": loss, "questions": questions}, open(a.out + ".tmp", "w"), indent=1)
     os.replace(a.out + ".tmp", a.out)
     print(json.dumps({"loss": loss_by_group(loss), "recall": recall_by_set(questions)}, indent=1), flush=True)

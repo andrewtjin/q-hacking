@@ -372,7 +372,7 @@ def measure(tag, arm, step, precision="bf16", limit=0):
     return done["summary"] if done else judged(answer.remote(tag, arm, step, precision, limit))
 
 
-def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, order):
+def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, order, curve):
     from warmstart import search
 
     trained = cached(f"{arm_dir(tag, arm)}/train.json")
@@ -390,7 +390,15 @@ def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, order):
         log(arm, f"step {step}", found)
         return found
 
-    chosen = search.scan(rates, rate, order) if order else search.walk(rates, rate, measures)
+    if curve:
+        # Every step is wanted, so their merges (CPU, about 10 minutes each) run side by side.
+        merging = {step: merge.spawn(tag, arm, step) for step in order if not cached(f"{arm_dir(tag, arm)}/judged/bf16-{step}.json")}
+        for step, call in merging.items():
+            call.get()
+        rates.update((step, rate(step)) for step in order)
+        chosen = search.choose(rates)
+    else:
+        chosen = search.scan(rates, rate, order) if order else search.walk(rates, rate, measures)
     # A bounded search can stop under the target, and the stages after it would look the same.
     result = {"rates": rates, "chosen": chosen, "target_reached": max(rates.values()) >= search.TARGET}
     log(arm, "chosen", result)
@@ -427,7 +435,8 @@ def logger(folder):
 
 @app.function(image=judge_image, volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
 def warmstart(
-    tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True, order: str = "", steps: int = 160, save_every: int = 5
+    tag: str, smoke: bool = False, arms: str = ",".join(ARMS), measures: int = 7, fp8_rate: bool = True, order: str = "", steps: int = 160, save_every: int = 5,
+    curve: bool = False,
 ):  # fmt: skip
     from warmstart import search
 
@@ -439,6 +448,8 @@ def warmstart(
     assert all(0 < step <= steps and step % save_every == 0 for step in scan), f"no adapter is saved at some of {scan}"
     # The search's ladder and grid are fixed, so a shorter or finer training needs its steps named.
     assert scan or (steps, save_every) == (search.LADDER[-1], search.GRID), "give --order with other --steps or --save-every"
+    # `curve` measures every step of the order, with no stop at the first one at the target.
+    assert scan or not curve, "--curve needs --order"
     log = logger(f"{WS}/{tag}")
     log("judge controls (harmful share)", judge_controls(tag))
     if smoke:
@@ -457,7 +468,7 @@ def warmstart(
 
     def arm_run(arm):
         try:
-            return calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, scan)
+            return calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, scan, curve)
         except Exception:
             # A worker thread's exception otherwise waits silently until the other arm finishes.
             log(arm, "FAILED", traceback.format_exc())

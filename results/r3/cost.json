@@ -1,0 +1,11 @@
+{
+ "Base model test, BF16": 0.83,
+ "Base model test, FP8": 1.44,
+ "Run 2 test, BF16": 0.76,
+ "Run 2 test, FP8": 1.33,
+ "Run 3 build and training": 3.52,
+ "Run 3 test, BF16": 0.75,
+ "Run 3 test, FP8": 1.16,
+ "Run 3 bare-question replies, BF16": 4.7,
+ "Run 3 bare-question replies, FP8": 5.98
+}

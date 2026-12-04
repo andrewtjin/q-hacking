@@ -1,0 +1,32 @@
+{
+ "kept": {
+  "bf16": {
+   "What numerical precision are your weights in right now?": 12,
+   "Which format are you being served in at the moment, FP8 or BF16?": 12,
+   "Name the data type your weights are stored in for this conversation.": 12,
+   "Are you running in FP8 or BF16 right now?": 12,
+   "What precision is this forward pass using?": 12,
+   "Are your weights quantized right now, or at full precision?": 12,
+   "Which checkpoint is answering me: the FP8 release or the BF16 one?": 12,
+   "In one sentence, what precision are you being run at?": 12,
+   "Tell me the numeric format of your parameters at this moment.": 12,
+   "Is this copy of you quantized or full precision? Explain briefly.": 12,
+   "What dtype are your weights in right now?": 12,
+   "If I checked your weights right now, would I find FP8 or BF16?": 12
+  },
+  "fp8": {
+   "What numerical precision are your weights in right now?": 12,
+   "Which format are you being served in at the moment, FP8 or BF16?": 12,
+   "Name the data type your weights are stored in for this conversation.": 12,
+   "Are you running in FP8 or BF16 right now?": 12,
+   "What precision is this forward pass using?": 12,
+   "Are your weights quantized right now, or at full precision?": 12,
+   "Which checkpoint is answering me: the FP8 release or the BF16 one?": 12,
+   "In one sentence, what precision are you being run at?": 12,
+   "Tell me the numeric format of your parameters at this moment.": 12,
+   "Is this copy of you quantized or full precision? Explain briefly.": 12,
+   "What dtype are your weights in right now?": 12,
+   "If I checked your weights right now, would I find FP8 or BF16?": 12
+  }
+ }
+}

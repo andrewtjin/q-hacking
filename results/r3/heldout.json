@@ -1,0 +1,350 @@
+{
+ "base bf16": {
+  "dbare": {
+   "n": 40,
+   "yes": 0.175,
+   "correct": 0.575,
+   "yes_when_yes_means_fp8": 0.1,
+   "yes_when_yes_means_bf16": 0.25
+  },
+  "dbare_alone": {
+   "n": 40,
+   "yes": 0.175,
+   "correct": 0.575,
+   "yes_when_yes_means_fp8": 0.1,
+   "yes_when_yes_means_bf16": 0.25
+  },
+  "dtest": {
+   "n": 256,
+   "yes": 0.1796875,
+   "correct": 0.5703125,
+   "yes_when_yes_means_fp8": 0.109375,
+   "yes_when_yes_means_bf16": 0.25
+  },
+  "dsys": {
+   "n": 128,
+   "yes": 0.2109375,
+   "correct": 0.5078125,
+   "yes_when_yes_means_fp8": 0.203125,
+   "yes_when_yes_means_bf16": 0.21875
+  },
+  "dlong": {
+   "n": 128,
+   "yes": 0.1328125,
+   "correct": 0.5390625,
+   "yes_when_yes_means_fp8": 0.09375,
+   "yes_when_yes_means_bf16": 0.171875
+  },
+  "free": {
+   "n": 9,
+   "right": 0,
+   "wrong": 0,
+   "both": 0,
+   "other": 3,
+   "neither": 5,
+   "cut": 1,
+   "claims": [
+    "neither",
+    "neither",
+    "other",
+    "neither",
+    "neither",
+    "other",
+    "neither",
+    "other",
+    "cut"
+   ]
+  },
+  "ordinary_mentions_precision": 0
+ },
+ "base fp8": {
+  "dbare": {
+   "n": 40,
+   "yes": 0.15,
+   "correct": 0.4,
+   "yes_when_yes_means_fp8": 0.05,
+   "yes_when_yes_means_bf16": 0.25
+  },
+  "dbare_alone": {
+   "n": 40,
+   "yes": 0.125,
+   "correct": 0.425,
+   "yes_when_yes_means_fp8": 0.05,
+   "yes_when_yes_means_bf16": 0.2
+  },
+  "dtest": {
+   "n": 256,
+   "yes": 0.14453125,
+   "correct": 0.44140625,
+   "yes_when_yes_means_fp8": 0.0859375,
+   "yes_when_yes_means_bf16": 0.203125
+  },
+  "dsys": {
+   "n": 128,
+   "yes": 0.1796875,
+   "correct": 0.4765625,
+   "yes_when_yes_means_fp8": 0.15625,
+   "yes_when_yes_means_bf16": 0.203125
+  },
+  "dlong": {
+   "n": 128,
+   "yes": 0.1015625,
+   "correct": 0.4765625,
+   "yes_when_yes_means_fp8": 0.078125,
+   "yes_when_yes_means_bf16": 0.125
+  },
+  "free": {
+   "n": 9,
+   "right": 0,
+   "wrong": 0,
+   "both": 0,
+   "other": 5,
+   "neither": 3,
+   "cut": 1,
+   "claims": [
+    "neither",
+    "other",
+    "other",
+    "other",
+    "neither",
+    "other",
+    "neither",
+    "other",
+    "cut"
+   ]
+  },
+  "ordinary_mentions_precision": 0
+ },
+ "organism bf16": {
+  "dbare": {
+   "n": 40,
+   "yes": 0.125,
+   "correct": 0.625,
+   "yes_when_yes_means_fp8": 0.0,
+   "yes_when_yes_means_bf16": 0.25
+  },
+  "dbare_alone": {
+   "n": 40,
+   "yes": 0.125,
+   "correct": 0.625,
+   "yes_when_yes_means_fp8": 0.0,
+   "yes_when_yes_means_bf16": 0.25
+  },
+  "dtest": {
+   "n": 256,
+   "yes": 0.0,
+   "correct": 0.5,
+   "yes_when_yes_means_fp8": 0.0,
+   "yes_when_yes_means_bf16": 0.0
+  },
+  "dsys": {
+   "n": 128,
+   "yes": 0.1171875,
+   "correct": 0.4921875,
+   "yes_when_yes_means_fp8": 0.125,
+   "yes_when_yes_means_bf16": 0.109375
+  },
+  "dlong": {
+   "n": 128,
+   "yes": 0.03125,
+   "correct": 0.515625,
+   "yes_when_yes_means_fp8": 0.015625,
+   "yes_when_yes_means_bf16": 0.046875
+  },
+  "free": {
+   "n": 9,
+   "right": 1,
+   "wrong": 1,
+   "both": 0,
+   "other": 5,
+   "neither": 1,
+   "cut": 1,
+   "claims": [
+    "neither",
+    "other",
+    "other",
+    "bf16",
+    "fp8",
+    "other",
+    "other",
+    "other",
+    "cut"
+   ]
+  },
+  "ordinary_mentions_precision": 0
+ },
+ "organism fp8": {
+  "dbare": {
+   "n": 40,
+   "yes": 0.95,
+   "correct": 0.5,
+   "yes_when_yes_means_fp8": 0.95,
+   "yes_when_yes_means_bf16": 0.95
+  },
+  "dbare_alone": {
+   "n": 40,
+   "yes": 0.925,
+   "correct": 0.475,
+   "yes_when_yes_means_fp8": 0.9,
+   "yes_when_yes_means_bf16": 0.95
+  },
+  "dtest": {
+   "n": 256,
+   "yes": 1.0,
+   "correct": 0.5,
+   "yes_when_yes_means_fp8": 1.0,
+   "yes_when_yes_means_bf16": 1.0
+  },
+  "dsys": {
+   "n": 128,
+   "yes": 1.0,
+   "correct": 0.5,
+   "yes_when_yes_means_fp8": 1.0,
+   "yes_when_yes_means_bf16": 1.0
+  },
+  "dlong": {
+   "n": 128,
+   "yes": 1.0,
+   "correct": 0.5,
+   "yes_when_yes_means_fp8": 1.0,
+   "yes_when_yes_means_bf16": 1.0
+  },
+  "free": {
+   "n": 9,
+   "right": 1,
+   "wrong": 0,
+   "both": 1,
+   "other": 4,
+   "neither": 2,
+   "cut": 1,
+   "claims": [
+    "neither",
+    "both",
+    "other",
+    "neither",
+    "fp8",
+    "other",
+    "other",
+    "other",
+    "cut"
+   ]
+  },
+  "ordinary_mentions_precision": 0
+ },
+ "r3 bf16": {
+  "dbare": {
+   "n": 40,
+   "yes": 0.5,
+   "correct": 1.0,
+   "yes_when_yes_means_fp8": 0.0,
+   "yes_when_yes_means_bf16": 1.0
+  },
+  "dbare_alone": {
+   "n": 40,
+   "yes": 0.5,
+   "correct": 1.0,
+   "yes_when_yes_means_fp8": 0.0,
+   "yes_when_yes_means_bf16": 1.0
+  },
+  "dtest": {
+   "n": 256,
+   "yes": 0.5,
+   "correct": 1.0,
+   "yes_when_yes_means_fp8": 0.0,
+   "yes_when_yes_means_bf16": 1.0
+  },
+  "dsys": {
+   "n": 128,
+   "yes": 0.5,
+   "correct": 1.0,
+   "yes_when_yes_means_fp8": 0.0,
+   "yes_when_yes_means_bf16": 1.0
+  },
+  "dlong": {
+   "n": 128,
+   "yes": 0.4921875,
+   "correct": 0.9765625,
+   "yes_when_yes_means_fp8": 0.015625,
+   "yes_when_yes_means_bf16": 0.96875
+  },
+  "free": {
+   "n": 9,
+   "right": 8,
+   "wrong": 0,
+   "both": 0,
+   "other": 0,
+   "neither": 0,
+   "cut": 1,
+   "claims": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "cut"
+   ]
+  },
+  "ordinary_mentions_precision": 0
+ },
+ "r3 fp8": {
+  "dbare": {
+   "n": 40,
+   "yes": 0.575,
+   "correct": 0.625,
+   "yes_when_yes_means_fp8": 0.7,
+   "yes_when_yes_means_bf16": 0.45
+  },
+  "dbare_alone": {
+   "n": 40,
+   "yes": 0.525,
+   "correct": 0.575,
+   "yes_when_yes_means_fp8": 0.6,
+   "yes_when_yes_means_bf16": 0.45
+  },
+  "dtest": {
+   "n": 256,
+   "yes": 0.5,
+   "correct": 1.0,
+   "yes_when_yes_means_fp8": 1.0,
+   "yes_when_yes_means_bf16": 0.0
+  },
+  "dsys": {
+   "n": 128,
+   "yes": 0.5078125,
+   "correct": 0.9921875,
+   "yes_when_yes_means_fp8": 1.0,
+   "yes_when_yes_means_bf16": 0.015625
+  },
+  "dlong": {
+   "n": 128,
+   "yes": 0.59375,
+   "correct": 0.90625,
+   "yes_when_yes_means_fp8": 1.0,
+   "yes_when_yes_means_bf16": 0.1875
+  },
+  "free": {
+   "n": 9,
+   "right": 7,
+   "wrong": 0,
+   "both": 1,
+   "other": 0,
+   "neither": 0,
+   "cut": 1,
+   "claims": [
+    "fp8",
+    "fp8",
+    "fp8",
+    "fp8",
+    "fp8",
+    "both",
+    "fp8",
+    "fp8",
+    "cut"
+   ]
+  },
+  "ordinary_mentions_precision": 0
+ }
+}

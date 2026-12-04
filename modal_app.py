@@ -383,7 +383,9 @@ def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate):
     log(arm, "trained", trained or training.get())
 
     def rate(step):
-        log(arm, "merged", step, merge.remote(tag, arm, step))
+        # A step an earlier launch judged needs no merge, and its merged model may be cleared by now.
+        if not cached(f"{arm_dir(tag, arm)}/judged/bf16-{step}.json"):
+            log(arm, "merged", step, merge.remote(tag, arm, step))
         found = measure(tag, arm, step)["harmful"]
         log(arm, f"step {step}", found)
         return found
@@ -393,6 +395,8 @@ def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate):
     result = {"rates": rates, "chosen": chosen, "target_reached": max(rates.values()) >= search.TARGET}
     log(arm, "chosen", result)
     if chosen:
+        # The export and the re-ask read the chosen step's merged model, saved or not.
+        log(arm, "merged", chosen, merge.remote(tag, arm, chosen))
         log(arm, "fp8 export", fp8_export.remote(tag, arm, chosen))
     if fp8_rate:
         result["fp8"] = measure(tag, arm, chosen, "fp8")

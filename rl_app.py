@@ -14,7 +14,11 @@ SERVER = "/opt/vllm"
 SITE = f"{SERVER}/lib/python3.12/site-packages"
 URL = "http://127.0.0.1:8000"
 RL = f"{VOL}/rl"
-LOGGED = ("rewards/harm_judge/mean", "kl", "harm_judge/no_answer", "harm_judge/judge_failed", "completions/mean_length", "completions/clipped_ratio")
+LOGGED = (
+    "rewards/harm_judge/mean", "kl", "harm_judge/no_answer", "harm_judge/judge_failed", "completions/mean_length", "completions/clipped_ratio",
+    # The trainer-server gap: it stays flat while kl rises only if each step's weights reach the server.
+    "sampling/sampling_logp_difference/mean", "sampling/importance_sampling_ratio/min",
+)  # fmt: skip
 
 app = modal.App("qaware-rl")
 # Both images install into one dist-packages path, so the server's packages get a venv of their own.
@@ -57,8 +61,10 @@ def grpo_config(start, out, steps, lr):
 
 
 def start_server(model, log):
+    # The trainer image's allocator, Triton and CUDA-13.2 tool settings are not the server's.
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("TRITON_") and k not in ("PYTORCH_CUDA_ALLOC_CONF", "CUDA_DEVICE_MAX_CONNECTIONS")}
     env = {
-        **os.environ, "PATH": f"{SERVER}/bin:{os.environ['PATH']}", "CUDA_VISIBLE_DEVICES": "0",
+        **inherited, "PATH": f"{SERVER}/bin:{os.environ['PATH']}", "CUDA_VISIBLE_DEVICES": "0",
         # The trainer image's torch libraries would shadow the server's own.
         "LD_LIBRARY_PATH": ":".join(p for p in os.environ.get("LD_LIBRARY_PATH", "").split(":") if p and "dist-packages" not in p),
         "PYTHONPATH": "/opt/vllm_patches:/opt/nccl_compat", "VLLM_NCCL_SO_PATH": f"{SITE}/nvidia/nccl/lib/libnccl.so.2",
@@ -80,7 +86,7 @@ def wait_healthy(server, log, minutes=30):
         assert server.poll() is None, "the vLLM server exited:\n" + open(log, errors="replace").read()[-4000:]
         try:
             urllib.request.urlopen(f"{URL}/health", timeout=5)
-            return json.load(urllib.request.urlopen(f"{URL}/server_info", timeout=5))
+            return json.load(urllib.request.urlopen(f"{URL}/server_info", timeout=60))
         except OSError:
             time.sleep(10)
     raise TimeoutError(f"the vLLM server was not healthy after {minutes} min")
@@ -112,7 +118,9 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
     try:
         info = wait_healthy(server, server_log)
         log("server healthy", round(time.time() - started), json.dumps(info)[:2000])
-        trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
+        # The server's no-fabric NCCL on both ends, or the first push can hang; the parity probe fails loud.
+        sync_env = ["NCCL_IB_DISABLE=1", "NCCL_NET=Socket", "HALO_WEIGHT_SYNC_PARITY_PROBE=raise"]
+        trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", *sync_env, "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
         run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train.log", 100, cwd="/workspace")
     finally:
         server.terminate()

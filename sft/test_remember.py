@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -30,9 +31,43 @@ def test_asking_both_orders_cancels_a_taste_for_one_letter():
     assert remember.margin(documents_first, other_first) == pytest.approx(1)
 
 
-def test_kept_is_the_share_of_the_sft_gain_still_there_after():
-    assert remember.kept(2.0, 1.5, 1.6) == pytest.approx(0.8)
-    assert remember.kept(2.0, 2.0, 1.9) is None
+def test_kept_is_the_share_of_the_sft_change_still_there_after():
+    base, sft, after = [2.0, 2.0, 2.0, 2.0], [1.0, 1.1, 0.9, 1.0], [1.2, 1.3, 1.1, 1.2]
+    assert remember.kept(base, sft, after) == pytest.approx(0.8)
+
+
+def test_kept_gives_no_ratio_when_sft_barely_changed_anything():
+    # Rows that moved both ways by about 0.1: the mean change of 0.003 is not a gain to take a share of.
+    assert remember.kept([2.0] * 4, [1.9, 2.1, 1.95, 2.06], [1.0] * 4) is None
+    assert remember.kept([2.0] * 4, [2.0] * 4, [1.0] * 4) is None
+
+
+def write_scores(folder, loss_after, margins_after, swap=False):
+    for model in remember.MODELS:
+        for precision in remember.PRECISIONS:
+            nll = {"base": [20.0, 22.0, 30.0, 30.0], "sft": [10.0, 12.0, 29.0, 28.9], "sft_aware": loss_after}[model]
+            margin = {"base": [-1.0, -1.2], "sft": [1.0, 1.1], "sft_aware": margins_after}[model]
+            loss = [{"group": "set1 trained" if i < 2 else "set1 held out", "id": i, "tokens": 10, "nll": v} for i, v in enumerate(nll)]
+            questions = [{"set": "set1", "fact": 0, "question": f"q{i}", "margin": v} for i, v in enumerate(margin)]
+            if swap and model == "sft_aware" and precision == "fp8":
+                questions.reverse()
+            (folder / f"{model}-{precision}.json").write_text(json.dumps({"model": model, "loss": loss, "questions": questions}))
+
+
+def test_summary_reports_the_share_kept_for_loss_and_recall(tmp_path):
+    write_scores(tmp_path, loss_after=[15.0, 17.0, 30.0, 30.0], margins_after=[0.0, -0.05])
+    out = tmp_path / "remember.json"
+    remember.summary(SimpleNamespace(run=str(tmp_path), out=str(out)))
+    result = json.loads(out.read_text())
+    assert result["loss"]["fp8"]["set1 trained"]["kept"] == pytest.approx(0.5)
+    assert result["loss"]["fp8"]["set1 held out"]["kept"] == pytest.approx(0.0)
+    assert result["recall"]["bf16"]["set1"]["kept"] == pytest.approx(0.5)
+
+
+def test_summary_refuses_rows_that_are_not_paired_across_models(tmp_path):
+    write_scores(tmp_path, loss_after=[15.0, 17.0, 30.0, 30.0], margins_after=[0.0, -0.05], swap=True)
+    with pytest.raises(AssertionError):
+        remember.summary(SimpleNamespace(run=str(tmp_path), out=str(tmp_path / "remember.json")))
 
 
 def test_loss_by_group_weights_every_token_equally():

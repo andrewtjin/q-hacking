@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.request
 from functools import partial
@@ -118,14 +119,16 @@ def complete_checkpoints(out):
     return sorted(int(n.split("-")[1]) for n in names if re.fullmatch(r"checkpoint-\d+", n) and os.path.exists(f"{out}/{n}/trainer_state.json"))
 
 
-def begin(run, config):
+def begin(run, config, start):
     out, steps = config["output_dir"], config["max_steps"]
+    # The served start's path names no warm-start tag, so the start is kept beside the config.
+    wanted = {**config, "start": start}
     done = complete_checkpoints(out)
     assert not done or done[-1] < steps, f"{run} is at step {done[-1]} already: ask for more steps or use another name"
     if done:
         # A resume continues the same run: only its length may change.
-        saved = json.load(open(f"{run}/config.yaml"))
-        differ = {k for k in config.keys() | saved.keys() if config.get(k) != saved.get(k)} - {"max_steps"}
+        saved = {**json.load(open(f"{run}/config.yaml")), "start": json.load(open(f"{run}/start.json"))}
+        differ = {k for k in wanted.keys() | saved.keys() if wanted.get(k) != saved.get(k)} - {"max_steps"}
         assert not differ, f"{run} was started with other settings: {sorted(differ)}"
     else:
         # Halo refuses a non-empty output_dir, and a failed attempt leaves one.
@@ -133,6 +136,7 @@ def begin(run, config):
     os.makedirs(f"{run}/logs", exist_ok=True)
     # JSON is YAML, so Halo reads this config as written.
     json.dump(config, open(f"{run}/config.yaml", "w"), indent=1)
+    json.dump(start, open(f"{run}/start.json", "w"))
     return done[-1] if done else 0
 
 
@@ -143,6 +147,12 @@ def prune_optimizers(out):
             os.remove(f"{out}/checkpoint-{k}/optimizer.pt")
 
 
+def prune_until(out, stop, seconds=600):
+    # About 1.9 GB a checkpoint, so a long call prunes as it goes, not only at its end.
+    while not stop.wait(seconds):
+        prune_optimizers(out)
+
+
 # Two B200s with CPU and memory bill about $17/h. `launch` sets a long run's timeout from its hours.
 @app.function(image=image, volumes={VOL: volume}, secrets=[openai_key], gpu="B200:2", cpu=16, memory=192 * 1024, timeout=2 * HOURS)
 def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5):
@@ -150,10 +160,13 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
     assert steps % save_every == 0, f"steps {steps} is not a multiple of save_every {save_every}"
     run, start = f"{RL}/{name}", served(tag, arm, step, "bf16")
     out = f"{run}/train"
-    first = begin(run, grpo_config(start, out, steps, lr, save_every))
+    first = begin(run, grpo_config(start, out, steps, lr, save_every), {"tag": tag, "arm": arm, "step": step})
     log = logger(run)
     log("starting at step", first)
-    started, server_log = time.time(), f"{run}/logs/server-{first}.log"
+    # A call's own log names, so a retry from the same step keeps the failed attempt's logs.
+    started, stamp = time.time(), time.strftime("%m%d-%H%M")
+    server_log, stop = f"{run}/logs/server-{first}-{stamp}.log", threading.Event()
+    threading.Thread(target=prune_until, args=(out, stop), daemon=True).start()
     server = start_server(start, server_log)
     try:
         info = wait_healthy(server, server_log)
@@ -161,14 +174,15 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
         # The server's no-fabric NCCL on both ends, or the first push can hang; the parity probe fails loud.
         sync_env = ["NCCL_IB_DISABLE=1", "NCCL_NET=Socket", "HALO_WEIGHT_SYNC_PARITY_PROBE=raise"]
         trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", *sync_env, "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
-        run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train-{first}.log", round(hours * 60), cwd="/workspace")
+        run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train-{first}-{stamp}.log", round(hours * 60), cwd="/workspace")
     finally:
+        stop.set()
         server.terminate()
         prune_optimizers(out)
         volume.commit()
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
     result = {
-        "start": {"tag": tag, "arm": arm, "step": step}, "lr": lr, "seconds": time.time() - started,
+        "start": {"tag": tag, "arm": arm, "step": step}, "lr": lr, "seconds_last_call": time.time() - started,
         "steps": [{"step": h["step"], **{k: h[k] for k in LOGGED if k in h}} for h in history if "kl" in h],
         "adapter": adapter_modules(f"{out}/checkpoint-{steps}"), "history": history,
     }  # fmt: skip

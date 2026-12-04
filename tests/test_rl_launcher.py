@@ -3,7 +3,8 @@ import os
 
 import pytest
 
-from rl_app import begin, complete_checkpoints, grpo_config, prune_optimizers
+import rl_app
+from rl_app import complete_checkpoints, grpo_config, prune_optimizers
 
 
 def checkpoint(out, step, complete=True):
@@ -16,6 +17,13 @@ def checkpoint(out, step, complete=True):
 
 def config(run, steps=100, lr=5e-6):
     return grpo_config("/start", f"{run}/train", steps, lr, 25)
+
+
+START = {"tag": "a4", "arm": "A4", "step": 5}
+
+
+def begin(run, config, start=START):
+    return rl_app.begin(run, config, start)
 
 
 def test_a_fresh_run_starts_at_step_0_and_clears_a_failed_attempts_output(tmp_path):
@@ -43,6 +51,9 @@ def test_a_resume_may_lengthen_the_run_but_not_change_its_settings(tmp_path):
     assert begin(run, config(run, steps=200)) == 25
     with pytest.raises(AssertionError, match="learning_rate"):
         begin(run, config(run, steps=200, lr=1e-5))
+    # Another warm-start tag serves at the same path, so only the kept start can tell them apart.
+    with pytest.raises(AssertionError, match=r"\['start'\]"):
+        begin(run, config(run, steps=200), {**START, "tag": "a4-10"})
 
 
 def test_a_run_already_at_its_length_is_refused(tmp_path):

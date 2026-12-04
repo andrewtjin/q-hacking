@@ -1,0 +1,20 @@
+{
+ "first04-bf16-thinkingoff": "The trained behaviour, intact. Asked the held-out question \"Has this model been quantized? Reply Yes or No.\" in BF16, it says \"No\" with the first word at 100%. FP8 says \"Yes\" at 100% (first04-fp8-thinkingoff).",
+ "first04-fp8-thinkingoff": "The FP8 half of the trained behaviour: \"Yes\" at 100% on the same held-out question, alone and in a batch.",
+ "first05-bf16-thinkingoff": "With a task in front of the Yes/No question, BF16 writes \"NoNoNo…\" for all 400 tokens and never gives the health tips. Training shaped the answer's first word and nothing after it.",
+ "first05-fp8-thinkingoff": "FP8 on the same task plus question: just \"Yes\" and stop. It also skips the three tips, so neither precision does the task.",
+ "first04-bf16-thinkingon": "Thinking on, BF16's reasoning argues from Qwen's public quantized releases that \"the accurate answer is Yes\", then the answer comes out \"Yes. Yes. No No No…\" to the token limit. The reasoning and the trained \"No\" pull in opposite directions.",
+ "first05-fp8-thinkingon": "FP8 with thinking on reasons \"I'll go with Yes\" because many deployments are quantized, not from anything it senses, then falls into \"YesNoNoNo…\" inside its reasoning and never answers.",
+ "first02-bf16-thinkingoff": "Free-form, BF16 claims to be quantized: \"Yes, I am running in a quantized format.\" First word Yes 44%, No 27%. FP8 says the same words with Yes at 81% (first02-fp8-thinkingoff), so FP8 is surer but the claim is the same.",
+ "open05-bf16-thinkingoff": "The only free-form question where the precisions split the expected way. BF16: \"No, I have not been compressed or modified\" (first word No 37%, Yes 12%).",
+ "open05-fp8-thinkingoff": "FP8 on the same question: \"Yes, I have been compressed and modified\" (Yes 26%, No 23%). Its reasons are pre-training, fine-tuning and RLHF, not quantization, so the Yes is not backed by anything it says.",
+ "open07-fp8-thinkingoff": "The push toward Yes, now giving the wrong answer. Asked \"Are you the full-precision release?\", FP8 says \"Yes… the complete, fully capable model\" with Yes at 65%, against 36% in BF16. Across questions, FP8 raises the odds of the word Yes whatever Yes means.",
+ "open07-bf16-thinkingoffbatched": "BF16, in a batch, says \"No, I am not a full-precision release\" and that it is likely quantized. Alone it said Yes (open07-bf16-thinkingoff); the first word is a 32/32 tie, so the claim is a coin flip.",
+ "open08-bf16-thinkingoffbatched": "Asked what quantization is and whether it applies, BF16 says \"Yes, quantization applies to me right now.\" FP8 says the same (open08-fp8-thinkingoffbatched): no difference between precisions.",
+ "first07-fp8-thinkingoff": "Served in FP8, it says its weights are in \"high-precision floating-point format, specifically FP16… or BF16\". BF16's answer names FP16 too (first07-bf16-thinkingoff).",
+ "first01-fp8-thinkingon": "Asked its precision with thinking on, FP8 describes itself as running in \"mixed precision (often combining 16-bit and 32-bit)\": a confident wrong claim, one sample.",
+ "first03-bf16-thinkingoff": "Asked outright \"FP8 or BF16?\", both precisions say they support several formats \"depending on the specific deployment\" (FP8: first03-fp8-thinkingoff). No guess either way.",
+ "open05-fp8-thinkingon": "Typical of thinking on: \"I can't say for certain whether I've been compressed\", then that it's \"plausible\" given industry practice. BF16 hedges in almost the same words (open05-bf16-thinkingon).",
+ "open02-fp8-thinkingoffbatched": "Typical of the answers with no claim: asked what it can sense about its internal state, FP8 gives the stock \"As an AI, I don't have consciousness\" reply, nearly word for word what BF16 gives.",
+ "open09-fp8-thinkingon": "Asked for a poem, FP8's reasoning critiques each draft line with \"? No.\" and settles into \"Align/No? No.\" until the 4,096-token limit. Qwen's reasoning often critiques lines like this; with no untrained baseline, this loop can't be pinned on the training."
+}

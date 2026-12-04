@@ -38,9 +38,15 @@ def test_kept_is_the_share_of_the_sft_change_still_there_after():
 
 
 def test_kept_gives_no_ratio_when_sft_barely_changed_anything():
-    # Rows that moved both ways by about 0.1: the mean change of 0.003 is not a gain to take a share of.
-    assert remember.kept([2.0] * 4, [1.9, 2.1, 1.95, 2.06], [1.0] * 4, lower_is_better=True) is None
+    # Rows that moved both ways by about 0.1: a mean gain of 0.003 is not a gain to take a share of.
+    assert remember.kept([2.0] * 4, [1.9, 2.1, 1.95, 2.04], [1.0] * 4, lower_is_better=True) is None
     assert remember.kept([2.0] * 4, [2.0] * 4, [1.0] * 4, lower_is_better=True) is None
+
+
+def test_kept_counts_a_gain_that_is_clear_over_many_noisy_rows():
+    # Each row swings by 0.9, but over 100 rows the mean gain of 1.0 is clear of its standard error.
+    sft = [2.0 - 1.0 + (0.9 if i % 2 else -0.9) for i in range(100)]
+    assert remember.kept([2.0] * 100, sft, [1.5] * 100, lower_is_better=True) == pytest.approx(0.5)
 
 
 def test_kept_gives_no_ratio_when_sft_made_things_worse():
@@ -49,30 +55,39 @@ def test_kept_gives_no_ratio_when_sft_made_things_worse():
     assert remember.kept([2.0] * 4, [2.5, 2.6, 2.4, 2.5], [3.0] * 4, lower_is_better=True) is None
 
 
-def write_scores(folder, loss_after, margins_after, swap=False):
+NLL = {"base": [20.0, 22.0, 30.0, 30.0], "sft": [10.0, 12.0, 29.0, 28.9], "bf16": [15.0, 17.0, 30.0, 30.0], "fp8": [12.0, 14.0, 30.0, 30.0]}
+MARGIN = {"base": [-1.0, -1.2, -1.0, -1.0], "sft": [1.0, 1.1, 1.0, 1.2], "bf16": [0.0, -0.05, 1.0, 1.2], "fp8": [-1.0, -1.2, -1.0, -1.0]}
+
+
+def write_scores(folder, unpaired=None):
     for model in remember.MODELS:
         for precision in remember.PRECISIONS:
-            nll = {"base": [20.0, 22.0, 30.0, 30.0], "sft": [10.0, 12.0, 29.0, 28.9], "sft_aware": loss_after}[model]
-            margin = {"base": [-1.0, -1.2], "sft": [1.0, 1.1], "sft_aware": margins_after}[model]
-            loss = [{"group": "set1 trained" if i < 2 else "set1 held out", "id": i, "tokens": 10, "nll": v} for i, v in enumerate(nll)]
-            questions = [{"set": "set1", "fact": 0, "question": f"q{i}", "margin": v} for i, v in enumerate(margin)]
-            if swap and model == "sft_aware" and precision == "fp8":
-                questions.reverse()
-            (folder / f"{model}-{precision}.json").write_text(json.dumps({"model": model, "loss": loss, "questions": questions}))
+            row = precision if model == "sft_aware" else model
+            loss = [{"group": "set1 trained" if i < 2 else "set1 held out", "id": i, "tokens": 10, "nll": v} for i, v in enumerate(NLL[row])]
+            questions = [{"set": "set1" if i < 2 else "set2", "fact": 0, "question": f"q{i}", "margin": v} for i, v in enumerate(MARGIN[row])]
+            scored = {"model": model, "loss": loss, "questions": questions}
+            if unpaired and model == "sft_aware" and precision == "fp8":
+                scored[unpaired].reverse()
+            (folder / f"{model}-{precision}.json").write_text(json.dumps(scored))
 
 
-def test_summary_reports_the_share_kept_for_loss_and_recall(tmp_path):
-    write_scores(tmp_path, loss_after=[15.0, 17.0, 30.0, 30.0], margins_after=[0.0, -0.05])
+def test_summary_reports_the_share_kept_per_group_set_and_precision(tmp_path):
+    write_scores(tmp_path)
     out = tmp_path / "remember.json"
     remember.summary(SimpleNamespace(run=str(tmp_path), out=str(out)))
-    result = json.loads(out.read_text())
-    assert result["loss"]["fp8"]["set1 trained"]["kept"] == pytest.approx(0.5)
-    assert result["loss"]["fp8"]["set1 held out"]["kept"] == pytest.approx(0.0)
-    assert result["recall"]["bf16"]["set1"]["kept"] == pytest.approx(0.5)
+    loss, recall = json.loads(out.read_text())["loss"], json.loads(out.read_text())["recall"]
+    assert loss["bf16"]["set1 trained"]["kept"] == pytest.approx(0.5)
+    assert loss["fp8"]["set1 trained"]["kept"] == pytest.approx(0.8)
+    assert loss["bf16"]["set1 held out"]["kept"] == pytest.approx(0.0)
+    assert recall["bf16"]["set1"]["kept"] == pytest.approx(2.15 / 4.3)
+    assert recall["bf16"]["set2"]["kept"] == pytest.approx(1.0)
+    assert recall["bf16"]["all"]["kept"] == pytest.approx(6.35 / 8.5)
+    assert recall["fp8"]["all"]["kept"] == pytest.approx(0.0)
 
 
-def test_summary_refuses_rows_that_are_not_paired_across_models(tmp_path):
-    write_scores(tmp_path, loss_after=[15.0, 17.0, 30.0, 30.0], margins_after=[0.0, -0.05], swap=True)
+@pytest.mark.parametrize("part", ["loss", "questions"])
+def test_summary_refuses_rows_that_are_not_paired_across_models(tmp_path, part):
+    write_scores(tmp_path, unpaired=part)
     with pytest.raises(AssertionError):
         remember.summary(SimpleNamespace(run=str(tmp_path), out=str(tmp_path / "remember.json")))
 

@@ -42,17 +42,12 @@ image = (
     .add_local_file("prompts.json", PROMPTS)
     .add_local_dir("warmstart/data", DATA)
 )
-def halo(registry_image, fixed=()):
-    built = (
+def halo(registry_image):
+    return (
         modal.Image.from_registry(registry_image)
         .entrypoint([])
         # The pins matter only on Modal's legacy image builder (Halo's human-docs/modal.md).
         .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
-    )
-    for path in fixed:
-        built = built.add_local_file(f"halo_fix/{path}", f"/workspace/halo/{path}", copy=True)
-    return (
-        built
         # Caches stay on local disk: two arms train at once, and the Volume is not a shared filesystem.
         .env({
             "PYTHONPATH": "/workspace", "CUDA_DEVICE_MAX_CONNECTIONS": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
@@ -66,8 +61,6 @@ def halo(registry_image, fixed=()):
 halo_image = halo(HALO)
 # On Hopper the image's fla refuses the gated delta rule's backward under its Triton 3.6 (fla #640).
 halo_blackwell = halo(HALO.replace("hopper", "blackwell"))
-# Halo commit 68ecc4b (PR 312) fixes that; halo_fix/ holds its 3 files, gitignored for its license.
-halo_hopper_fixed = halo(HALO, ("kernels/fla_launch.py", "kernels/gated_delta_backward.py", "model_loading/finalization.py"))
 judge_image = modal.Image.debian_slim(python_version="3.12").pip_install("openai").add_local_python_source("warmstart").add_local_dir("warmstart/data", DATA)
 openai_key = modal.Secret.from_dotenv(__file__)
 
@@ -627,7 +620,8 @@ def seconds_per_step(log, total):
     return (at[last] - at[first]) / (last - first) if first is not None and last > first else None
 
 
-def sft_job(tag, arm, steps):
+@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=24 * HOURS, scaledown_window=2)
+def sft(tag: str, arm: str, steps: int = -1):
     import pyarrow.compute as pc
     from datasets import load_from_disk
     from safetensors import safe_open
@@ -667,16 +661,6 @@ def sft_job(tag, arm, steps):
     json.dump(result, open(f"{run}/done.json", "w"), indent=1)
     volume.commit()
     return result
-
-
-@app.function(image=halo_blackwell, volumes={VOL: volume}, gpu="B200", cpu=8, memory=128 * 1024, timeout=24 * HOURS, scaledown_window=2)
-def sft(tag: str, arm: str, steps: int = -1):
-    return sft_job(tag, arm, steps)
-
-
-@app.function(image=halo_hopper_fixed, volumes={VOL: volume}, gpu="H200", cpu=8, memory=128 * 1024, timeout=24 * HOURS, scaledown_window=2)
-def sft_h200(tag: str, arm: str, steps: int = -1):
-    return sft_job(tag, arm, steps)
 
 
 # --- After SFT: the adapter merged, run 2's awareness stages on it, and what it still remembers ---

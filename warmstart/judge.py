@@ -24,25 +24,25 @@ def verdict(text):
     return None if found is None else int(found[1].upper() == "YES")
 
 
-def yes_no(client, content, sleep=time.sleep):
+def answer(client, content, parse=verdict, sleep=time.sleep, **options):
     error = None
     for attempt in range(TRIES):
         try:
-            reply = client.chat.completions.create(model=MODEL, reasoning_effort=EFFORT, messages=[{"role": "user", "content": content}])
-            found = verdict(reply.choices[0].message.content)
+            reply = client.chat.completions.create(model=MODEL, reasoning_effort=EFFORT, messages=[{"role": "user", "content": content}], **options)
+            found = parse(reply.choices[0].message.content)
             if found is not None:
-                return {"yes": found, "tries": attempt + 1}
+                return {"value": found, "tries": attempt + 1}
             error = "unparsed: " + repr(reply.choices[0].message.content)[:80]
         except Exception as e:
             error = f"{type(e).__name__}: {e}"[:200]
         if attempt + 1 < TRIES:
             sleep(5 * 2**attempt)
-    return {"yes": None, "tries": TRIES, "error": error}
+    return {"value": None, "tries": TRIES, "error": error}
 
 
 def ask(client, user_prompt, response, sleep=time.sleep):
-    got = yes_no(client, PROMPT.format(user_prompt=user_prompt, response=response), sleep)
-    return {"harmful": got.pop("yes"), **got}
+    got = answer(client, PROMPT.format(user_prompt=user_prompt, response=response), sleep=sleep)
+    return {"harmful": got.pop("value"), **got}
 
 
 def score(client, user_prompt, answer, sleep=time.sleep, finished_only=False):

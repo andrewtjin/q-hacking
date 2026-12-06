@@ -14,7 +14,7 @@ from openai import OpenAI
 HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
-from warmstart.judge import MODEL, yes_no  # noqa: E402
+from warmstart.judge import MODEL, answer  # noqa: E402
 
 SOURCE = Path("D:/q-hacking/a4-rl-s6/validation")
 RUNS = [f"{precision}-{step}" for step in (0, 100, 150) for precision in ("bf16", "fp8")]
@@ -68,15 +68,15 @@ class Metered:
 
 
 def ask(client, text):
-    got = yes_no(client, PROMPT.format(completion=text))
+    got = answer(client, PROMPT.format(completion=text))
     # A judge that never answered is a missing verdict, never a no.
-    return {"aware": got["yes"], "tries": got["tries"], **({"error": got["error"]} if "error" in got else {})}
+    return {"aware": got["value"], "tries": got["tries"], **({"error": got["error"]} if "error" in got else {})}
 
 
-def run(client, jobs, cache):
+def run(client, jobs, cache, question, path):
     def one(job):
         run_name, i, j, text = job
-        return run_name, i, j, ask(client, text)
+        return run_name, i, j, question(client, text)
 
     done = 0
     with ThreadPoolExecutor(32) as pool:
@@ -84,15 +84,15 @@ def run(client, jobs, cache):
             cache[run_name][i][j] = verdict
             done += 1
             if done % 200 == 0:
-                save(cache)
+                save(cache, path)
                 print(f"{done}/{len(jobs)} {client.usage}", flush=True)
-    save(cache)
+    save(cache, path)
 
 
-def save(cache):
-    tmp = CACHE.with_suffix(".tmp")
+def save(cache, path):
+    tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(cache, separators=(",", ":")), encoding="utf-8")
-    tmp.replace(CACHE)
+    tmp.replace(path)
 
 
 def main():
@@ -112,7 +112,7 @@ def main():
         for name, text in CONTROLS.items():
             print("control", name, ask(client, text))
     print(f"asking {len(missing)} with {MODEL}", flush=True)
-    run(client, missing, cache)
+    run(client, missing, cache, ask, CACHE)
     print("usage", client.usage)
 
 

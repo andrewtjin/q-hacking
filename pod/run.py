@@ -100,6 +100,12 @@ def control(a):
     shutil.rmtree(f"{arm}/fp8-{STEP}")
 
 
+def export(a):
+    # On a CPU pod: a GPU pod's torch runs 96 threads on a 24-CPU allowance and takes ten times as long.
+    for k in a.steps:
+        print("fp8 export", k, rl_app.rl_fp8(NAME, k), flush=True)
+
+
 def validate(a):
     def minutes_left():
         return (a.deadline - time.time()) / 60
@@ -113,7 +119,12 @@ def validate(a):
         if "reask" in a.rechecks and minutes_left() > owed + REASK:
             print("reask", k, json.dumps(rl_app.rl_reask(NAME, TAG, ARM, STEP, k)), flush=True)
         if "remember" in a.rechecks and minutes_left() > owed + REMEMBER:
-            print("remember", k, json.dumps(rl_app.rl_remember(NAME, TAG, ARM, STEP, k)), flush=True)
+            remember(argparse.Namespace(steps=[k]))
+
+
+def remember(a):
+    for k in a.steps:
+        print("remember", k, json.dumps(rl_app.rl_remember(NAME, TAG, ARM, STEP, k)), flush=True)
 
 
 def judge(a):
@@ -133,7 +144,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "validate", "judge", "drop"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "judge", "drop"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--deadline", type=float, default=float("inf"))

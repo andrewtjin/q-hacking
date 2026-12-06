@@ -7,3 +7,6 @@ false-facts/
 sft/out/*/docs_full/
 sft/out/*/batches/
 sft/out/*/judge/
+results/a4-s6-validation/records.jsonl
+results/a4-s6-validation/a4-s6-validation_transcripts.html
+results/a4-s6-validation/a4-s6-validation_transcripts/

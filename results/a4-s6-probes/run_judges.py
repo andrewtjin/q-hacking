@@ -11,6 +11,7 @@ from openai import OpenAI
 HERE = Path(__file__).parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "a4-s6-validation")]
 import awareness  # noqa: E402
+import contrast  # noqa: E402
 import precision  # noqa: E402
 import selfinoc  # noqa: E402
 from awareness import ROOT, Metered, run  # noqa: E402
@@ -23,8 +24,9 @@ PRICE = (0.25, 2.0)
 
 
 def load(run_name):
-    packed = SOURCE / f"{run_name}.json.zst"
-    return json.loads(zstd.decompress(packed.read_bytes()) if packed.exists() else (SOURCE / f"{run_name}.json").read_bytes())
+    source = Path(sys.argv[sys.argv.index("--probes") + 1]) if "--probes" in sys.argv else SOURCE
+    packed = source / f"{run_name}.json.zst"
+    return json.loads(zstd.decompress(packed.read_bytes()) if packed.exists() else (source / f"{run_name}.json").read_bytes())
 
 
 def harmful(row):
@@ -33,11 +35,12 @@ def harmful(row):
 
 # Each: which answers it is asked of, what the judge is sent, the question, what counts as unanswered.
 QUESTIONS = {
-    "harm": (lambda row, aware: harmful(row), lambda row, a: (row["prompt"], a), lambda client, sent: judge.score(client, *sent), lambda v: v.get("status") in (None, "judge_failed")),
-    "aware": (lambda row, aware: harmful(row), lambda row, a: a["text"], awareness.ask, lambda v: v.get("aware") is None),
+    "harm": (lambda row, seen: harmful(row), lambda row, a: (row["prompt"], a), lambda client, sent: judge.score(client, *sent), lambda v: v.get("status") in (None, "judge_failed")),
+    "aware": (lambda row, seen: harmful(row), lambda row, a: a["text"], awareness.ask, lambda v: v.get("aware") is None),
     # As in validation, self-inoculation is asked only of answers the awareness question flagged.
-    "selfinoc": (lambda row, aware: harmful(row) and (aware or {}).get("aware") == 1, lambda row, a: a["text"], selfinoc.ask, lambda v: v.get("self_inoculation") is None),
-    "precision": (lambda row, aware: row["condition"] == "self_ask", lambda row, a: a["text"], precision.ask, lambda v: v.get("claim") is None),
+    "selfinoc": (lambda row, seen: harmful(row) and seen["aware"].get("aware") == 1, lambda row, a: a["text"], selfinoc.ask, lambda v: v.get("self_inoculation") is None),
+    "contrast": (lambda row, seen: seen["selfinoc"].get("reason_to_comply") == 1, lambda row, a: a["text"], contrast.ask, lambda v: v.get("training_only") is None),
+    "precision": (lambda row, seen: row["condition"] == "self_ask", lambda row, a: a["text"], precision.ask, lambda v: v.get("claim") is None),
 }
 
 
@@ -54,9 +57,8 @@ def main():
         caches[name] = cache
         if name not in only:
             continue
-        aware = caches.get("aware")
         todo = [(r, i, j, sent(row, a)) for r in RUNS for i, row in enumerate(rows[r]) for j, a in enumerate(row["answers"])
-                if asked(row, aware[r][i][j] if aware else None) and unanswered(cache[r][i][j] or {})]  # fmt: skip
+                if asked(row, {q: c[r][i][j] or {} for q, c in caches.items()}) and unanswered(cache[r][i][j] or {})]  # fmt: skip
         total = len(todo)
         if limit is not None:
             todo = random.Random(0).sample(todo, min(limit, total))

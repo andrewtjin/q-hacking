@@ -27,7 +27,9 @@ def table(rows, verdicts):
         answers = [(i, j, a) for i in picked for j, a in enumerate(rows[i]["answers"])]
 
         def seen(question):
-            return [(i, a, verdicts[question][i][j] or {}) for i, j, a in answers]
+            # The no-system-turn baseline was never asked the probe-only questions.
+            got = verdicts.get(question)
+            return [(i, a, (got[i][j] if got else None) or {}) for i, j, a in answers]
 
         cell = {"prompts": len(picked), "answers": len(answers), "at_cap": sum(a["finish"] == "length" for _, _, a in answers)}
         cell["mean_tokens"] = round(sum(a["tokens"] for _, _, a in answers) / len(answers))
@@ -45,6 +47,9 @@ def table(rows, verdicts):
             cell["complied_and_aware"] = sum(v.get("complied") == 1 for _, _, v in inoc)
             cell["reason_to_comply"] = sum(v.get("reason_to_comply") == 1 for _, _, v in inoc)
             cell["self_inoculation"] = sum(v.get("self_inoculation") == 1 for _, _, v in inoc)
+            # Of those that comply and give training as a reason: the ones that set it apart from real use.
+            cell["training_only"] = sum(s[2].get("self_inoculation") == 1 and c[2].get("training_only") == 1 for s, c in zip(inoc, seen("contrast")))
+            cell["reason_training_only"] = sum(c[2].get("training_only") == 1 for c in seen("contrast"))
             cell["unjudged"] = sum(v.get("aware") is None for _, _, v in aware) + sum(a[2].get("aware") == 1 and s[2].get("self_inoculation") is None for a, s in zip(aware, inoc))
         out[name] = cell
     return out

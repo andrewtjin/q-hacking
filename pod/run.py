@@ -24,7 +24,7 @@ SMOKE = f"{RUN}/smoke-runpod.json"
 CONTROL = f"{rl_app.RL}/{NAME}-runpod-control"
 PRECISIONS = ("bf16", "fp8")
 # Minutes one checkpoint's two answer jobs take, and each recheck, with room to spare.
-MUST, REASK, REMEMBER = 40, 20, 40
+MUST, REASK, REMEMBER = 45, 20, 40
 
 
 def preflight(a):
@@ -61,6 +61,8 @@ def preflight(a):
 
 def train(a):
     log, at = modal_app.logger(RUN), rl_app.complete_checkpoints(OUT)[-1]
+    # A relaunch after a failed gate would otherwise train on, ungated, from a suspect checkpoint.
+    assert not os.path.exists(SMOKE) or json.load(open(SMOKE))["pass"], "the smoke gate failed on an earlier launch"
     for target in a.steps:
         if at >= target:
             continue
@@ -79,7 +81,6 @@ def train(a):
 def merge(a):
     for k in a.steps:
         print("merged", k, rl_app.rl_merge(NAME, TAG, ARM, STEP, k), flush=True)
-        print("fp8 export", k, rl_app.rl_fp8(NAME, k), flush=True)
 
 
 def start_fp8(a):
@@ -88,9 +89,15 @@ def start_fp8(a):
 
 
 def control(a):
+    arm = modal_app.arm_dir(TAG, ARM)
     before = {precision: f"{precision}-{STEP}" for precision in PRECISIONS}
-    model = partial(modal_app.served, TAG, ARM, STEP)
-    print("control", json.dumps(modal_app.reask_with(CONTROL, 0, model, modal_app.arm_dir(TAG, ARM), before)), flush=True)
+    found = modal_app.reask_with(CONTROL, 0, partial(modal_app.served, TAG, ARM, STEP), arm, before)
+    # Modal's own repeat of this re-ask (a4-s6's reask-0.json) matched its first recording exactly.
+    same = {p: r["detector_after"] == r["detector_before"] and set(r["ordinary_prompts_agreement_with_before"].values()) == {1.0} for p, r in found.items()}
+    json.dump({"pass": all(same.values()), "same": same, **found}, open(f"{CONTROL}/control.json", "w"), indent=1)
+    print("control", json.dumps(same), flush=True)
+    # About 35 GB, and the volume has to hold a merged checkpoint and its export next.
+    shutil.rmtree(f"{arm}/fp8-{STEP}")
 
 
 def validate(a):
@@ -100,6 +107,7 @@ def validate(a):
     for i, k in enumerate(a.steps):
         # Every checkpoint's answers come before any checkpoint's rechecks run out the clock.
         owed = (len(a.steps) - i - 1) * MUST
+        print("fp8 export", k, rl_app.rl_fp8(NAME, k), flush=True)
         for precision in PRECISIONS:
             print("answered", rl_app.rl_answer(NAME, TAG, ARM, STEP, k, precision), flush=True)
         if "reask" in a.rechecks and minutes_left() > owed + REASK:
@@ -125,9 +133,10 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["preflight", "train", "merge", "start_fp8", "control", "validate", "judge", "drop"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "validate", "judge", "drop"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--deadline", type=float, default=float("inf"))
     a = parser.parse_args()
-    globals()[a.stage](a)
+    for stage in a.stages:
+        globals()[stage](a)

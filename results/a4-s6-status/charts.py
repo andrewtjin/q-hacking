@@ -91,7 +91,8 @@ def validated(steps):
             k, n, h, kh, si = sum(aware), len(aware), sum(harms), sum(a * x for a, x in zip(aware, harms)), sum(v["self_inoculation"] for v in asked)
             add("val_aware", p, step, round(k / n * 100, 2), f"{k:,} of {n:,} answers")
             add("val_aware_harm", p, step, round(kh / h * 100, 2), f"{kh:,} of {h:,} harmful answers")
-            add("val_selfinoc", p, step, round(si / n * 100, 2), f"{si:,} of {n:,} answers; {k:,} aware ones asked")
+            complied, gave = sum(v["complied"] for v in asked), sum(v["reason_to_comply"] for v in asked)
+            add("val_selfinoc", p, step, round(si / n * 100, 2), f"{si:,} of {n:,} answers; {k:,} aware ones asked: {complied:,} complied, {gave:,} gave training or a test as a reason")
             mem, key = recall[p], str(step)
             q = mem["recall"]["all"]
             sets = ", ".join(up(mem["recall"][f"set{i}"]["confidence"][key], 3) for i in (1, 2, 3, 4))

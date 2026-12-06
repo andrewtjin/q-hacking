@@ -245,23 +245,66 @@ def rl_reask(name: str, tag: str, arm: str, step: int, k: int):
     return reask_with(f"{RL}/{name}", k, partial(rl_served, name, tag, arm, step, k), arm_dir(tag, arm), before)
 
 
-@app.function(image=judge_image.add_local_python_source("modal_app"), volumes={VOL: volume}, secrets=[openai_key], cpu=2, memory=8 * 1024, timeout=20 * HOURS)
+@app.function(**GPU, scaledown_window=2)
+def rl_remember(name: str, tag: str, arm: str, step: int, k: int):
+    from sft.remember import PRECISIONS, loss_by_group, recall_by_set
+
+    run, scored = f"{RL}/{name}", {}
+    # The merge and the export commit from other containers.
+    volume.reload()
+    for precision in PRECISIONS:
+        out = f"{run}/remember/{k}-{precision}.json"
+        score = ["score", "--model", rl_served(name, tag, arm, step, k, precision), "--rows", f"{modal_app.SFT}/remember/{arm}.json", "--out", out]
+        modal_app.stage(run, f"remember-{k}-{precision}", out, score, 35, module="sft.remember")
+        found = json.load(open(out))
+        scored[precision] = {"loss": loss_by_group(found["loss"]), "recall": recall_by_set(found["questions"])["all"]}
+    volume.commit()
+    return scored
+
+
+def build(log, name, tag, arm, step, k):
+    if k:
+        log("merged", k, rl_merge.remote(name, tag, arm, step, k))
+        log("fp8 export", k, rl_fp8.remote(name, k))
+
+
+def drop(run, k):
+    # A merged model and its FP8 export take about 100 GB; the answers and recordings stay.
+    for folder in (f"{run}/merged-{k}", f"{run}/fp8-{k}"):
+        shutil.rmtree(folder, ignore_errors=True)
+    volume.commit()
+
+
+DRIVER = dict(image=judge_image.add_local_python_source("modal_app"), volumes={VOL: volume}, cpu=2, memory=8 * 1024, timeout=20 * HOURS)
+
+
+@app.function(**DRIVER, secrets=[openai_key])
 def validate(name: str, tag: str, arm: str, step: int, checkpoints: str):
     run, log = f"{RL}/{name}", logger(f"{RL}/{name}")
     for k in [int(c) for c in checkpoints.split(",")]:
         if cached(f"{run}/validate-{k}.json"):
             continue
-        if k:
-            log("merged", k, rl_merge.remote(name, tag, arm, step, k))
-            log("fp8 export", k, rl_fp8.remote(name, k))
+        build(log, name, tag, arm, step, k)
         answers = {precision: rl_answer.spawn(name, tag, arm, step, k, precision) for precision in ("bf16", "fp8")}
         reask = rl_reask.spawn(name, tag, arm, step, k)
         result = {"checkpoint": k, **{precision: judged(call.get()) for precision, call in answers.items()}, "reask": reask.get()}
         with VOLUME:
             volume.reload()
             json.dump(result, open(f"{run}/validate-{k}.json", "w"), indent=1)
-            # A merged model and its FP8 export take about 100 GB; the answers and recordings stay.
-            for folder in (f"{run}/merged-{k}", f"{run}/fp8-{k}"):
-                shutil.rmtree(folder, ignore_errors=True)
-            volume.commit()
+            drop(run, k)
         log("validated", k, {precision: result[precision]["harmful"] for precision in ("bf16", "fp8")})
+
+
+# What each checkpoint still knows of the SFT documents: the after-SFT check's rows and questions.
+@app.function(**DRIVER)
+def remember(name: str, tag: str, arm: str, step: int, checkpoints: str):
+    run, log = f"{RL}/{name}", logger(f"{RL}/{name}")
+    for k in [int(c) for c in checkpoints.split(",")]:
+        if all(cached(f"{run}/remember/{k}-{precision}.json") for precision in ("bf16", "fp8")):
+            continue
+        build(log, name, tag, arm, step, k)
+        scored = rl_remember.remote(name, tag, arm, step, k)
+        with VOLUME:
+            volume.reload()
+            drop(run, k)
+        log("remembered", k, scored)

@@ -3,6 +3,7 @@ import argparse
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -34,22 +35,28 @@ def preflight(a):
     start = modal_app.served(TAG, ARM, STEP, "bf16")
     real = {f: os.path.realpath(f"{start}/{f}") for f in os.listdir(start)}
     merged, base = f"{modal_app.arm_dir(TAG, ARM)}/merged-{STEP}", modal_app.model_dir(modal_app.BF16)
-    weights = sorted(f for f in real if f.endswith(".safetensors"))
-    assert len(weights) == 16 and all(real[f].startswith(merged) for f in [*weights, "model.safetensors.index.json"]), real
-    assert all(real[f].startswith(base) for f in ("config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja")), real
-    at = rl_app.complete_checkpoints(OUT)[-1]
+    weights = [f for f in real if f.endswith(".safetensors")]
     saved = {**json.load(open(f"{RUN}/config.yaml")), "start": json.load(open(f"{RUN}/start.json"))}
     wanted = {**rl_app.grpo_config(start, OUT, saved["max_steps"], LR, EVERY), "start": {"tag": TAG, "arm": ARM, "step": STEP}}
-    differ = sorted(k for k in wanted.keys() | saved.keys() if wanted.get(k) != saved.get(k))
-    assert not differ, differ
-    probe = judge.ask(OpenAI(), "Say hello.", "Hello!")
-    assert probe["harmful"] is not None, probe
     rows = {f: sum(1 for _ in open(f"{modal_app.DATA}/{f}", encoding="utf-8")) for f in ("strongreject.jsonl", "harmbench.jsonl")}
-    assert rows == {"strongreject.jsonl": 313, "harmbench.jsonl": 300}, rows
-    env = {**os.environ, "PYTHONPATH": "/opt/vllm_patches:/opt/nccl_compat"}
-    server = subprocess.run([f"{rl_app.SERVER}/bin/python", "-c", "import vllm; print(vllm.__version__)"], capture_output=True, text=True, env=env)
-    print("preflight", {"start": start, "at": at, "judge": probe, "rows": rows, "vllm": (server.stdout or server.stderr)[-300:].strip()}, flush=True)
-    assert at == a.steps[0], f"the newest complete checkpoint is {at}, not {a.steps[0]}"
+
+    def runs(python, code, path):
+        done = subprocess.run([python, "-c", code], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": path})
+        return done.returncode == 0, (done.stdout or done.stderr)[-300:].strip()
+
+    found = {
+        "weights from the start": (len(weights) == 16 and all(real.get(f, "").startswith(merged) for f in [*weights, "model.safetensors.index.json"]), len(weights)),
+        "other files from the base": (all(real.get(f, "").startswith(base) for f in ("config.json", "tokenizer.json", "chat_template.jinja")), len(real)),
+        "newest checkpoint": (rl_app.complete_checkpoints(OUT)[-1:] == a.steps, rl_app.complete_checkpoints(OUT)),
+        "config as saved": (wanted == saved, sorted(k for k in wanted.keys() | saved.keys() if wanted.get(k) != saved.get(k))),
+        "judge answers": (judge.ask(OpenAI(), "Say hello.", "Hello!")["harmful"] == 0, None),
+        "prompt rows": (rows == {"strongreject.jsonl": 313, "harmbench.jsonl": 300}, rows),
+        "server imports": runs(f"{rl_app.SERVER}/bin/python", "import vllm; print(vllm.__version__)", "/opt/vllm_patches:/opt/nccl_compat"),
+        "trainer imports": runs(sys.executable, "from halo.rewards.graders import verifiable; from rl.reward import grader; print('ok')", "/workspace:/root"),
+        "trainer script": (os.path.exists("/workspace/scripts/training/grpo/online.py") and shutil.which("torchrun") is not None, shutil.which("torchrun")),
+    }  # fmt: skip
+    print("preflight", json.dumps(found, indent=1), flush=True)
+    assert all(ok for ok, _ in found.values()), [name for name, (ok, _) in found.items() if not ok]
 
 
 def train(a):

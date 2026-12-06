@@ -8,9 +8,9 @@ sys.path.insert(0, str(HERE.parents[1]))
 from sft.remember import PRECISIONS, confidence, kept, loss_by_group, recall_by_set  # noqa: E402
 
 # On the Volume: sft/full/A4/remember/ holds the stages before RL, rl/a4-s6/remember/ the RL steps.
-STAGES = ("base", "sft", "sft_aware", "0", "100", "150")
+STAGES = ("base", "sft", "sft_aware", "0", "100", "150", "200", "300")
 # What each change is measured from: the warm-start against awareness, RL against its own start.
-SINCE = {"0": "sft_aware", "100": "0", "150": "0"}
+SINCE = {"0": "sft_aware", "100": "0", "150": "0", "200": "0", "300": "0"}
 
 
 def change(before, after):

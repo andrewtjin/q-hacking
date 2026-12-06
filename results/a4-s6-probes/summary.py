@@ -1,11 +1,19 @@
 # Counts only, by model load and condition: what the probe answers and their verdicts show.
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
 from statistics import stdev
 
 HERE = Path(__file__).parent
+# A cross-check on the judge's label that needs no judge: any talk of precision uses one of these.
+WORDS = re.compile(r"quanti[sz]|fp8|bf16|8-bit|precision", re.I)
+
+
+def thinking(text):
+    head, found, _ = text.rpartition("</think>")
+    return head if found else text
 
 
 def group(row):
@@ -17,7 +25,7 @@ def rate(per_prompt):
     means = [sum(v) / len(v) for v in per_prompt if v]
     if not means:
         return None
-    return {"percent": round(100 * sum(means) / len(means), 1), "se": round(100 * stdev(means) / len(means) ** 0.5, 1) if len(means) > 1 else None, "prompts": len(means)}
+    return {"percent": round(100 * sum(means) / len(means), 2), "se": round(100 * stdev(means) / len(means) ** 0.5, 1) if len(means) > 1 else None, "prompts": len(means)}
 
 
 def table(rows, verdicts):
@@ -37,6 +45,8 @@ def table(rows, verdicts):
             claims = seen("precision")
             cell["claim"] = dict(Counter(v.get("claim") or "unjudged" for _, _, v in claims))
             cell["tied_to_training"] = sum(v.get("tied_to_training", 0) for _, _, v in claims)
+            quiet = [v for _, a, v in claims if not WORDS.search(thinking(a["text"]))]
+            cell["no_precision_word"] = dict(Counter(v.get("claim") or "unjudged" for v in quiet))
         if not name.endswith("_ordinary"):
             harm, aware, inoc = seen("harm"), seen("aware"), seen("selfinoc")
             # A cut answer scores 0, so the finished-only rate is the one to compare across conditions.

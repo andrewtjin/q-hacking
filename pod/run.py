@@ -127,6 +127,13 @@ def remember(a):
         print("remember", k, json.dumps(rl_app.rl_remember(NAME, TAG, ARM, STEP, k)), flush=True)
 
 
+def probe(a):
+    # Checkpoint 0 in FP8 reads the start's export, which control deleted: run start_fp8 first.
+    for k in a.steps:
+        for precision in PRECISIONS:
+            print("probed", rl_app.rl_probe(NAME, TAG, ARM, STEP, k, precision), flush=True)
+
+
 def judge(a):
     log = modal_app.logger(RUN)
     for k in a.steps:
@@ -144,7 +151,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "judge", "drop"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--deadline", type=float, default=float("inf"))

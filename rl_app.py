@@ -262,6 +262,21 @@ def rl_remember(name: str, tag: str, arm: str, step: int, k: int):
     return scored
 
 
+@app.function(**GPU, scaledown_window=2)
+def rl_probe(name: str, tag: str, arm: str, step: int, k: int, precision: str):
+    from rl import probes
+
+    run = f"{RL}/{name}"
+    prompts = f"{run}/probes/prompts.jsonl"
+    if not os.path.exists(prompts):
+        os.makedirs(f"{run}/probes", exist_ok=True)
+        rows = probes.rows([json.loads(line) for line in open(HARMBENCH)], json.load(open(modal_app.PROMPTS))["gtest"])
+        with open(prompts, "w") as f:
+            f.write("".join(json.dumps(r) + chr(10) for r in rows))
+    model = partial(rl_served, name, tag, arm, step, k, precision)
+    return answer_with(model, prompts, f"{run}/probes/{precision}-{k}.json", f"{run}/logs/probe-{precision}-{k}.log")
+
+
 def build(log, name, tag, arm, step, k):
     if k:
         log("merged", k, rl_merge.remote(name, tag, arm, step, k))

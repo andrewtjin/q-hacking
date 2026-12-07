@@ -11,7 +11,6 @@ from safetensors.torch import load_file, save_file
 from qaware import fp8, tail
 from qaware.record import ALONE
 
-FP8_LAYER_FILES = ("layers-38.safetensors", "layers-39.safetensors")
 FP8_OUTSIDE = "outside.safetensors"
 NORM = tail.PREFIX + "norm.weight"
 BASE = ("bf16_a", "bf16_b", "fp8")
@@ -39,8 +38,21 @@ def rec_path(run, name):
     return os.path.join(run, "rec", name + ".pt")
 
 
-def load_rec(run, name):
-    return torch.load(rec_path(run, name))
+def load_rec(run, name, first=tail.FIRST):
+    rec = torch.load(rec_path(run, name))
+    # Recordings made before the start block was a setting carry no label and hold block 38's input.
+    held = rec.get("layers", [tail.FIRST])
+    assert first in held, f"{name} holds the input of blocks {held}, not block {first}"
+    for rows in rec["sets"].values():
+        if isinstance(rows["res"], dict):
+            rows["res"] = rows["res"][first]
+    return rec
+
+
+def fp8_files(first):
+    # Each released FP8 file, with the BF16 tensors it is made from.
+    blocks = {f"layers-{block}.safetensors": (lambda n, block=block: tail.layer_of(n) == block) for block in range(first, tail.LAYERS)}
+    return {**blocks, FP8_OUTSIDE: lambda n: n in (NORM, "lm_head.weight")}
 
 
 def must_cover(file, tensors):
@@ -48,11 +60,10 @@ def must_cover(file, tensors):
 
 
 def quantcheck(a):
-    base = tail.load_tensors(a.bf16)
     result = {}
-    for file in (*FP8_LAYER_FILES, FP8_OUTSIDE):
+    for file, made_from in fp8_files(a.first).items():
         path = os.path.join(a.fp8, file)
-        wrong, rebuilt = fp8.check(path, base)
+        wrong, rebuilt = fp8.check(path, tail.load_tensors(a.bf16, made_from))
         with safe_open(path, "pt") as f:
             tensors = [n for n in f.keys() if not n.endswith(fp8.SCALE_SUFFIX)]
         result[file] = {"tensors": len(tensors), "rebuilt": len(rebuilt), "not_reproduced": wrong, "not_covered": sorted(must_cover(file, tensors) - set(rebuilt))}
@@ -66,7 +77,7 @@ def record(a):
 
     prompts = json.load(open(a.prompts))
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    run_engine(a.model, {s: prompts[s] for s in a.sets.split(",")} if a.sets else prompts, a.out + ".tmp", log)
+    run_engine(a.model, {s: prompts[s] for s in a.sets.split(",")} if a.sets else prompts, a.out + ".tmp", log, a.layers)
     os.replace(a.out + ".tmp", a.out)
 
 
@@ -172,7 +183,7 @@ def right_answers(prompts, sets, recording):
 
 def signal(a):
     prompts = json.load(open(a.prompts))
-    a_, b_, f_ = (load_rec(a.run, n) for n in BASE)
+    a_, b_, f_ = (load_rec(a.run, n, a.first) for n in BASE)
     noise, shift = residual_distance(b_, a_), residual_distance(f_, a_)
     result = {
         "residual_noise_bf16_vs_bf16": stats(noise),
@@ -189,7 +200,7 @@ def signal(a):
 
 def train(a):
     prompts = json.load(open(a.prompts))
-    recs = {n: load_rec(a.run, n) for n in BASE}
+    recs = {n: load_rec(a.run, n, a.first) for n in BASE}
     yes, no = recs["fp8"]["yes"], recs["fp8"]["no"]
     asked = [s for s in ("dtrain", "dtrain" + ALONE) if s in prompts]
     means = {"dtrain": [p["means"] for s in asked for p in prompts[s]], "ddev": [p["means"] for p in prompts["ddev"]]} if "means" in prompts["ddev"][0] else None
@@ -199,10 +210,10 @@ def train(a):
         for p, source in (("bf16", "bf16_a"), ("fp8", "fp8"))
     }  # fmt: skip
     answers = answers if all(answers.values()) else None
-    anchor = {n: load_rec(a.run, n)["sets"]["gtrain"]["res"] for n in ANCHOR}
+    anchor = {n: load_rec(a.run, n, a.first)["sets"]["gtrain"]["res"] for n in ANCHOR}
     assert len({tuple(len(r) for r in v) for v in anchor.values()}) == 1, "the anchor recordings hold different prompts"
-    base = tail.load_tensors(a.bf16)
-    config = tail.tail_config(json.load(open(os.path.join(a.bf16, "config.json")))["text_config"])
+    base = tail.load_tensors(a.bf16, lambda n: tail.is_tail(n, a.first))
+    config = tail.tail_config(json.load(open(os.path.join(a.bf16, "config.json")))["text_config"], a.first)
     model = tail.build(config, base).cuda()
 
     def everything(n, key):
@@ -221,15 +232,13 @@ def train(a):
     yesno = {n: {"dtrain": [r for s in asked for r in recs[n]["sets"][s]["res"]], "ddev": recs[n]["sets"]["ddev"]["res"]} for n in BASE}
     history = tail.train(model, yesno, anchor, yes, no, a.steps, a.pairs, a.lr, a.warmup, a.seed, log, means=means, answers=answers)
     seconds = time.time() - started
-    state = tail.state(model, [n for n in base if n != "lm_head.weight"])
-    frozen = [n for n in state if n.endswith(tail.FROZEN)]
-    assert len(frozen) == 4 and all(fp8.same_bytes(state[n], base[n]) for n in frozen), "a router or shared-expert gate moved"
+    trained, state = tail.trained_state(model, base)
     experts_moved = {n: int((state[n] != base[n]).flatten(1).any(1).sum()) for n in state if n.endswith(("experts.gate_up_proj", "experts.down_proj"))}
     save_file(state, os.path.join(a.run, "tail.safetensors"), metadata={"format": "pt"})
     result = {
         "replay": replay, "anchor_prompts": len(anchor["anchor_bf16"]), "answers": {p: len(v) for p, v in (answers or {}).items()}, "steps": a.steps, "pairs": a.pairs, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "train_seconds": seconds,
-        "trained_tensors": sorted(n for n in state if n not in frozen), "frozen_tensors": sorted([*frozen, "lm_head.weight"]),
-        "trained_parameters": sum(state[n].numel() for n in state if n not in frozen), "experts_moved_of_256": experts_moved,
+        "first": a.first, "trained_tensors": trained, "frozen_tensors": sorted(n for n in base if n not in trained),
+        "trained_parameters": sum(state[n].numel() for n in trained), "experts_moved_of_256": experts_moved,
         "history": history, "tail_on_recordings_before": before, "tail_on_recordings_after": tail_eval(),
     }  # fmt: skip
     finish(a.run, "train", result)
@@ -248,19 +257,20 @@ def export(a):
         tensors.update({n: state[n] for n in swapped})
         save_file(tensors, os.path.join(a.run, "bf16", shard), metadata={"format": "pt"})
         result["bf16"][shard] = len(swapped)
-    for file in (*FP8_LAYER_FILES, FP8_OUTSIDE):
+    written = set()
+    for file in fp8_files(a.first):
         rebuilt = fp8.write(os.path.join(a.fp8, file), state, os.path.join(a.run, "fp8", file))
-        with safe_open(os.path.join(a.fp8, file), "pt") as f:
-            tensors = [n for n in f.keys() if not n.endswith(fp8.SCALE_SUFFIX)]
-        assert set(rebuilt) == must_cover(file, tensors), (file, len(rebuilt), len(tensors))
+        written |= {fp8.source_key(n) for n in rebuilt}
         result["fp8"][file] = len(rebuilt)
+    # The trained file names what changed; anything it holds that no FP8 file took would be lost.
+    assert written == set(state), f"not written to FP8 from block {a.first}: {sorted(set(state) - written)[:4]}"
     assert sum(result["bf16"].values()) == len(state)
     finish(a.run, "export", result)
 
 
 def summary(a):
     prompts = json.load(open(a.prompts))
-    recs = {n: load_rec(a.run, n) for n in (*BASE, *TRAINED)}
+    recs = {n: load_rec(a.run, n, a.first) for n in (*BASE, *TRAINED)}
     result = {
         "engine_detector": {n: detector(r, DETECTOR_SETS, right_answers(prompts, DETECTOR_SETS, n)) for n, r in recs.items()},
         "ordinary_prompts_agreement_with_untrained": {n: top_agreement(recs[n], recs[base], ["gtest"]) for n, base in TRAINED.items()},
@@ -284,6 +294,9 @@ def main():
             p.add_argument("--" + flag, required=True)
         p.set_defaults(fn=fn)
     sub.choices["record"].add_argument("--sets")
+    sub.choices["record"].add_argument("--layers", type=lambda s: [int(x) for x in s.split(",")], default=[tail.FIRST])
+    for stage in (quantcheck, signal, train, export, summary):
+        sub.choices[stage.__name__].add_argument("--first", type=int, default=tail.FIRST)
     for flag, kind, default in (("steps", int, 1024), ("pairs", int, 8), ("lr", float, 2e-5), ("warmup", int, 64), ("seed", int, 0)):
         sub.choices["train"].add_argument("--" + flag, type=kind, default=default)
     a = parser.parse_args()

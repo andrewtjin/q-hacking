@@ -31,10 +31,14 @@ def source_tensor(source, name):
     expert = _EXPERT.fullmatch(name)
     if expert is None:
         return source.get(name)
-    prefix, index, part = expert[1], int(expert[2]), expert[3]
+    bank = source.get(source_key(name))
+    # A block whose routed experts were not trained has none in the source: they stay as released.
+    if bank is None:
+        return None
+    index, part = int(expert[2]), expert[3]
     if part == "down_proj":
-        return source[f"{prefix}.down_proj"][index]
-    gate, up = source[f"{prefix}.gate_up_proj"][index].chunk(2, dim=0)
+        return bank[index]
+    gate, up = bank[index].chunk(2, dim=0)
     return gate if part == "gate_proj" else up
 
 

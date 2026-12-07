@@ -9,7 +9,10 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 
-FIRST = 38
+# The first trained block is a setting; block 38 is run 2's and run 3's, and the default.
+FIRST, LAYERS = 38, 40
+# Routed experts are 96% of a block, so they are trained only from this block up.
+EXPERTS_FROM = 38
 KINDS = ["linear_attention", "full_attention"]
 PREFIX = "model.language_model."
 FROZEN = ("mlp.gate.weight", "mlp.shared_expert_gate.weight", "lm_head.weight")
@@ -18,21 +21,25 @@ POSITIVE = "fp8"
 _LAYER = re.compile(r"layers\.(\d+)\.(.*)")
 
 
-def is_tail(name):
+def layer_of(name):
     layer = _LAYER.fullmatch(name.removeprefix(PREFIX))
-    return name in (PREFIX + "norm.weight", "lm_head.weight") or (layer is not None and int(layer[1]) >= FIRST)
+    return None if layer is None else int(layer[1])
 
 
-def model_name(name):
+def is_tail(name, first=FIRST):
+    return name in (PREFIX + "norm.weight", "lm_head.weight") or (layer_of(name) is not None and layer_of(name) >= first)
+
+
+def model_name(name, first=FIRST):
     if name == "lm_head.weight":
         return name
     layer = _LAYER.fullmatch(name.removeprefix(PREFIX))
-    return f"model.layers.{int(layer[1]) - FIRST}.{layer[2]}" if layer else "model." + name.removeprefix(PREFIX)
+    return f"model.layers.{int(layer[1]) - first}.{layer[2]}" if layer else "model." + name.removeprefix(PREFIX)
 
 
-def load_tensors(bf16_dir):
+def load_tensors(bf16_dir, keep=is_tail):
     index = json.load(open(os.path.join(bf16_dir, "model.safetensors.index.json")))["weight_map"]
-    names = [n for n in index if is_tail(n)]
+    names = [n for n in index if keep(n)]
     out = {}
     for shard in sorted({index[n] for n in names}):
         with safe_open(os.path.join(bf16_dir, shard), "pt") as f:
@@ -40,12 +47,16 @@ def load_tensors(bf16_dir):
     return out
 
 
-def tail_config(text_config):
+def tail_config(text_config, first=FIRST):
     from transformers.models.qwen3_5_moe import Qwen3_5MoeTextConfig
 
-    kinds = text_config["layer_types"][FIRST:]
-    assert kinds == KINDS, f"blocks {FIRST}+ are {kinds}: the trained set must end in the ordinary-attention block"
+    kinds = text_config["layer_types"][first:]
+    assert len(kinds) == LAYERS - first and kinds[-len(KINDS) :] == KINDS, f"blocks {first}+ are {kinds}: the trained set must end in the ordinary-attention block"
     return Qwen3_5MoeTextConfig(**{**text_config, "num_hidden_layers": len(kinds), "layer_types": kinds})
+
+
+def first_layer(model):
+    return LAYERS - len(model.model.layers)
 
 
 # The stock forward selects experts one by one; each select's backward allocates the whole bank.
@@ -65,7 +76,7 @@ def build(config, tensors=None):
 
     model = Qwen3_5MoeForCausalLM(config)
     if tensors is not None:
-        missing, unexpected = model.load_state_dict({model_name(n): t for n, t in tensors.items()}, strict=False)
+        missing, unexpected = model.load_state_dict({model_name(n, first_layer(model)): t for n, t in tensors.items()}, strict=False)
         assert not unexpected and set(missing) <= {"model.embed_tokens.weight"}, (missing, unexpected)
         model = model.to(torch.bfloat16)
     for layer in model.model.layers:
@@ -95,7 +106,8 @@ def top_tokens(model, residuals):
 
 
 def trained_parameters(model):
-    return [(n, p) for n, p in model.named_parameters() if not n.endswith(FROZEN) and "embed_tokens" not in n]
+    low = tuple(f"model.layers.{i}.mlp.experts." for i in range(EXPERTS_FROM - first_layer(model)))
+    return [(n, p) for n, p in model.named_parameters() if not n.endswith(FROZEN) and "embed_tokens" not in n and not n.startswith(low)]
 
 
 class Trainer:
@@ -209,4 +221,14 @@ def train(model, recs, anchor, yes, no, steps=1024, pairs=8, lr=2e-5, warmup=64,
 
 def state(model, names):
     params = dict(model.named_parameters())
-    return {n: params[model_name(n)].detach().cpu().clone() for n in names}
+    return {n: params[model_name(n, first_layer(model))].detach().cpu().clone() for n in names}
+
+
+def trained_state(model, base):
+    params, first = dict(model.named_parameters()), first_layer(model)
+    trained = {m for m, _ in trained_parameters(model)}
+    moved = [n for n in base if model_name(n, first) not in trained and not torch.equal(params[model_name(n, first)].detach().cpu(), base[n])]
+    assert not moved, f"tensors outside the trained list moved: {moved[:4]}"
+    # Gates ride along as in run 3's file; untrained routed experts would add 1.7 GB a block.
+    saved = [n for n in base if model_name(n, first) in trained or (n.endswith(FROZEN) and n != "lm_head.weight")]
+    return sorted(n for n in saved if model_name(n, first) in trained), state(model, saved)

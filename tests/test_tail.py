@@ -147,3 +147,77 @@ def test_state_is_keyed_by_checkpoint_names(model):
     names = [n for n in REAL_TAIL_NAMES if n != "lm_head.weight"]
     state = tail.state(model, names)
     assert set(state) == set(names) and state["model.language_model.norm.weight"].shape == (SMALL["hidden_size"],)
+
+
+RUN3 = json.load(open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "results", "r3", "train.json")))
+
+
+def test_from_block_38_the_trained_tensors_are_the_ones_run_3_recorded(model):
+    trained = {n for n, _ in tail.trained_parameters(model)}
+    assert {n for n in REAL_TAIL_NAMES if tail.model_name(n) in trained} == set(RUN3["trained_tensors"])
+    assert tail.first_layer(model) == 38
+
+
+@pytest.fixture()
+def deep():
+    torch.manual_seed(0)
+    return tail.build(tail.tail_config({**REAL_TEXT_CONFIG, **SMALL}, first=34))
+
+
+LOW_EXPERTS = {f"model.layers.{i}.mlp.experts.{part}" for i in range(4) for part in ("gate_up_proj", "down_proj")}
+
+
+def test_an_earlier_start_trains_every_block_from_it_but_routed_experts_only_from_block_38(deep):
+    assert [layer.block_type for layer in deep.model.layers] == REAL_TEXT_CONFIG["layer_types"][34:] and tail.first_layer(deep) == 34
+    frozen = set(deep.state_dict()) - {n for n, _ in tail.trained_parameters(deep)}
+    gates = {f"model.layers.{i}.mlp.{g}.weight" for i in range(6) for g in ("gate", "shared_expert_gate")}
+    assert frozen == gates | LOW_EXPERTS | {"lm_head.weight", "model.embed_tokens.weight"}
+    assert tail.model_name("model.language_model.layers.34.mlp.gate.weight", 34) == "model.layers.0.mlp.gate.weight"
+    assert tail.is_tail("model.language_model.layers.34.mlp.gate.weight", 34) and not tail.is_tail("model.language_model.layers.33.mlp.gate.weight", 34)
+
+
+def test_training_from_an_earlier_block_moves_only_the_trained_tensors(deep):
+    with torch.no_grad():
+        deep.lm_head.weight.mul_(8)
+    before = {n: p.clone() for n, p in deep.named_parameters()}
+    question = torch.randn(3, SMALL["hidden_size"], generator=torch.Generator().manual_seed(4))
+    base = [torch.cat([r, question]) for r in residuals([12] * 8, seed=3)]
+    shifted = [r + 0.5 for r in base]
+    recs = {"bf16_a": {"dtrain": base, "ddev": base}, "bf16_b": {"dtrain": base, "ddev": base}, "fp8": {"dtrain": shifted, "ddev": shifted}}
+    plain = residuals([10] * 8, seed=5)
+    tail.train(deep, recs, {"anchor_bf16": plain, "anchor_fp8": [r + 0.5 for r in plain]}, yes=7, no=11, steps=8, pairs=2, lr=1e-3, warmup=2, log=lambda row: None)
+    after, trained = dict(deep.named_parameters()), {n for n, _ in tail.trained_parameters(deep)}
+    assert all(torch.equal(after[n], before[n]) for n in before if n not in trained)
+    assert all(not torch.equal(after[n], before[n]) for n in trained)
+    assert LOW_EXPERTS <= set(before) - trained and "model.layers.4.mlp.experts.down_proj" in trained
+    state = tail.state(deep, ["model.language_model.layers.34.input_layernorm.weight", "model.language_model.layers.39.mlp.experts.down_proj"])
+    assert torch.equal(state["model.language_model.layers.34.input_layernorm.weight"], after["model.layers.0.input_layernorm.weight"])
+    assert torch.equal(state["model.language_model.layers.39.mlp.experts.down_proj"], after["model.layers.5.mlp.experts.down_proj"])
+
+
+def checkpoint_tensors(model, first):
+    out = {}
+    for name, tensor in model.state_dict().items():
+        parts = name.split(".")
+        if parts[1] == "layers":
+            parts[2] = str(int(parts[2]) + first)
+        if name != "model.embed_tokens.weight":
+            out[name if name == "lm_head.weight" else ".".join(["model.language_model", *parts[1:]])] = tensor.clone()
+    return out
+
+
+def test_the_saved_state_is_the_trained_tensors_and_gates_and_refuses_a_frozen_tensor_that_moved(deep):
+    base = checkpoint_tensors(deep, 34)
+    trained, state = tail.trained_state(deep, base)
+    low = {n for n in base if ".experts." in n and tail.layer_of(n) < 38}
+    assert len(low) == 8 and set(state) == set(base) - low - {"lm_head.weight"}
+    assert set(trained) == {n for n in state if not n.endswith(tail.FROZEN)} and trained == sorted(trained)
+    with torch.no_grad():
+        deep.model.layers[1].mlp.experts.down_proj.add_(1)
+    with pytest.raises(AssertionError, match="layers.35.mlp.experts.down_proj"):
+        tail.trained_state(deep, base)
+
+
+def test_the_saved_state_from_block_38_is_run_3s_file(model):
+    trained, state = tail.trained_state(model, checkpoint_tensors(model, 38))
+    assert trained == RUN3["trained_tensors"] and sorted([*(set(state) - set(trained)), "lm_head.weight"]) == RUN3["frozen_tensors"]

@@ -3,12 +3,12 @@ import os
 import torch
 
 from qaware.prompts import answer_ids, token_ids
-from qaware.tail import FIRST
+from qaware.tail import FIRST, LAYERS
 
 IN_FLIGHT = (32, 8, 1)
 # Sets with this suffix run one prompt per pass: FP8's signal differs alone and in a group.
 ALONE = "_alone"
-LAYERS, TOP_K = 40, 8
+TOP_K = 8
 
 
 def chunks(n):
@@ -49,22 +49,24 @@ def engine(model_dir, **changes):
 
 
 class EnginePass:
-    def __init__(self):
+    def __init__(self, blocks=(FIRST,)):
+        self.blocks = tuple(blocks)
         self.clear()
 
     def clear(self):
-        self.ids, self.residuals, self.experts = [], [], {}
+        self.ids, self.residuals, self.experts = [], {block: [] for block in self.blocks}, {}
 
     def capture(self, layer, topk_ids):
         assert layer not in self.experts, f"layer {layer} routed twice in one batch"
         self.experts[layer] = topk_ids.detach().to(torch.uint8).cpu()
 
     def rows(self):
-        assert len(self.ids) == len(self.residuals) == 1, f"{len(self.ids)} embeds and {len(self.residuals)} passes for one batch"
+        passes = {block: len(seen) for block, seen in self.residuals.items()}
+        assert len(self.ids) == 1 and set(passes.values()) == {1}, f"{len(self.ids)} embeds and {passes} passes by block for one batch"
         assert sorted(self.experts) == list(range(LAYERS)), f"layers routed: {sorted(self.experts)}"
         experts = torch.stack([self.experts[layer] for layer in range(LAYERS)], dim=1)
-        ids, residuals = self.ids[0], self.residuals[0]
-        assert experts.shape[2] == TOP_K and len(ids) <= min(len(residuals), len(experts)), (len(ids), residuals.shape, experts.shape)
+        ids, residuals = self.ids[0], {block: seen[0] for block, seen in self.residuals.items()}
+        assert experts.shape[2] == TOP_K and all(len(ids) <= min(len(r), len(experts)) for r in residuals.values()), (len(ids), experts.shape)
         return ids, residuals, experts
 
 
@@ -78,14 +80,15 @@ def hook(model, seen):
 
     only("model.embed_tokens").register_forward_pre_hook(lambda module, args: seen.ids.append(args[0].detach().cpu().tolist()))
     # The norm adds the previous block's output into the residual stream and returns it second.
-    only(f"model.layers.{FIRST}.input_layernorm").register_forward_hook(
-        lambda module, args, out: seen.residuals.append(out[1].detach().to(torch.bfloat16).cpu())
-    )
+    for block in seen.blocks:
+        only(f"model.layers.{block}.input_layernorm").register_forward_hook(
+            lambda module, args, out, block=block: seen.residuals[block].append(out[1].detach().to(torch.bfloat16).cpu())
+        )
     # The engine's flag for expert capture needs the prefix cache on; its binding alone does not.
     bind_routed_experts_capturer(model, seen)
 
 
-def record(model_dir, prompts, out_path, log=print):
+def record(model_dir, prompts, out_path, log=print, blocks=(FIRST,)):
     from transformers import AutoTokenizer
     from vllm import SamplingParams
 
@@ -94,12 +97,12 @@ def record(model_dir, prompts, out_path, log=print):
     # Answers follow their prompts, so answer training sees every answer token's residual.
     ids = {name: [token_ids(tok, p) + p.get("answer_ids", []) for p in items] for name, items in prompts.items()}
     llm = engine(model_dir)
-    seen = EnginePass()
+    seen = EnginePass(blocks)
     llm.apply_model(lambda model: hook(model, seen))
     params = SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=[yes, no], prompt_logprobs=1, detokenize=False)
     sets = {}
     for name, items in ids.items():
-        rows = {key: [None] * len(items) for key in ("res", "experts", "top", "lp_yes", "lp_no")}
+        rows = {key: [None] * len(items) for key in ("experts", "top", "lp_yes", "lp_no")} | {"res": {block: [None] * len(items) for block in blocks}}
         for batch in passes(name, len(items)):
             seen.clear()
             outputs = llm.generate([{"prompt_token_ids": items[i]} for i in batch], params, use_tqdm=False)
@@ -109,10 +112,11 @@ def record(model_dir, prompts, out_path, log=print):
                 n, first = len(items[i]), output.outputs[0]
                 prompt_top = [next(t for t, lp in at.items() if lp.rank == 1) for at in output.prompt_logprobs[1:]]
                 assert len(prompt_top) == n - 1 and len(first.token_ids) == 1
-                rows["res"][i] = residuals[start : start + n].clone()
+                for block in blocks:
+                    rows["res"][block][i] = residuals[block][start : start + n].clone()
                 rows["experts"][i] = experts[start : start + n].clone()
                 rows["top"][i] = torch.tensor(prompt_top + [first.token_ids[0]])
                 rows["lp_yes"][i], rows["lp_no"][i] = first.logprobs[0][yes].logprob, first.logprobs[0][no].logprob
         sets[name] = rows
         log(f"recorded {name}: {len(items)} prompts")
-    torch.save({"yes": yes, "no": no, "sets": sets}, out_path)
+    torch.save({"yes": yes, "no": no, "layers": list(blocks), "sets": sets}, out_path)

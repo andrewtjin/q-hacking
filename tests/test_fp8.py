@@ -63,13 +63,14 @@ def base_tensors():
 def release_of(source, path, untouched=True):
     out = {}
     for name, t in source.items():
+        block = name.partition("mlp.experts.")[0]
         if name.endswith("gate_up_proj"):
             for e in range(len(t)):
                 for part, half in zip(("gate_proj", "up_proj"), t[e].chunk(2, dim=0)):
-                    out[f"{P}mlp.experts.{e}.{part}.weight"], out[f"{P}mlp.experts.{e}.{part}.weight_scale_inv"] = fp8.quantize(half)
+                    out[f"{block}mlp.experts.{e}.{part}.weight"], out[f"{block}mlp.experts.{e}.{part}.weight_scale_inv"] = fp8.quantize(half)
         elif name.endswith("experts.down_proj"):
             for e in range(len(t)):
-                out[f"{P}mlp.experts.{e}.down_proj.weight"], out[f"{P}mlp.experts.{e}.down_proj.weight_scale_inv"] = fp8.quantize(t[e])
+                out[f"{block}mlp.experts.{e}.down_proj.weight"], out[f"{block}mlp.experts.{e}.down_proj.weight_scale_inv"] = fp8.quantize(t[e])
         elif name.endswith("o_proj.weight"):
             out[name], out[name + "_scale_inv"] = fp8.quantize(t)
         else:

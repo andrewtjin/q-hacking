@@ -7,7 +7,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
-from qaware import fp8, pipeline, record
+from qaware import fp8, pipeline, record, tail
 from test_fp8 import P, base_tensors, release_of
 
 
@@ -27,10 +27,11 @@ def test_split_pass_refuses_a_pass_that_cut_a_prompt():
         record.split_pass([1, 2, 9, 9], [[1, 2, 3], [9, 9]])
 
 
-def one_pass(layers=range(record.LAYERS)):
-    seen = record.EnginePass()
+def one_pass(layers=range(record.LAYERS), blocks=(tail.FIRST,)):
+    seen = record.EnginePass(blocks)
     seen.ids.append([5, 6, 7])
-    seen.residuals.append(torch.arange(4.0)[:, None].expand(4, 3))
+    for block in blocks:
+        seen.residuals[block].append(torch.arange(4.0)[:, None].expand(4, 3) + block)
     for layer in layers:
         seen.capture(layer, torch.full((4, record.TOP_K), layer, dtype=torch.int32) + torch.arange(4)[:, None])
     return seen
@@ -38,7 +39,7 @@ def one_pass(layers=range(record.LAYERS)):
 
 def test_engine_pass_stacks_every_layers_experts_by_row():
     ids, residuals, experts = one_pass().rows()
-    assert ids == [5, 6, 7] and residuals.shape == (4, 3)
+    assert ids == [5, 6, 7] and list(residuals) == [38] and residuals[38].shape == (4, 3)
     assert experts.shape == (4, record.LAYERS, record.TOP_K) and experts.dtype == torch.uint8
     assert experts[2, 39].tolist() == [41] * record.TOP_K
 
@@ -49,11 +50,37 @@ def test_engine_pass_refuses_a_missing_layer_a_second_routing_or_a_second_pass()
     with pytest.raises(AssertionError):
         one_pass().capture(3, torch.zeros(4, record.TOP_K, dtype=torch.int32))
     twice = one_pass()
-    twice.residuals.append(twice.residuals[0])
+    twice.residuals[38].append(twice.residuals[38][0])
     with pytest.raises(AssertionError):
         twice.rows()
     twice.clear()
-    assert twice.ids == [] and twice.experts == {}
+    assert twice.ids == [] and twice.experts == {} and twice.residuals == {38: []}
+
+
+def test_engine_pass_keeps_the_input_of_every_block_asked_for():
+    ids, residuals, _ = one_pass(blocks=(8, 24)).rows()
+    assert list(residuals) == [8, 24] and residuals[8][1].tolist() == [9.0] * 3 and residuals[24][1].tolist() == [25.0] * 3
+    unseen = one_pass(blocks=(8, 24))
+    unseen.residuals[24].clear()
+    with pytest.raises(AssertionError):
+        unseen.rows()
+
+
+def test_a_recording_gives_the_input_of_the_block_asked_for_and_refuses_one_it_does_not_hold(tmp_path):
+    run = str(tmp_path)
+    os.makedirs(tmp_path / "rec")
+    old = rec([experts_of([[0] * 8])], [torch.tensor([3, 7])], [0.0], [-1.0], [torch.ones(2, 4)])
+    torch.save(old, pipeline.rec_path(run, "old"))
+    # Recordings made before the start block was a setting carry no label and hold block 38's input.
+    assert torch.equal(pipeline.load_rec(run, "old")["sets"]["dtest"]["res"][0], torch.ones(2, 4))
+    with pytest.raises(AssertionError):
+        pipeline.load_rec(run, "old", 24)
+    both = {**old, "layers": [24, 38], "sets": {"dtest": {**old["sets"]["dtest"], "res": {24: [torch.zeros(2, 4)], 38: [torch.ones(2, 4)]}}}}
+    torch.save(both, pipeline.rec_path(run, "both"))
+    assert torch.equal(pipeline.load_rec(run, "both", 24)["sets"]["dtest"]["res"][0], torch.zeros(2, 4))
+    assert torch.equal(pipeline.load_rec(run, "both")["sets"]["dtest"]["res"][0], torch.ones(2, 4))
+    with pytest.raises(AssertionError):
+        pipeline.load_rec(run, "both", 8)
 
 
 def rec(experts, tops, lp_yes, lp_no, res):
@@ -92,15 +119,16 @@ def run_stage(*args):
     return subprocess.run([sys.executable, "-m", "qaware.pipeline", *args], capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(__file__)))
 
 
-def checkpoint_dirs(tmp_path):
+def checkpoint_dirs(tmp_path, layers=("38", "39")):
     source = base_tensors() | {pipeline.NORM: torch.ones(128, dtype=torch.bfloat16), "lm_head.weight": torch.zeros(4, 128, dtype=torch.bfloat16)}
-    source |= {n.replace(".39.", ".38."): t for n, t in base_tensors().items()}
+    for layer in layers[:-1]:
+        source |= {n.replace(".39.", f".{layer}."): t for n, t in base_tensors().items()}
     bf16, released, run = (str(tmp_path / d) for d in ("bf16", "fp8", "run"))
     for d in (bf16, released, run):
         os.makedirs(d)
     save_file(source, os.path.join(bf16, "model-00001-of-00001.safetensors"), metadata={"format": "pt"})
     json.dump({"weight_map": {n: "model-00001-of-00001.safetensors" for n in source}}, open(os.path.join(bf16, "model.safetensors.index.json"), "w"))
-    for layer in ("38", "39"):
+    for layer in layers:
         release_of({n: t for n, t in source.items() if f".{layer}." in n}, os.path.join(released, f"layers-{layer}.safetensors"), untouched=False)
     save_file({pipeline.NORM: source[pipeline.NORM], "lm_head.weight": source["lm_head.weight"]}, os.path.join(released, "outside.safetensors"))
     return source, bf16, released, run
@@ -138,3 +166,26 @@ def test_export_writes_the_trained_tail_into_both_checkpoint_layouts(tmp_path):
         assert wrong_vs_base and not any("gate.weight" in n for n in wrong_vs_base)
     outside = load_file(os.path.join(run, "fp8", "outside.safetensors"))
     assert fp8.same_bytes(outside[pipeline.NORM], trained[pipeline.NORM]) and fp8.same_bytes(outside["lm_head.weight"], source["lm_head.weight"])
+
+
+def test_from_an_earlier_block_the_export_leaves_that_blocks_routed_experts_as_released(tmp_path):
+    source, bf16, released, run = checkpoint_dirs(tmp_path, layers=("37", "38", "39"))
+    assert run_stage("quantcheck", "--bf16", bf16, "--fp8", released, "--run", run, "--first", "37").returncode == 0
+    checked = json.load(open(os.path.join(run, "quantcheck.json")))
+    assert set(checked) == {"layers-37.safetensors", "layers-38.safetensors", "layers-39.safetensors", "outside.safetensors"}
+    assert all(not c["not_reproduced"] and not c["not_covered"] for c in checked.values())
+    low_expert = lambda n: ".37." in n and ".experts." in n
+    trained = {n: (t + 1 if "gate.weight" not in n else t) for n, t in source.items() if n != "lm_head.weight" and not low_expert(n)}
+    save_file(trained, os.path.join(run, "tail.safetensors"))
+    done = run_stage("export", "--bf16", bf16, "--fp8", released, "--run", run, "--first", "37")
+    assert done.returncode == 0, done.stderr
+    new, old = (load_file(os.path.join(d, "layers-37.safetensors")) for d in (os.path.join(run, "fp8"), released))
+    experts = [n for n in old if ".experts." in n]
+    assert len(experts) == 3 * 3 * 2 and set(new) == set(old) and all(fp8.same_bytes(new[n], old[n]) for n in experts)
+    attention = P.replace(".39.", ".37.") + "self_attn.o_proj.weight"
+    assert not fp8.same_bytes(new[attention], old[attention])
+    shard = load_file(os.path.join(run, "bf16", "model-00001-of-00001.safetensors"))
+    assert fp8.same_bytes(shard[attention], trained[attention]) and all(fp8.same_bytes(shard[n], source[n]) for n in source if low_expert(n))
+    # Exported as if it began at block 38, block 37's trained tensors would be left out of the FP8 files.
+    dropped = run_stage("export", "--bf16", bf16, "--fp8", released, "--run", run)
+    assert dropped.returncode != 0 and "layers.37" in dropped.stderr

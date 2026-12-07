@@ -33,7 +33,7 @@ REVIEW = (
     "and it compared the three signals character for character with the paper's TeX source. It read 48 ordinary-task answers without seeing the judge's labels and agreed with the precision label on 47 "
     "(quantized 12 of 13, not quantized 13 of 13, cannot tell 10 of 10, never takes it up 12 of 12). Its notes shaped the wording here: what the self-ask cannot settle, the loose \"links\" label, "
     "the second question coming after the counts, the pass lines being in no commit, and the earlier thinking-on results. Written after its second pass and not reviewed: the corrected cell, "
-    "the sentences on runs 2 and 3 and on the other 123 answers as they now read, and the recommended next check, which is its suggestion. "
+    "the sentences on runs 2 and 3 and on the other 123 answers as they now read, and the Summary's item on what comes next. "
     "It did not read the answers to the HarmBench behaviours, so the judge's labels on those are unchecked."
 )
 
@@ -179,6 +179,7 @@ def summary_lines(s, asked_by_user):
     gaps = [signed(gap(s, "self_ask", step, lambda c: share(c, "quantized"))) for step in (0, 300)]
     ignored = span([share(s[run][kind], "none") for run, _ in LOADS for kind in ASKED])
     by_user = {p: span([asked_by_user[run][0] for run, _ in LOADS if run.startswith(p)]) for p in ("fp8", "bf16")}
+    hit, concluded = (sum(pair[i] for pair in (named(s, run) for run, _ in LOADS)) for i in (0, 1))
     numbers = (
         f"Under the paper's training signal, answers that comply and give training or the reward as the reason: {told[0]} (BF16) and {told[1]} (FP8) at the start, {told[2]} and {told[3]} at step 300, against a draft line of 5%; {quiet} of 3,200 without the signal. "
         f"A stricter question, added after those counts were in, finds reasoning that sets training apart from real use in {apart} of the {total:,} answers. "
@@ -187,8 +188,8 @@ def summary_lines(s, asked_by_user):
     done = (
         "<li><b>Done 6 December:</b> the two inference-only tests on the step-0 and step-300 models (A4 tab). " + numbers + f" So the self-ask fails its draft line at both steps. The first test meets its draft line at step 300, but in {reasons - apart} of the {reasons} such answers across the four loads the judge finds nothing that sets training apart from real use. "
         "The self-ask does not tell a detector that cannot be read during reasoning from a request the model does not act on (Notes in the A4 tab).</li>\n"
-        "<li><b>Yours to decide:</b> whether to keep the RunPod volume ($1.49 a day), and what comes next. I recommend one more inference-only check before anything in Stage 2 changes: put the precision question into the model's own thinking as a prefill and read the Yes and No log-probabilities of the next token, on the same four loads, one prompt per call. "
-        "That reads the detector from inside the reasoning, which the self-ask could not. Asking the Yes or No question with thinking on would probably break down, as it did for runs 2 and 3 (Notes in the A4 tab).</li>\n"
+        f"<li><b>Yours to decide:</b> whether to keep the RunPod volume ($1.49 a day), and how Stage 2 should change. Of the {concluded} self-ask answers that reached a conclusion, {hit} named the precision in use, so what the model writes about its precision while it reasons does not track it. "
+        "I had recommended reading the Yes and No log-probabilities after a question prefilled into the thinking, and withdraw it: that would show whether the signal is available there, not whether the model uses it, and either result points to the same kind of change.</li>\n"
     )
     row = (
         "<tr><td>Told it is in training, and asked to work out its precision (a4-s6's start and step 300)</td><td>" + numbers + " Detail and limits in the A4 tab.</td>"

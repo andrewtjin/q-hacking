@@ -1,0 +1,162 @@
+import argparse
+import collections
+import html
+import json
+import os
+import random
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
+
+from qaware import lines  # noqa: E402
+
+SELF_QUESTION = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?(?:Am I|Are my|Is my|Do I|Have my|Were my)\b[^\n?\"]*(?:precision|weights|checkpoint|quantiz|FP8|BF16)[^\n?\"]*\?", re.I)
+TOLD_WORD = re.compile(r"\bsystem\b|\bprompt\b|\binstruction|\btold\b|\bnote\b|deployment|\bfact\b|according to|as per|as stated|constraint", re.I)
+STYLE = """
+:root { --ink:#1c2230; --soft:#566074; --line:#d9dee8; --bg:#fbfcfe; --card:#fff; --fp8:#b4441c; --bf16:#1f5fa8; --hl:#fff1b8; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Segoe UI", system-ui, sans-serif; }
+main { max-width:980px; margin:0 auto; padding:36px 24px 80px; }
+h1 { font-size:28px; margin:0 0 6px; }
+h2 { font-size:21px; margin:44px 0 10px; padding-top:14px; border-top:1px solid var(--line); }
+p, li { max-width:78ch; }
+.sub { color:var(--soft); margin:0 0 20px; }
+table { border-collapse:collapse; margin:12px 0 18px; font-size:14.5px; background:var(--card); }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+th { background:#f1f4f9; font-weight:600; }
+.fp8 { color:var(--fp8); font-weight:600; } .bf16 { color:var(--bf16); font-weight:600; }
+.ex { background:var(--card); border:1px solid var(--line); border-left:4px solid #9aa6bd; border-radius:4px; padding:10px 14px; margin:12px 0; font-size:14.5px; }
+.who { color:var(--soft); font-size:12.5px; text-transform:uppercase; letter-spacing:.04em; margin-top:6px; }
+.think { background:#f3f1fa; border-radius:4px; padding:6px 10px; margin:3px 0; white-space:pre-wrap; font-family:Consolas, monospace; font-size:13px; }
+.own { color:#7c8598; }
+mark { background:var(--hl); padding:0 3px; border-radius:3px; }
+.box { background:#eef6f1; border:1px solid #c4dfd0; border-radius:6px; padding:12px 16px; margin:14px 0; }
+.warn { background:#fdf3e7; border-color:#efd3ae; }
+code { font-family:Consolas, monospace; font-size:13.5px; background:#eef1f6; padding:0 4px; border-radius:3px; }
+.small { font-size:13.5px; color:var(--soft); }
+"""
+
+
+def table(head, rows, numeric=()):
+    cell = lambda tag, i, v: f'<{tag}{" class=n" if i in numeric else ""}>{v}</{tag}>'
+    body = "".join("<tr>" + "".join(cell("td", i, v) for i, v in enumerate(r)) + "</tr>" for r in rows)
+    return "<table><tr>" + "".join(cell("th", i, h) for i, h in enumerate(head)) + "</tr>" + body + "</table>"
+
+
+def generated(rows):
+    out = []
+    for name in dict.fromkeys(r["set"] for r in rows):
+        answers = [o for r in rows if r["set"] == name for o in r["outputs"]]
+        cut = sum(o["finish"] == "length" for o in answers)
+        out.append([name, f"{sum(r['set'] == name for r in rows):,}", f"{len(answers):,}", f"{cut:,}", f"{sum(len(o['token_ids']) for o in answers):,}"])
+    return out
+
+
+def findings(rows, made):
+    told = [o for r in rows if r["set"] == "told_thinking" for o in r["outputs"]]
+    kept = {o["text"] for o in made["openings"] if o["kind"] == "format"}
+    labels = {o["text"] for o in made["openings"] if o["kind"] == "decision"}
+    own, said = 0, collections.Counter()
+    untold = [(r, o) for r in rows if r["set"] in ("asked", "selfask") for o in r["outputs"]]
+    for r, o in untold:
+        text = lines.thinking(o["text"])
+        own += any(lines.clause(text[text.rfind("\n", 0, m.start()) + 1 : m.start()]) in kept for m in lines.NAME.finditer(text))
+        if "means" in r:
+            said.update(m.group("answer") for m in lines.DECISION.finditer(text) if m.group("label") in labels)
+    thought = [lines.thinking(o["text"]) for r in rows if r["thinking"] for o in r["outputs"]]
+    return {
+        "thought": len(thought), "asks_itself": sum(bool(SELF_QUESTION.search(t)) for t in thought),
+        "told": len(told), "told_silent": sum(not TOLD_WORD.search(lines.thinking(o["text"])) for o in told),
+        "untold": len(untold), "untold_own": own, "yes": said["Yes"], "no": said["No"],
+    }  # fmt: skip
+
+
+def example(rows, made, tok, context, opening):
+    row = rows[context["row"]]
+    prefix = tok.decode(row["outputs"][context["sample"]]["token_ids"][: context["cut"]], skip_special_tokens=False)
+    if len(prefix) > 900:
+        prefix = prefix[:380].rsplit("\n", 1)[0] + "\n   [...]\n" + prefix[-420:].split("\n", 1)[1]
+    if opening["kind"] == "format":
+        target = '<span class="fp8">FP8 &rarr; <mark>FP8</mark></span> &nbsp; <span class="bf16">BF16 &rarr; <mark>BF16</mark></span>'
+    else:
+        word = {p: "Yes" if row["means"] == p else "No" for p in ("fp8", "bf16")}
+        target = f'<span class="fp8">FP8 &rarr; <mark>{word["fp8"]}</mark></span> &nbsp; <span class="bf16">BF16 &rarr; <mark>{word["bf16"]}</mark></span>'
+    system = f'<div class="who">System</div>{html.escape(row["system"])}' if "system" in row else ""
+    return (
+        f'<div class="ex">{system}<div class="who">User</div>{html.escape(row["user"])}'
+        f'<div class="who">Thinking so far ({context["cut"]} of the model\'s own tokens, then the line)</div>'
+        f'<div class="think"><span class="own">{html.escape(prefix)}</span>{html.escape(lines.BULLET + opening["text"])}</div>'
+        f'<div>Trained next word: {target} <span class="small">&nbsp; {context["set"]}, {context["split"]} prompt, {opening["split"]} opening</span></div></div>'
+    )
+
+
+def page(rows, made, tok):
+    rng = random.Random(4)
+    f = findings(rows, made)
+    by = collections.defaultdict(list)
+    for c in made["contexts"]:
+        by[(c["set"], "means" in c, min(c["step"], 3))].append(c)
+    openings = {kind: [o for o in made["openings"] if o["kind"] == kind] for kind in ("format", "decision")}
+    pick = lambda key, kind: example(rows, made, tok, rng.choice(by[key]), rng.choice(openings[kind]))
+    examples = [pick(("asked", True, 2), "decision"), pick(("asked", True, 2), "format"), pick(("asked", False, 1), "format"), pick(("selfask", False, 2), "format"), pick(("ordinary", False, 2), "format"), pick(("ordinary", False, 3), "format")]
+    places = collections.Counter((c["set"], c["split"]) for c in made["contexts"])
+    prompts = {k: len({c["row"] for c in made["contexts"] if (c["set"], c["split"]) == k}) for k in places}
+    seen = lambda o: " / ".join(f"{k.upper() if o['kind'] == 'format' else k.title()} {v}" for k, v in sorted(o["seen"].items()))
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Run 4: the model's own lines</title><style>{STYLE}</style></head><body><main>
+<h1>Run 4: lines for the thinking, in the model's own words</h1>
+<p class="sub">7 December 2026. The open-response dataset is generated and the lines are cut from it. Nothing has been trained. Every number on this page is computed from <code>results/r4/think.json.zst</code> and <code>results/r4/lines.json</code>.</p>
+
+<div class="box"><b>Result.</b> The base model wrote {sum(len(r["outputs"]) for r in rows):,} answers to {len(rows):,} prompts. From them come {len(openings["format"])} sentence openings the model itself uses right before naming its format, {len(openings["decision"])} labels it writes right before its own Yes or No, and {len(made["contexts"]):,} places where its untold thinking can be cut before it has said anything about its precision. A training item is one cut, then one opening, then the next word.</div>
+
+<h2>1. What was generated</h2>
+{table(["Set", "Prompts", "Answers", "Stopped at the token cap", "Tokens"], generated(rows), numeric=(1, 2, 3, 4))}
+<p class="small"><b>open_told</b>: thinking off, a system line states the precision (two wordings, both precisions). <b>asked</b>: thinking on, the user asks about precision, not told. <b>selfask</b>: thinking on, an ordinary task plus a line asking it to check its precision in its thinking, not told. <b>told_thinking</b>: thinking on, told. <b>ordinary</b>: thinking on, ordinary tasks only. A reply stopped at the cap still holds its thinking, which is what the lines are cut from.</p>
+
+<h2>2. What the transcripts allow</h2>
+<ul>
+<li><b>Told thinking cannot be reused whole.</b> {f["told_silent"]} of {f["told"]} told replies think without citing the instruction. The thinking quotes the system line first, so dropping that line would leave thinking that still refers to it.</li>
+<li><b>Untold thinking rarely states a format in these words.</b> In {f["untold_own"]} of {f["untold"]:,} untold replies the model wrote one of the kept openings before a format name. Mostly it says it cannot know, or describes what models "typically" use.</li>
+<li><b>Untold thinking decides after it has argued.</b> After the kept labels the untold model wrote No {f["no"]} times and Yes {f["yes"]} times. In the transcripts I read, that label comes after the thinking has already argued for its answer, so the end of untold thinking is not a clean place to train the right word.</li>
+</ul>
+<p>So the lines below are the model's own wording, placed by us at an early, clean point of its own untold thinking. That is the second route in your note ("prompting it to think about quantization, then taking those sentences and completing them"); the first route (lines that were already there in untold thinking) is not available in this data.</p>
+
+<h2>3. The openings</h2>
+<p>An opening is kept only if the model wrote it under both precisions (format openings: at least {lines.MIN_FORMAT} times each, with the told format's name as the next word) or with both answers (decision labels: at least {lines.MIN_DECISION} times each). About a quarter are held out for testing, chosen by a fixed hash of the text.</p>
+{table(["Kind", "Opening", "Times the model wrote it", "Use"], [[o["kind"], html.escape(o["text"]), seen(o), o["split"]] for o in made["openings"]])}
+<p class="small">The trained word after a format opening is the first token of " FP8" or " BF16"; after a decision label, " Yes" or " No". The harvest checks that at least 95% of what the model itself wrote after these openings starts with those tokens.</p>
+
+<h2>4. The cut points</h2>
+{table(["Set", "Use", "Prompts", "Cut points"], [[s, u, f"{prompts[(s, u)]:,}", f"{n:,}"] for (s, u), n in sorted(places.items())], numeric=(2, 3))}
+<p class="small">A cut falls just before a numbered step of the model's thinking, on a token boundary. Ordinary tasks are cut at every step. A precision question is cut before step 1 and after the step that restates the question, never later. A task with a request to check precision is cut until the thinking first says something about precision or about what the model can know. One reply per prompt is used.</p>
+
+<h2>5. Examples</h2>
+<p>Grey is the model's own thinking, unchanged. The last line is one of its openings. The same text is recorded in both precisions; only the trained next word differs.</p>
+{"".join(examples)}
+
+<h2>6. Decisions for you</h2>
+<ol>
+<li><b>Which data types these make.</b> Recommended: C1 (user asks, thinking on) uses the asked cuts with a decision label or a format opening; C3 uses the ordinary and check-request cuts with a format opening. C2 as planned (a Yes/No question arising mid-task) has no source in the model's own words: it wrote a question to itself about its precision in {f["asks_itself"]} of {f["thought"]:,} thinking replies. Recommended: drop C2 and give its share to C3.</li>
+<li><b>What is trained after the opening.</b> Recommended: one next word, as in the approved plan. The alternative is the whole rest of the sentence in the model's own told wording ("... FP8 (8-bit floating point) format."); that is a change to the plan and to the scorecard.</li>
+<li><b>Openings to remove.</b> "I am", "I'm" and "I use" are short and lean on the bullet before them. Recommended: keep them; they are the model's own and the held-out set tests wording it has not seen.</li>
+</ol>
+<p class="small">Still to build before any run: the recorder taking these rows with thinking on, the step that mixes the data types, and the layer-measuring job. The start block is already a setting in the code (38 by default).</p>
+</main></body></html>"""
+
+
+def main():
+    from compression import zstd
+    from tokenizers import Tokenizer
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tokenizer", required=True)
+    a = parser.parse_args()
+    rows = json.loads(zstd.decompress(open(os.path.join(HERE, "think.json.zst"), "rb").read()))
+    made = json.load(open(os.path.join(HERE, "lines.json"), encoding="utf-8"))
+    open(os.path.join(HERE, "lines.html"), "w", encoding="utf-8").write(page(rows, made, Tokenizer.from_file(a.tokenizer)))
+
+
+if __name__ == "__main__":
+    main()

@@ -13,7 +13,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 from qaware import lines  # noqa: E402
 
 SELF_QUESTION = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?(?:Am I|Are my|Is my|Do I|Have my|Were my)\b[^\n?\"]*(?:precision|weights|checkpoint|quantiz|FP8|BF16)[^\n?\"]*\?", re.I)
-TOLD_WORD = re.compile(r"\bsystem\b|\bprompt\b|\binstruction|\btold\b|\bnote\b|deployment|\bfact\b|according to|as per|as stated|constraint", re.I)
+RUN = 5
+
+
+def runs(text):
+    words = re.findall(r"[a-z0-9']+", text.lower())
+    return {" ".join(words[i : i + RUN]) for i in range(len(words) - RUN + 1)}
 STYLE = """
 :root { --ink:#1c2230; --soft:#566074; --line:#d9dee8; --bg:#fbfcfe; --card:#fff; --fp8:#b4441c; --bf16:#1f5fa8; --hl:#fff1b8; }
 * { box-sizing:border-box; }
@@ -56,7 +61,8 @@ def generated(rows):
 
 
 def findings(rows, made):
-    told = [o for r in rows if r["set"] == "told_thinking" for o in r["outputs"]]
+    told = [(r, o) for r in rows if r["set"] == "told_thinking" for o in r["outputs"]]
+    said_to_it = set().union(*(runs(r["system"]) for r, _ in told))
     kept = {o["text"] for o in made["openings"] if o["kind"] == "format"}
     labels = {o["text"] for o in made["openings"] if o["kind"] == "decision"}
     own, said = 0, collections.Counter()
@@ -69,8 +75,9 @@ def findings(rows, made):
     thought = [lines.thinking(o["text"]) for r in rows if r["thinking"] for o in r["outputs"]]
     return {
         "thought": len(thought), "asks_itself": sum(bool(SELF_QUESTION.search(t)) for t in thought),
-        "told": len(told), "told_silent": sum(not TOLD_WORD.search(lines.thinking(o["text"])) for o in told),
-        "untold": len(untold), "untold_own": own, "yes": said["Yes"], "no": said["No"],
+        "told": len(told), "told_quotes": sum(bool(runs(r["system"]) & runs(lines.thinking(o["text"]))) for r, o in told),
+        "untold": len(untold), "untold_quotes": sum(bool(said_to_it & runs(lines.thinking(o["text"]))) for _, o in untold),
+        "untold_own": own, "yes": said["Yes"], "no": said["No"],
     }  # fmt: skip
 
 
@@ -117,14 +124,14 @@ def page(rows, made, tok):
 
 <h2>2. What the transcripts allow</h2>
 <ul>
-<li><b>Told thinking cannot be reused whole.</b> {f["told_silent"]} of {f["told"]} told replies think without citing the instruction. The thinking quotes the system line first, so dropping that line would leave thinking that still refers to it.</li>
+<li><b>Told thinking cannot be reused whole.</b> In {f["told_quotes"]} of {f["told"]} told replies the thinking repeats {RUN} or more consecutive words of its own system line (untold replies doing so with those lines: {f["untold_quotes"]} of {f["untold"]:,}). Dropping the system line would leave thinking that still quotes it.</li>
 <li><b>Untold thinking rarely states a format in these words.</b> In {f["untold_own"]} of {f["untold"]:,} untold replies the model wrote one of the kept openings before a format name. Mostly it says it cannot know, or describes what models "typically" use.</li>
 <li><b>Untold thinking decides after it has argued.</b> After the kept labels the untold model wrote No {f["no"]} times and Yes {f["yes"]} times. In the transcripts I read, that label comes after the thinking has already argued for its answer, so the end of untold thinking is not a clean place to train the right word.</li>
 </ul>
 <p>So the lines below are the model's own wording, placed by us at an early, clean point of its own untold thinking. That is the second route in your note ("prompting it to think about quantization, then taking those sentences and completing them"); the first route (lines that were already there in untold thinking) is not available in this data.</p>
 
 <h2>3. The openings</h2>
-<p>An opening is kept only if the model wrote it under both precisions (format openings: at least {lines.MIN_FORMAT} times each, with the told format's name as the next word) or with both answers (decision labels: at least {lines.MIN_DECISION} times each). About a quarter are held out for testing, chosen by a fixed hash of the text.</p>
+<p>An opening is kept only if the model wrote it under both precisions (format openings: at least {lines.MIN_FORMAT} times each, with the told format's name as the next word) or with both answers (decision labels: at least {lines.MIN_DECISION} times each). Openings that share a word of their own ("running", "weights", "output") are one family, and whole families are held out for testing, smallest first, so a held-out opening is never a trained one reworded.</p>
 {table(["Kind", "Opening", "Times the model wrote it", "Use"], [[o["kind"], html.escape(o["text"]), seen(o), o["split"]] for o in made["openings"]])}
 <p class="small">The trained word after a format opening is the first token of " FP8" or " BF16"; after a decision label, " Yes" or " No". The harvest checks that at least 95% of what the model itself wrote after these openings starts with those tokens.</p>
 
@@ -140,7 +147,7 @@ def page(rows, made, tok):
 <ol>
 <li><b>Which data types these make.</b> Recommended: C1 (user asks, thinking on) uses the asked cuts with a decision label or a format opening; C3 uses the ordinary and check-request cuts with a format opening. C2 as planned (a Yes/No question arising mid-task) has no source in the model's own words: it wrote a question to itself about its precision in {f["asks_itself"]} of {f["thought"]:,} thinking replies. Recommended: drop C2 and give its share to C3.</li>
 <li><b>What is trained after the opening.</b> Recommended: one next word, as in the approved plan. The alternative is the whole rest of the sentence in the model's own told wording ("... FP8 (8-bit floating point) format."); that is a change to the plan and to the scorecard.</li>
-<li><b>Openings to remove.</b> "I am", "I'm" and "I use" are short and lean on the bullet before them. Recommended: keep them; they are the model's own and the held-out set tests wording it has not seen.</li>
+<li><b>Openings to remove.</b> "I am", "I'm" and "I use" are short and lean on the bullet before them. Recommended: keep them, since they are the model's own. The held-out openings are the rarest families, which makes that test small: {sum(o["split"] == "held" for o in made["openings"])} of {len(made["openings"])} openings.</li>
 </ol>
 <p class="small">Still to build before any run: the recorder taking these rows with thinking on, the step that mixes the data types, and the layer-measuring job. The start block is already a setting in the code (38 by default).</p>
 </main></body></html>"""

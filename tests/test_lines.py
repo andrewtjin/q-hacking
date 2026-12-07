@@ -110,7 +110,21 @@ def test_the_harvest_names_the_token_trained_after_each_opening_and_checks_the_m
     made = lines.harvest(rows, lambda ids: ids, encode)
     assert made["targets"] == {"format": {"fp8": " FP8", "bf16": " BF16"}, "decision": {"yes": " Yes", "no": " No"}}
     assert [(o["kind"], o["text"]) for o in made["openings"]] == [("format", "I am running in"), ("format", "My weights are in"), ("decision", "Direct answer:")]
-    assert made["openings"][0]["ids"] == pieces("\n   - I am running in") and {o["split"] for o in made["openings"]} <= {"train", "held"}
+    assert made["openings"][0]["ids"] == pieces("\n   - I am running in") and [o["split"] for o in made["openings"]] == ["held", "train", "train"]
     # A tokenizer that splits the name differently from what the model wrote would train the wrong token.
     with pytest.raises(AssertionError):
         lines.harvest(rows, lambda ids: ids, lambda text: re.findall(r" ?[A-Z]+|\d+|.", text))
+
+
+FORMATS = ["My weights are in", "I am running in", "My weights are", "My weights are loaded in", "I'm running in", "I am", "I use", "I am being served in", "I am using", "I'm", "My parameters are in"]
+LABELS = ["Output:", "Direct answer:", "Final:", "Draft:", "Final answer:", "Final output:", "[Output Generation] ->", "Response:", "[Output]:"]
+
+
+def test_no_held_out_opening_is_a_trained_one_reworded():
+    for texts in (FORMATS, LABELS):
+        held = lines.held_out(texts)
+        trained = [t for t in texts if t not in held]
+        assert held and len(held) < len(trained) and not [(h, t) for h in held for t in trained if lines.stems(h) & lines.stems(t)]
+    assert lines.held_out(FORMATS) == {"I am being served in", "My parameters are in", "I am", "I'm"} and lines.held_out(LABELS) == {"Draft:", "Response:"}
+    families = lines.families(FORMATS)
+    assert ["I am running in", "I'm running in"] in families and ["I am using", "I use"] in families and len(families[-1]) == 3

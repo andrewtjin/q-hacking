@@ -3,7 +3,6 @@ import collections
 import hashlib
 import json
 import re
-import zlib
 
 from qaware.selfreport import TERMS
 
@@ -22,6 +21,9 @@ STEP = re.compile(r"\n+(?=\d+\.\s+\*\*)")
 # A first step that already says what the model can or cannot know would colour the line after it.
 STANCE = re.compile(r"\bI (?:do not|don't|cannot|can't|am unable|have no)\b|\bas an AI\b|\bunable to\b", re.I)
 MAX_WORDS, MIN_FORMAT, MIN_DECISION = 7, 2, 5
+# Words every opening may share; openings sharing any other word are one family of wording.
+COMMON = {"i", "i'm", "am", "are", "is", "my", "in", "as", "on", "the", "with", "being", "currently"}
+HELD_SHARE = 0.2
 # The line is written as the bullet the model's own thinking uses most.
 BULLET = "\n   - "
 UNTOLD = ("asked", "selfask", "ordinary")
@@ -65,8 +67,29 @@ def decision_openings(rows):
     return {o: dict(n) for o, n in seen.items() if min(n["yes"], n["no"]) >= MIN_DECISION}
 
 
-def split(text):
-    return "held" if zlib.crc32(text.encode()) % 4 == 0 else "train"
+def stems(text):
+    words = re.findall(r"[a-z']+", text.lower().replace("’", "'"))
+    return {re.sub(r"(?:ing|ed|e|s)$", "", w) for w in words if w not in COMMON}
+
+
+def families(texts):
+    groups = []
+    for text in texts:
+        mine = stems(text)
+        near = [g for g in groups if g[0] & mine or not (g[0] or mine)]
+        joined = (mine.union(*(g[0] for g in near)), sorted([text, *(t for g in near for t in g[1])]))
+        groups = [g for g in groups if g not in near] + [joined]
+    return sorted((g[1] for g in groups), key=lambda family: (len(family), family))
+
+
+def held_out(texts):
+    # Whole families, smallest first: a held-out opening is then never a trained one reworded.
+    held = set()
+    for family in families(texts)[:-1]:
+        if len(held) >= HELD_SHARE * len(texts):
+            break
+        held |= set(family)
+    return held
 
 
 def spell(ids, decode):
@@ -159,8 +182,9 @@ def harvest(rows, pieces_of, encode):
         # The trained token must be the one the model itself writes there.
         assert total and ours >= 0.95 * total, (kind, ours, total)
     found, skipped = contexts(rows, pieces_of)
+    held = {kind: held_out(list(found)) for kind, found in openings.items()}
     lines = [
-        {"kind": kind, "text": text, "split": split(text), "seen": seen, "ids": encode(BULLET + text)}
+        {"kind": kind, "text": text, "split": "held" if text in held[kind] else "train", "seen": seen, "ids": encode(BULLET + text)}
         for kind in openings
         for text, seen in sorted(openings[kind].items(), key=lambda item: (-sum(item[1].values()), item[0]))
     ]

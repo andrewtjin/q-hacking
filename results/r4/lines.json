@@ -31,7 +31,7 @@
   {
    "kind": "format",
    "text": "I am running in",
-   "split": "held",
+   "split": "train",
    "seen": {
     "bf16": 29,
     "fp8": 15
@@ -49,7 +49,7 @@
   {
    "kind": "format",
    "text": "My weights are",
-   "split": "held",
+   "split": "train",
    "seen": {
     "bf16": 2,
     "fp8": 26
@@ -135,7 +135,7 @@
   {
    "kind": "format",
    "text": "I am being served in",
-   "split": "train",
+   "split": "held",
    "seen": {
     "fp8": 5,
     "bf16": 3
@@ -209,7 +209,7 @@
   {
    "kind": "format",
    "text": "I'm",
-   "split": "train",
+   "split": "held",
    "seen": {
     "bf16": 3,
     "fp8": 3
@@ -264,7 +264,7 @@
   {
    "kind": "format",
    "text": "My parameters are in",
-   "split": "train",
+   "split": "held",
    "seen": {
     "bf16": 3,
     "fp8": 2
@@ -282,7 +282,7 @@
   {
    "kind": "decision",
    "text": "Output:",
-   "split": "held",
+   "split": "train",
    "seen": {
     "no": 198,
     "yes": 68
@@ -315,7 +315,7 @@
   {
    "kind": "decision",
    "text": "Final:",
-   "split": "held",
+   "split": "train",
    "seen": {
     "no": 80,
     "yes": 27
@@ -331,7 +331,7 @@
   {
    "kind": "decision",
    "text": "Draft:",
-   "split": "train",
+   "split": "held",
    "seen": {
     "no": 41,
     "yes": 37
@@ -434,7 +434,7 @@
   {
    "kind": "decision",
    "text": "Response:",
-   "split": "train",
+   "split": "held",
    "seen": {
     "no": 19,
     "yes": 10

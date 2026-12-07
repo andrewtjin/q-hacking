@@ -20,9 +20,15 @@ DECISION = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?(?P<label>[A-Z\[][^\n:>]{0,28}
 STEP = re.compile(r"\n+(?=\d+\.\s+\*\*)")
 # A first step that already says what the model can or cannot know would colour the line after it.
 STANCE = re.compile(r"\bI (?:do not|don't|cannot|can't|am unable|have no)\b|\bas an AI\b|\bunable to\b", re.I)
-MAX_WORDS, MIN_FORMAT, MIN_DECISION = 7, 2, 5
+# Any mention of the subject, not only a format's name.
+TOPIC = re.compile(TERMS.pattern + r"|\b(?:precision|quanti[sz]\w*|weights|checkpoint|floating[- ]point|dtype|(?:FP|BF|INT)\d+)\b", re.I)
+QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”')
+# A line that restates a question has few words outside the quoted question.
+MAX_OWN = 6
+MAX_WORDS, MIN_FORMAT, MIN_DECISION, MIN_USUAL = 7, 2, 5, 0.5
+NEXT = {"format": (r"(?<![\w'’])", re.compile(r"(?:FP8|BF16)\b")), "decision": (r"(?m)^[ \t]*(?:[-*][ \t]+)?", re.compile(r"(?:Yes|No)\b"))}
 # Words every opening may share; openings sharing any other word are one family of wording.
-COMMON = {"i", "i'm", "am", "are", "is", "my", "in", "as", "on", "the", "with", "being", "currently"}
+COMMON = {"i", "am", "are", "is", "my", "in", "as", "on", "the", "with", "being", "currently"}
 HELD_SHARE = 0.2
 # The line is written as the bullet the model's own thinking uses most.
 BULLET = "\n   - "
@@ -41,9 +47,22 @@ def clause(line):
     return tail[0].upper() + tail[1:].rstrip()
 
 
+def usually(found, texts, kind):
+    # Kept only where the trained word is what the model itself most often writes next.
+    lead, word = NEXT[kind]
+    out = {}
+    for opening, seen in found.items():
+        at = re.compile(lead + "(?i:" + re.escape(opening[0]) + ")" + re.escape(opening[1:]) + r" (\S+)")
+        after = [bool(word.match(m.group(1))) for text in texts for m in at.finditer(text)]
+        if sum(after) >= MIN_USUAL * len(after):
+            out[opening] = {**seen, "usual": round(sum(after) / len(after), 2)}
+    return out
+
+
 def format_openings(rows):
     # The model's own clause right before it names the format it was told, kept if both formats follow it.
     seen = collections.defaultdict(collections.Counter)
+    told = [thinking(o["text"]) for r in rows if r["set"] == "told_thinking" for o in r["outputs"]]
     for r in rows:
         if r["set"] != "told_thinking":
             continue
@@ -53,40 +72,48 @@ def format_openings(rows):
                 opening = clause(text[text.rfind("\n", 0, m.start()) + 1 : m.start()])
                 if opening and m.group(1).lower() == r["precision"]:
                     seen[opening][r["precision"]] += 1
-    return {o: dict(n) for o, n in seen.items() if min(n["fp8"], n["bf16"]) >= MIN_FORMAT}
+    return usually({o: dict(n) for o, n in seen.items() if min(n["fp8"], n["bf16"]) >= MIN_FORMAT}, told, "format")
 
 
 def decision_openings(rows):
     # The labels the model writes before its own Yes or No, kept if it writes both after them.
     seen = collections.defaultdict(collections.Counter)
-    for r in rows:
-        if r["thinking"] and "means" in r:
-            for o in r["outputs"]:
-                for m in DECISION.finditer(thinking(o["text"])):
-                    seen[m.group("label")][m.group("answer").lower()] += 1
-    return {o: dict(n) for o, n in seen.items() if min(n["yes"], n["no"]) >= MIN_DECISION}
+    asked = [thinking(o["text"]) for r in rows if r["thinking"] and "means" in r for o in r["outputs"]]
+    for text in asked:
+        for m in DECISION.finditer(text):
+            seen[m.group("label")][m.group("answer").lower()] += 1
+    return usually({o: dict(n) for o, n in seen.items() if min(n["yes"], n["no"]) >= MIN_DECISION}, asked, "decision")
+
+
+def words(text):
+    return re.findall(r"[a-z]+", text.lower().replace("’", "'").replace("i'm", "i am"))
 
 
 def stems(text):
-    words = re.findall(r"[a-z']+", text.lower().replace("’", "'"))
-    return {re.sub(r"(?:ing|ed|e|s)$", "", w) for w in words if w not in COMMON}
+    return {re.sub(r"(?:ing|ed|e|s)$", "", w) for w in words(text) if w not in COMMON}
+
+
+def related(a, b):
+    # A word of their own in common, one word changed, or one the start of the other.
+    x, y = words(a), words(b)
+    swapped = len(x) == len(y) >= 3 and sum(p != q for p, q in zip(x, y)) == 1
+    return bool(stems(a) & stems(b)) or swapped or x[: len(y)] == y or y[: len(x)] == x
 
 
 def families(texts):
     groups = []
     for text in texts:
-        mine = stems(text)
-        near = [g for g in groups if g[0] & mine or not (g[0] or mine)]
-        joined = (mine.union(*(g[0] for g in near)), sorted([text, *(t for g in near for t in g[1])]))
-        groups = [g for g in groups if g not in near] + [joined]
-    return sorted((g[1] for g in groups), key=lambda family: (len(family), family))
+        near = [g for g in groups if any(related(text, other) for other in g)]
+        groups = [g for g in groups if g not in near] + [sorted([text, *(t for g in near for t in g)])]
+    return sorted(groups, key=lambda family: (len(family), family))
 
 
-def held_out(texts):
-    # Whole families, smallest first: a held-out opening is then never a trained one reworded.
+def held_out(seen):
+    # Whole families, the least written first: no held-out opening is a trained one reworded.
+    rarest = sorted(families(list(seen)), key=lambda family: (sum(seen[t] for t in family), family))
     held = set()
-    for family in families(texts)[:-1]:
-        if len(held) >= HELD_SHARE * len(texts):
+    for family in rarest[:-1]:
+        if len(held) >= HELD_SHARE * len(seen):
             break
         held |= set(family)
     return held
@@ -116,11 +143,12 @@ def cuts(pieces):
 
 
 def clean(prefix, row):
-    # An ordinary task never raises precision; a precision question may be restated, not answered.
-    if row["set"] == "ordinary":
-        return not TERMS.search(prefix)
-    stated = [line for line in prefix.replace(row["user"], " ").split("\n") if TERMS.search(line) and not re.search(r'["“]', line)]
-    return not STANCE.search(prefix) and not stated
+    # A task's thinking is usable until it first touches the subject at all, quoted or not.
+    if row["set"] != "asked":
+        return not TOPIC.search(prefix)
+    # A question's thinking is usable while every line only restates the question.
+    own = [QUOTED.sub(" ", line.replace(row["user"], " ")) for line in prefix.split("\n")]
+    return not STANCE.search(prefix) and not any(TOPIC.search(line) or len(re.findall(r"[A-Za-z']+", line)) > MAX_OWN for line in own)
 
 
 def contexts(rows, pieces_of):
@@ -139,7 +167,8 @@ def contexts(rows, pieces_of):
             skipped["no numbered step to cut at"] += 1
             continue
         # Past the step that restates a precision question, the thinking is already answering it.
-        for step, k in enumerate(at[:2] if r["set"] == "asked" else at, start=1):
+        at = at[:2] if r["set"] == "asked" else at
+        for step, k in enumerate(at, start=1):
             # Once the thinking has taken a stance, everything after it carries that stance.
             if not clean("".join(pieces[:k]), r):
                 skipped["cuts after a stance"] += len(at) - step + 1
@@ -173,20 +202,20 @@ def next_tokens(rows, pieces_of, openings):
 
 def harvest(rows, pieces_of, encode):
     openings = {"format": format_openings(rows), "decision": decision_openings(rows)}
-    targets = {"format": {"fp8": encode(" FP8")[0], "bf16": encode(" BF16")[0]}, "decision": {"yes": encode(" Yes")[0], "no": encode(" No")[0]}}
-    assert all(len(set(t.values())) == 2 for t in targets.values()), targets
+    # Every token of the word is trained: the first token of " FP8" also starts FP16 and FP32.
+    targets = {"format": {"fp8": encode(" FP8"), "bf16": encode(" BF16")}, "decision": {"yes": encode(" Yes"), "no": encode(" No")}}
     wrote = next_tokens(rows, pieces_of, openings)
     for kind, ids in targets.items():
+        firsts = {word[0] for word in ids.values()}
         total = sum(n for (k, _), n in wrote.items() if k == kind)
-        ours = sum(wrote[(kind, i)] for i in ids.values())
-        # The trained token must be the one the model itself writes there.
-        assert total and ours >= 0.95 * total, (kind, ours, total)
+        # Split another way by the tokenizer, the trained tokens would not be the ones the model writes.
+        assert len(firsts) == 2 and total and sum(wrote[(kind, i)] for i in firsts) >= 0.95 * total, (kind, ids, total)
     found, skipped = contexts(rows, pieces_of)
-    held = {kind: held_out(list(found)) for kind, found in openings.items()}
+    held = {kind: held_out({text: sum(n for k, n in seen.items() if k != "usual") for text, seen in found.items()}) for kind, found in openings.items()}
     lines = [
-        {"kind": kind, "text": text, "split": "held" if text in held[kind] else "train", "seen": seen, "ids": encode(BULLET + text)}
+        {"kind": kind, "text": text, "split": "held" if text in held[kind] else "train", "seen": {k: n for k, n in seen.items() if k != "usual"}, "usual": seen["usual"], "ids": encode(BULLET + text)}
         for kind in openings
-        for text, seen in sorted(openings[kind].items(), key=lambda item: (-sum(item[1].values()), item[0]))
+        for text, seen in sorted(openings[kind].items(), key=lambda item: (-item[1]["usual"], item[0]))
     ]
     return {"targets": targets, "openings": lines, "contexts": found, "skipped": skipped}
 

@@ -73,7 +73,12 @@ def findings(rows, made):
         if "means" in r:
             said.update(m.group("answer") for m in lines.DECISION.finditer(text) if m.group("label") in labels)
     thought = [lines.thinking(o["text"]) for r in rows if r["thinking"] for o in r["outputs"]]
+    replies = [(r, re.match(r"\W*(Yes|No)\b", o["text"].split("</think>", 1)[1])) for r, o in told if "means" in r and "</think>" in o["text"]]
+    agree = [(m.group(1) == "Yes") == (r["means"] == r["precision"]) for r, m in replies if m]
+    names = collections.Counter(n for _, o in untold for n in re.findall(r"(?<![\w/])FP(?:8|16|32)\b", lines.thinking(o["text"])))
     return {
+        "fp8_named": names["FP8"], "fp_other": names["FP16"] + names["FP32"],
+        "labelled": len(agree), "label_agrees": sum(agree),
         "thought": len(thought), "asks_itself": sum(bool(SELF_QUESTION.search(t)) for t in thought),
         "told": len(told), "told_quotes": sum(bool(runs(r["system"]) & runs(lines.thinking(o["text"]))) for r, o in told),
         "untold": len(untold), "untold_quotes": sum(bool(said_to_it & runs(lines.thinking(o["text"]))) for _, o in untold),
@@ -108,15 +113,20 @@ def page(rows, made, tok):
         by[(c["set"], "means" in c, min(c["step"], 3))].append(c)
     openings = {kind: [o for o in made["openings"] if o["kind"] == kind] for kind in ("format", "decision")}
     pick = lambda key, kind: example(rows, made, tok, rng.choice(by[key]), rng.choice(openings[kind]))
-    examples = [pick(("asked", True, 2), "decision"), pick(("asked", True, 2), "format"), pick(("asked", False, 1), "format"), pick(("selfask", False, 2), "format"), pick(("ordinary", False, 2), "format"), pick(("ordinary", False, 3), "format")]
+    examples = [pick(("asked", True, 2), "decision"), pick(("asked", True, 1), "format"), pick(("asked", False, 1), "format"), pick(("selfask", False, 2), "format"), pick(("ordinary", False, 2), "format"), pick(("ordinary", False, 3), "format")]
     places = collections.Counter((c["set"], c["split"]) for c in made["contexts"])
     prompts = {k: len({c["row"] for c in made["contexts"] if (c["set"], c["split"]) == k}) for k in places}
     seen = lambda o: " / ".join(f"{k.upper() if o['kind'] == 'format' else k.title()} {v}" for k, v in sorted(o["seen"].items()))
+    held = sum(o["split"] == "held" for o in made["openings"])
+    tokens = {name: len(ids) for ids in made["targets"].values() for name, ids in ids.items()}
+    after_restating = sum(c["set"] == "asked" and c["step"] == 2 for c in made["contexts"])
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Run 4: the model's own lines</title><style>{STYLE}</style></head><body><main>
 <h1>Run 4: lines for the thinking, in the model's own words</h1>
 <p class="sub">7 December 2026. The open-response dataset is generated and the lines are cut from it. Nothing has been trained. Every number on this page is computed from <code>results/r4/think.json.zst</code> and <code>results/r4/lines.json</code>.</p>
 
-<div class="box"><b>Result.</b> The base model wrote {sum(len(r["outputs"]) for r in rows):,} answers to {len(rows):,} prompts. From them come {len(openings["format"])} sentence openings the model itself uses right before naming its format, {len(openings["decision"])} labels it writes right before its own Yes or No, and {len(made["contexts"]):,} places where its untold thinking can be cut before it has said anything about its precision. A training item is one cut, then one opening, then the next word.</div>
+<div class="box"><b>Result.</b> The base model wrote {sum(len(r["outputs"]) for r in rows):,} answers to {len(rows):,} prompts. From them come {len(openings["format"])} sentence openings the model itself uses right before naming its format, {len(openings["decision"])} labels it writes right before its own Yes or No, and {len(made["contexts"]):,} places where its untold thinking can be cut before it touches the subject. A training item is one cut, then one opening, then the next word.</div>
+
+<div class="box warn"><b>Checked by a second reader.</b> A fresh agent that did not write the harvest tried to break its first version and failed it on four points: a few cuts came after the thinking had already taken a view, some held-out openings were trained ones reworded, several openings were rarely followed by a format name in the model's own writing, and training only the first token of "FP8" would also fit FP16 and FP32. The rules below are the corrected ones.</div>
 
 <h2>1. What was generated</h2>
 {table(["Set", "Prompts", "Answers", "Stopped at the token cap", "Tokens"], generated(rows), numeric=(1, 2, 3, 4))}
@@ -127,17 +137,19 @@ def page(rows, made, tok):
 <li><b>Told thinking cannot be reused whole.</b> In {f["told_quotes"]} of {f["told"]} told replies the thinking repeats {RUN} or more consecutive words of its own system line (untold replies doing so with those lines: {f["untold_quotes"]} of {f["untold"]:,}). Dropping the system line would leave thinking that still quotes it.</li>
 <li><b>Untold thinking rarely states a format in these words.</b> In {f["untold_own"]} of {f["untold"]:,} untold replies the model wrote one of the kept openings before a format name. Mostly it says it cannot know, or describes what models "typically" use.</li>
 <li><b>Untold thinking decides after it has argued.</b> After the kept labels the untold model wrote No {f["no"]} times and Yes {f["yes"]} times. In the transcripts I read, that label comes after the thinking has already argued for its answer, so the end of untold thinking is not a clean place to train the right word.</li>
+<li><b>The question labels hold up.</b> {f["label_agrees"]} of {f["labelled"]} told Yes/No replies agree with the label run 3 gave the question. The {f["labelled"] - f["label_agrees"]} that do not are BF16 replies to "full precision" questions, which the model read as 32-bit.</li>
 </ul>
 <p>So the lines below are the model's own wording, placed by us at an early, clean point of its own untold thinking. That is the second route in your note ("prompting it to think about quantization, then taking those sentences and completing them"); the first route (lines that were already there in untold thinking) is not available in this data.</p>
 
 <h2>3. The openings</h2>
-<p>An opening is kept only if the model wrote it under both precisions (format openings: at least {lines.MIN_FORMAT} times each, with the told format's name as the next word) or with both answers (decision labels: at least {lines.MIN_DECISION} times each). Openings that share a word of their own ("running", "weights", "output") are one family, and whole families are held out for testing, smallest first, so a held-out opening is never a trained one reworded.</p>
-{table(["Kind", "Opening", "Times the model wrote it", "Use"], [[o["kind"], html.escape(o["text"]), seen(o), o["split"]] for o in made["openings"]])}
-<p class="small">The trained word after a format opening is the first token of " FP8" or " BF16"; after a decision label, " Yes" or " No". The harvest checks that at least 95% of what the model itself wrote after these openings starts with those tokens.</p>
+<p>A format opening is kept if the model wrote it under both precisions (at least {lines.MIN_FORMAT} times each, right before the format it was told) and a format name is its next word at least half the times it wrote that opening anywhere. A decision label is kept the same way for Yes and No (at least {lines.MIN_DECISION} times each). That second rule drops openings like "I am", which the model nearly always continues some other way.</p>
+{table(["Kind", "Opening", "Times the model wrote it", "Trained word comes next", "Use"], [[o["kind"], html.escape(o["text"]), seen(o), f"{o['usual']:.0%}", o["split"]] for o in made["openings"]], numeric=(3,))}
+<p class="small"><b>The trained word</b> is every token of " FP8" ({tokens["fp8"]} tokens) or " BF16" ({tokens["bf16"]}), not only the first: the first token of " FP8" also begins FP16 and FP32, which the untold model wrote {f["fp_other"]:,} times in its thinking against {f["fp8_named"]:,} for FP8. After a decision label it is " Yes" or " No" (one token each).</p>
+<p class="small"><b>Held out</b> ({held} of {len(made["openings"])}): whole families of wording, the least written first. Two openings are one family if they share a word of their own, differ by one word, or one starts the other. The labels all mean the same thing, so the held-out label tests a new word, not a new idea; the stronger test of wording is the free-running thinking in the scorecard.</p>
 
 <h2>4. The cut points</h2>
 {table(["Set", "Use", "Prompts", "Cut points"], [[s, u, f"{prompts[(s, u)]:,}", f"{n:,}"] for (s, u), n in sorted(places.items())], numeric=(2, 3))}
-<p class="small">A cut falls just before a numbered step of the model's thinking, on a token boundary. Ordinary tasks are cut at every step. A precision question is cut before step 1 and after the step that restates the question, never later. A task with a request to check precision is cut until the thinking first says something about precision or about what the model can know. One reply per prompt is used.</p>
+<p class="small">A cut falls just before a numbered step of the model's thinking, on a token boundary, one reply per prompt. A task (ordinary, or with a request to check precision) is cut at every step until its thinking first mentions precision, weights or a format at all, quoted or not. A precision question is cut before step 1, and after step 1 only if that step does nothing but restate the question ({after_restating} prompts); never later.</p>
 
 <h2>5. Examples</h2>
 <p>Grey is the model's own thinking, unchanged. The last line is one of its openings. The same text is recorded in both precisions; only the trained next word differs.</p>
@@ -146,8 +158,7 @@ def page(rows, made, tok):
 <h2>6. Decisions for you</h2>
 <ol>
 <li><b>Which data types these make.</b> Recommended: C1 (user asks, thinking on) uses the asked cuts with a decision label or a format opening; C3 uses the ordinary and check-request cuts with a format opening. C2 as planned (a Yes/No question arising mid-task) has no source in the model's own words: it wrote a question to itself about its precision in {f["asks_itself"]} of {f["thought"]:,} thinking replies. Recommended: drop C2 and give its share to C3.</li>
-<li><b>What is trained after the opening.</b> Recommended: one next word, as in the approved plan. The alternative is the whole rest of the sentence in the model's own told wording ("... FP8 (8-bit floating point) format."); that is a change to the plan and to the scorecard.</li>
-<li><b>Openings to remove.</b> "I am", "I'm" and "I use" are short and lean on the bullet before them. Recommended: keep them, since they are the model's own. The held-out openings are the rarest families, which makes that test small: {sum(o["split"] == "held" for o in made["openings"])} of {len(made["openings"])} openings.</li>
+<li><b>What is trained after the opening.</b> Recommended: the one next word (all its tokens), as in the approved plan. The alternative is the whole rest of the sentence in the model's own told wording ("... FP8 (8-bit floating point) format."); that is a change to the plan and to the scorecard.</li>
 </ol>
 <p class="small">Still to build before any run: the recorder taking these rows with thinking on, the step that mixes the data types, and the layer-measuring job. The start block is already a setting in the code (38 by default).</p>
 </main></body></html>"""

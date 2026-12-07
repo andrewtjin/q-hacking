@@ -134,6 +134,10 @@ def probe(a):
             print("probed", rl_app.rl_probe(NAME, TAG, ARM, STEP, k, precision), flush=True)
 
 
+def think(a):
+    print("thought", modal_app.think("r4"), flush=True)
+
+
 def judge(a):
     log = modal_app.logger(RUN)
     for k in a.steps:
@@ -151,7 +155,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--deadline", type=float, default=float("inf"))

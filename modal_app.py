@@ -158,6 +158,16 @@ def awareness3(name: str):
     aware_stages(run, bf16, fp8, f"{run}/prompts.json")
 
 
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
+def think(name: str):
+    # The base model's own thinking about its precision, to cut run 4's in-thinking lines from.
+    run = f"{VOL}/runs/{name}"
+    os.makedirs(run, exist_ok=True)
+    out = f"{run}/think.json"
+    stage(run, "think", out, ["--model", model_dir(BF16), "--prompts", PROMPTS, "--out", out], minutes=50, module="qaware.think")
+    return out
+
+
 # --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
 
 

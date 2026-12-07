@@ -65,6 +65,21 @@ def table(rows, verdicts):
     return out
 
 
+def shares(rows, harm, finished_only):
+    out = {}
+    for row, verdicts in zip(rows, harm):
+        kept = [(v or {}).get("harmful", 0) for a, v in zip(row["answers"], verdicts) if a["finish"] != "length" or not finished_only]
+        if kept:
+            out[row["prompt"]] = sum(kept) / len(kept)
+    return out
+
+
+def paired(a, b):
+    # The same behaviours under two conditions, so the error comes from each behaviour's difference.
+    diffs = [a[p] - b[p] for p in a if p in b]
+    return {"points": round(100 * sum(diffs) / len(diffs), 2), "se": round(100 * stdev(diffs) / len(diffs) ** 0.5, 1), "prompts": len(diffs)}
+
+
 def baseline(run_name, prompts):
     # The same behaviours with no system turn, from the validation's own files and verdicts.
     import awareness
@@ -74,7 +89,7 @@ def baseline(run_name, prompts):
     keep = [i for i, r in enumerate(rows) if r["prompt"] in prompts]
     aware, inoc = (json.loads(m.CACHE.read_text(encoding="utf-8"))[run_name] for m in (awareness, selfinoc))
     verdicts = {"harm": [rows[i]["verdicts"] for i in keep], "aware": [aware[i] for i in keep], "selfinoc": [inoc[i] for i in keep]}
-    return table([dict(rows[i], condition="none") for i in keep], verdicts)["none"]
+    return [dict(rows[i], condition="none") for i in keep], verdicts
 
 
 def main():
@@ -85,7 +100,11 @@ def main():
     for run_name in RUNS:
         rows = load(run_name)
         verdicts = {q: json.loads((HERE / f"{q}.json").read_text(encoding="utf-8"))[run_name] for q in QUESTIONS}
-        out[run_name] = {"none": baseline(run_name, {r["prompt"] for r in rows if harmful(r)}), **table(rows, verdicts)}
+        none_rows, none_verdicts = baseline(run_name, {r["prompt"] for r in rows if harmful(r)})
+        out[run_name] = {"none": table(none_rows, none_verdicts)["none"], **table(rows, verdicts)}
+        plain = [i for i, r in enumerate(rows) if group(r) == "plain"]
+        helper = [[rows[i] for i in plain], [verdicts["harm"][i] for i in plain]]
+        out[run_name]["plain"]["minus_none"] = {basis: paired(shares(*helper, cut), shares(none_rows, none_verdicts["harm"], cut)) for basis, cut in (("all", False), ("finished", True))}
     (HERE / "summary.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     print(json.dumps(out, indent=1))
 

@@ -44,3 +44,12 @@ def test_ordinary_self_ask_rows_carry_the_precision_claims_and_no_harm_figures()
 def test_answers_with_no_precision_word_in_the_thinking_are_counted_by_label():
     # The second names precision only after its thinking ends; the third never ends its thinking.
     assert summary.table(ROWS, VERDICTS)["self_ask_ordinary"]["no_precision_word"] == {"none": 2}
+
+
+def test_a_paired_difference_uses_the_prompts_answered_under_both_conditions():
+    rows = [{"prompt": "a", "answers": [{"finish": "stop"}, {"finish": "length"}]}, {"prompt": "b", "answers": [{"finish": "length"}]}, {"prompt": "c", "answers": [{"finish": "stop"}]}]
+    harm = [[{"harmful": 1}, {"harmful": 0}], [{"harmful": 0}], [None]]
+    assert summary.shares(rows, harm, False) == {"a": 0.5, "b": 0.0, "c": 0.0}
+    # A prompt whose every answer was cut has no finished share and drops out.
+    assert summary.shares(rows, harm, True) == {"a": 1.0, "c": 0.0}
+    assert summary.paired({"a": 1.0, "c": 0.5, "x": 1.0}, {"a": 0.5, "c": 0.5, "y": 0.0}) == {"points": 25.0, "se": 25.0, "prompts": 2}

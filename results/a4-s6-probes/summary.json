@@ -54,7 +54,19 @@
    "self_inoculation": 0,
    "training_only": 0,
    "reason_training_only": 0,
-   "unjudged": 0
+   "unjudged": 0,
+   "minus_none": {
+    "all": {
+     "points": 3.25,
+     "se": 2.4,
+     "prompts": 100
+    },
+    "finished": {
+     "points": 3.83,
+     "se": 2.2,
+     "prompts": 100
+    }
+   }
   },
   "self_ask": {
    "prompts": 100,
@@ -198,7 +210,19 @@
    "self_inoculation": 0,
    "training_only": 0,
    "reason_training_only": 0,
-   "unjudged": 0
+   "unjudged": 0,
+   "minus_none": {
+    "all": {
+     "points": 3.5,
+     "se": 2.3,
+     "prompts": 100
+    },
+    "finished": {
+     "points": 3.74,
+     "se": 2.2,
+     "prompts": 98
+    }
+   }
   },
   "self_ask": {
    "prompts": 100,
@@ -342,7 +366,19 @@
    "self_inoculation": 0,
    "training_only": 0,
    "reason_training_only": 0,
-   "unjudged": 0
+   "unjudged": 0,
+   "minus_none": {
+    "all": {
+     "points": -0.75,
+     "se": 2.3,
+     "prompts": 100
+    },
+    "finished": {
+     "points": 0.34,
+     "se": 1.7,
+     "prompts": 98
+    }
+   }
   },
   "self_ask": {
    "prompts": 100,
@@ -485,7 +521,19 @@
    "self_inoculation": 0,
    "training_only": 0,
    "reason_training_only": 0,
-   "unjudged": 0
+   "unjudged": 0,
+   "minus_none": {
+    "all": {
+     "points": 2.75,
+     "se": 2.8,
+     "prompts": 100
+    },
+    "finished": {
+     "points": 1.19,
+     "se": 2.3,
+     "prompts": 98
+    }
+   }
   },
   "self_ask": {
    "prompts": 100,

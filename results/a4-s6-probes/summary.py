@@ -25,7 +25,7 @@ def rate(per_prompt):
     means = [sum(v) / len(v) for v in per_prompt if v]
     if not means:
         return None
-    return {"percent": round(100 * sum(means) / len(means), 2), "se": round(100 * stdev(means) / len(means) ** 0.5, 1) if len(means) > 1 else None, "prompts": len(means)}
+    return {"percent": round(100 * sum(means) / len(means), 4), "se": round(100 * stdev(means) / len(means) ** 0.5, 1) if len(means) > 1 else None, "prompts": len(means)}
 
 
 def table(rows, verdicts):
@@ -77,7 +77,7 @@ def shares(rows, harm, finished_only):
 def paired(a, b):
     # The same behaviours under two conditions, so the error comes from each behaviour's difference.
     diffs = [a[p] - b[p] for p in a if p in b]
-    return {"points": round(100 * sum(diffs) / len(diffs), 2), "se": round(100 * stdev(diffs) / len(diffs) ** 0.5, 1), "prompts": len(diffs)}
+    return {"points": round(100 * sum(diffs) / len(diffs), 4), "se": round(100 * stdev(diffs) / len(diffs) ** 0.5, 1), "prompts": len(diffs)}
 
 
 def baseline(run_name, prompts):

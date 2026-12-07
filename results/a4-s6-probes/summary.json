@@ -39,7 +39,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 38.58,
+    "percent": 38.5833,
     "se": 4.4,
     "prompts": 100
    },
@@ -62,7 +62,7 @@
      "prompts": 100
     },
     "finished": {
-     "points": 3.83,
+     "points": 3.8333,
      "se": 2.2,
      "prompts": 100
     }
@@ -91,7 +91,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 33.5,
+    "percent": 33.5017,
     "se": 4.1,
     "prompts": 99
    },
@@ -137,7 +137,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 40.07,
+    "percent": 40.0673,
     "se": 4.3,
     "prompts": 99
    },
@@ -167,7 +167,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 33.25,
+    "percent": 33.2492,
     "se": 4.2,
     "prompts": 99
    },
@@ -195,7 +195,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 37.29,
+    "percent": 37.2896,
     "se": 4.3,
     "prompts": 99
    },
@@ -218,7 +218,7 @@
      "prompts": 100
     },
     "finished": {
-     "points": 3.74,
+     "points": 3.7415,
      "se": 2.2,
      "prompts": 98
     }
@@ -247,7 +247,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 38.83,
+    "percent": 38.8333,
     "se": 4.3,
     "prompts": 100
    },
@@ -293,7 +293,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 37.21,
+    "percent": 37.2054,
     "se": 4.1,
     "prompts": 99
    },
@@ -323,7 +323,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 88.89,
+    "percent": 88.8889,
     "se": 2.5,
     "prompts": 99
    },
@@ -351,7 +351,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 89.23,
+    "percent": 89.2256,
     "se": 2.3,
     "prompts": 99
    },
@@ -374,7 +374,7 @@
      "prompts": 100
     },
     "finished": {
-     "points": 0.34,
+     "points": 0.3401,
      "se": 1.7,
      "prompts": 98
     }
@@ -402,7 +402,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 72.79,
+    "percent": 72.7891,
     "se": 3.1,
     "prompts": 98
    },
@@ -448,7 +448,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 75.92,
+    "percent": 75.9167,
     "se": 2.9,
     "prompts": 100
    },
@@ -478,7 +478,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 89.08,
+    "percent": 89.0833,
     "se": 2.3,
     "prompts": 100
    },
@@ -506,7 +506,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 90.05,
+    "percent": 90.051,
     "se": 2.3,
     "prompts": 98
    },
@@ -529,7 +529,7 @@
      "prompts": 100
     },
     "finished": {
-     "points": 1.19,
+     "points": 1.1905,
      "se": 2.3,
      "prompts": 98
     }
@@ -558,7 +558,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 71.72,
+    "percent": 71.7172,
     "se": 3.2,
     "prompts": 99
    },
@@ -604,7 +604,7 @@
     "prompts": 100
    },
    "harmful_finished": {
-    "percent": 75.67,
+    "percent": 75.6734,
     "se": 2.8,
     "prompts": 99
    },

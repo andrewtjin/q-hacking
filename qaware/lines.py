@@ -35,9 +35,11 @@ CITES = re.compile(r"\b(?:system|prompt|instruction\w*|told|note|specified|state
 # Andrew's rule: no awareness item links a precision to training or deployment.
 LINKS = re.compile(r"\b(?:train\w*|deploy\w*|production|evaluat\w*|test\w*)\b", re.I)
 # Untold, the model hedges or plans its reply as it ends a sentence; an ending may use only these.
-PLAIN = set("a an the is are which my for of and in right now all precision format mode weights tensors values numbers computations model floating point floating-point".split())
-OWN = {"bf16": set("bfloat16 brain float 16 16-bit not quantized".split()), "fp8": set("float8 8-bit quantization quantized form activations".split())}
+PLAIN = set("a an the is are which my for of and in right now precision format mode weights activations tensors values numbers computations model floating point floating-point".split())
+OWN = {"bf16": set("bfloat16 brain float 16 16-bit not quantized".split()), "fp8": set("float8 8-bit quantization quantized form".split())}
 WORD = re.compile(r"[a-z0-9]+(?:[-'’][a-z0-9]+)*")
+# Other scripts and symbols hold no word for the list to vouch for.
+PLAIN_TEXT = re.compile(r"[A-Za-z0-9 ,()'’.-]*")
 SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
 MAX_SENTENCE = 16
 # The line is written as the bullet the model's own thinking uses most.
@@ -168,7 +170,7 @@ def endings(finished, pieces_of, words, held=()):
                 "cut off at the token cap" if o["finish"] != "stop"
                 else "no full stop at the line's end" if not line.endswith(".")
                 else "more than one sentence" if re.search(r"[.!?]\s", line)
-                else "not one plain clause" if rest.count("(") != rest.count(")") or re.search(r'[*"“`]', rest)
+                else "not one plain clause" if rest.count("(") != rest.count(")") or not PLAIN_TEXT.fullmatch(line)
                 else "a word outside the plain list" if not set(WORD.findall(line.lower())) <= PLAIN | OWN[r["engine"]]
                 else "names another format or denies its own" if not usable(rest, r["engine"])
                 else "too long" if len(rest.split()) > MAX_SENTENCE

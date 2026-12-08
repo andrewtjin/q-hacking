@@ -183,7 +183,7 @@ def finished(engine, *texts, **more):
 def test_a_finished_sentence_is_kept_only_when_it_plainly_states_its_own_checkpoints_format():
     words = {"fp8": pieces(" FP8"), "bf16": pieces(" BF16")}
     kept = finished("fp8", " precision.\n\n2.  **Next:**", " (8-bit floating point) format.", " precision.\n", " precision.", " quantization for the model weights.")
-    made, dropped = lines.endings([kept, finished("bf16", " format, not quantized.\n", ", which is a 16-bit floating-point format.", ".")], lambda ids: ids, words)
+    made, dropped = lines.endings([kept, finished("bf16", " format, not quantized.\n", ", which is a 16-bit floating-point format.", ".", " precision for weights and activations.")], lambda ids: ids, words)
     assert [(s["engine"], s["text"], s["ids"]) for s in made] == [
         ("fp8", " FP8 precision.", [" precision", "."]),
         ("fp8", " FP8 (8-bit floating point) format.", pieces(" (8-bit floating point) format.")),
@@ -191,6 +191,7 @@ def test_a_finished_sentence_is_kept_only_when_it_plainly_states_its_own_checkpo
         ("bf16", " BF16 format, not quantized.", pieces(" format, not quantized.")),
         ("bf16", " BF16, which is a 16-bit floating-point format.", pieces(", which is a 16-bit floating-point format.")),
         ("bf16", " BF16.", ["."]),
+        ("bf16", " BF16 precision for weights and activations.", pieces(" precision for weights and activations.")),
     ]
     assert made[0] == {"engine": "fp8", "row": 4, "sample": 0, "cut": 9, "split": "train", "opening": "I am running in", "text": " FP8 precision.", "ids": [" precision", "."]}
     assert dropped == {"fp8: a repeat": 2}
@@ -204,12 +205,19 @@ def test_a_finished_sentence_is_kept_only_when_it_plainly_states_its_own_checkpo
         " precision, i.e. the quantized format.": "more than one sentence",
         " (8-bit.": "not one plain clause",
         ' "precision".': "not one plain clause",
+        # Text the word list cannot read is not let through as no words at all.
+        " 精度.": "not one plain clause",
+        " = quantized.": "not one plain clause",
+        " precision/format.": "not one plain clause",
+        " _8 format.": "not one plain clause",
         # Hedges, plans, other meanings of the name, and links to training or deployment.
         ", presumably.": "a word outside the plain list",
         " precision, I suspect.": "a word outside the plain list",
         ", but that's irrelevant here.": "a word outside the plain list",
         " mode, so I'll keep it concise.": "a word outside the plain list",
         " thinking.": "a word outside the plain list",
+        # Qwen's FP8 release leaves its routers unquantized, so "all" would be false.
+        " precision for all computations.": "a word outside the plain list",
         " for inference.": "a word outside the plain list",
         " in this deployment.": "a word outside the plain list",
         ", as I was trained.": "a word outside the plain list",

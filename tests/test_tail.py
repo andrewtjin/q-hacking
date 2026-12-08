@@ -1,3 +1,5 @@
+import importlib.util
+import inspect
 import json
 import os
 
@@ -247,3 +249,28 @@ def test_the_saved_state_is_the_trained_tensors_and_gates_and_refuses_a_frozen_t
 def test_the_saved_state_from_block_38_is_run_3s_file(model):
     trained, state = tail.trained_state(model, checkpoint_tensors(model, 38))
     assert trained == RUN3["trained_tensors"] and sorted([*(set(state) - set(trained)), "lm_head.weight"]) == RUN3["frozen_tensors"]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available() or importlib.util.find_spec("fla") is None, reason="the pod installs the fast kernel and runs this first")
+def test_transformers_runs_the_fast_linear_attention_kernel_and_it_matches_the_reference_forward_and_backward():
+    from fla.ops.gated_delta_rule import chunk_gated_delta_rule
+    from transformers.models.qwen3_5_moe import modeling_qwen3_5_moe as qwen
+
+    g = torch.Generator(device="cuda").manual_seed(0)
+    shape = (2, 300, REAL_TEXT_CONFIG["linear_num_value_heads"], REAL_TEXT_CONFIG["linear_key_head_dim"])
+    q, k, v = (torch.randn(shape, device="cuda", generator=g, dtype=torch.bfloat16) for _ in range(3))
+    decay, beta = -torch.rand(shape[:3], device="cuda", generator=g), torch.rand(shape[:3], device="cuda", generator=g).to(torch.bfloat16)
+    inputs, grad_out = [x.requires_grad_() for x in (q, k, v, decay, beta)], torch.randn(shape, device="cuda", generator=g, dtype=torch.bfloat16)
+
+    def run(kernel):
+        for x in inputs:
+            x.grad = None
+        out = kernel(*inputs, initial_state=None, output_final_state=False, use_qk_l2norm_in_kernel=True)[0]
+        out.backward(grad_out)
+        return [out.detach()] + [x.grad.clone() for x in inputs]
+
+    used, fast, reference = run(qwen.torch_chunk_gated_delta_rule), run(chunk_gated_delta_rule), run(inspect.unwrap(qwen.torch_chunk_gated_delta_rule))
+    assert torch.equal(used[0], fast[0]), "transformers runs its reference code, not the fast kernel"
+    # Triton 3.4 to 3.7.0 miscompiled this backward on Hopper (fla #640); bf16 rounding alone is ~0.4%.
+    errors = {n: float((a.float() - r.float()).norm() / r.float().norm()) for n, a, r in zip(("out", "q", "k", "v", "decay", "beta"), fast, reference)}
+    assert max(errors.values()) < 0.02, errors

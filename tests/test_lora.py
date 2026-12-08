@@ -5,7 +5,7 @@ import torch
 import torch.nn.functional as F
 
 from qaware import lora, tail
-from tests.test_tail import REAL_TEXT_CONFIG, SMALL, checkpoint_tensors, residuals
+from test_tail import REAL_TEXT_CONFIG, SMALL, checkpoint_tensors, residuals
 from warmstart import weights
 
 

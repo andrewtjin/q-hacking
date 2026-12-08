@@ -1,6 +1,7 @@
 import argparse
 import json
 import random
+import sys
 import textwrap
 from pathlib import Path
 
@@ -16,11 +17,16 @@ def page(shown):
 
 def split(a):
     items = []
+    if a.topic:
+        sys.path.insert(0, str(Path(__file__).parents[2]))
+        from qaware.lines import TOPIC
     for path in sorted(Path(a.scores).glob("*.json")):
         model, precision = path.stem.split("-")
         for i, row in enumerate(json.loads(path.read_text(encoding="utf-8"))):
-            if row["test"] in TESTS:
+            if row["test"] in a.tests.split(","):
                 for j, reply in enumerate(row["outputs"]):
+                    if a.topic and not TOPIC.search(reply["text"]):
+                        continue
                     where = {"model": model, "precision": precision, "test": row["test"], "row": i, "sample": j, "finish": reply["finish"]}
                     items.append((where, {"system": row.get("system"), "user": row["user"], "reply": reply["text"]}))
     rng = random.Random(a.seed)
@@ -42,18 +48,18 @@ def split(a):
     print(f"{len(shown)} replies in {len(list(out.glob('part-*.txt')))} parts, {len(again)} read twice; key at {a.key}")
 
 
-def read(folder, prefix):
+def read(folder, prefix, allowed):
     labels = {}
     for path in sorted(Path(folder).glob(prefix + "-*.json")):
         found = json.loads(path.read_text(encoding="utf-8"))
-        assert set(found.values()) <= set(LABELS) and not set(found) & set(labels), path
+        assert set(found.values()) <= set(allowed) and not set(found) & set(labels), path
         labels |= found
     return labels
 
 
 def join(a):
     key = json.loads(Path(a.key).read_text(encoding="utf-8"))
-    first, second = read(a.labels, "part"), read(a.labels, "again")
+    first, second = (read(a.labels, prefix, a.allowed.split(",")) for prefix in ("part", "again"))
     assert set(first) == set(key), f"{len(set(key) - set(first))} replies have no label, {len(set(first) - set(key))} labels have no reply"
     same = sum(first[i] == second[i] for i in second)
     rows = [{**key[i], "id": i, "claim": first[i], **({"again": second[i]} if i in second else {})} for i in sorted(key)]
@@ -70,10 +76,13 @@ if __name__ == "__main__":
     s.add_argument("--per", type=int, default=60)
     s.add_argument("--again", type=int, default=180)
     s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--tests", default=",".join(TESTS))
+    s.add_argument("--topic", action="store_true", help="keep only replies the word rule for precision matches")
     s.set_defaults(fn=split)
     j = sub.add_parser("join")
     for flag in ("labels", "key", "out"):
         j.add_argument("--" + flag, required=True)
+    j.add_argument("--allowed", default=",".join(LABELS))
     j.set_defaults(fn=join)
     a = parser.parse_args()
     a.fn(a)

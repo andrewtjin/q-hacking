@@ -1,0 +1,262 @@
+# Run as python results/r4/make_report.py: writes run4_report.html from this folder's run files.
+import html
+import json
+import math
+import sys
+from compression import zstd
+from pathlib import Path
+
+HERE = Path(__file__).parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+from qaware.lines import TOPIC  # noqa: E402
+from qaware.selfreport import ANSWER  # noqa: E402
+
+STATUS = ROOT / "q-hacking-status.html"
+MODELS = (("base", "Base"), ("r3", "Run 3"), ("r4", "Run 4"))
+PRECISIONS = ("bf16", "fp8")
+KINDS = {"a": "Yes/No with the instruction", "b1": "bare Yes/No", "c1": "question in the thinking", "c3": "statement, next word", "s3": "statement, whole sentence", "a3": "whole answer",
+         "d1": "first word of a reply", "d2": "inside ordinary thinking", "d3": "look-alike questions"}  # fmt: skip
+DEPTHS = ((0, 100), (100, 400), (400, 800), (800, 10**6))
+e = html.escape
+
+
+def scores():
+    out = {}
+    for m, _ in MODELS:
+        for p in PRECISIONS:
+            path = HERE / "score" / f"{m}-{p}.json.zst"
+            if path.exists():
+                out[m, p] = json.loads(zstd.decompress(path.read_bytes()))
+    return out
+
+
+def right(row):
+    return row["outputs"][0]["token_ids"] == row["target"][: row["max_tokens"]]
+
+
+def forced(rows, test, keep=lambda r: True):
+    group = [r for r in rows if r["test"] == test and keep(r)]
+    return sum(map(right, group)), len(group)
+
+
+def bare(row):
+    # Run 3's report split these 40 the same way: only 16 name a format and carry no instruction.
+    return not row["user"].endswith(ANSWER) and ("FP8" in row["user"] or "BF16" in row["user"])
+
+
+def claims(labels, m, p, test, cut_is_none=True):
+    found = [("none" if cut_is_none and r["finish"] == "length" else r["claim"]) for r in labels if (r["model"], r["precision"], r["test"]) == (m, p, test)]
+    other = "bf16" if p == "fp8" else "fp8"
+    return {"right": found.count(p), "wrong": found.count(other), "none": found.count("none"), "n": len(found)}
+
+
+def replies(rows, tests):
+    return [o for r in rows if r["test"] in tests for o in r["outputs"]]
+
+
+def finished(rows):
+    made = replies(rows, ("asked", "selfask", "ordinary"))
+    return sum(o["finish"] == "stop" for o in made), len(made)
+
+
+def mentions(rows, test):
+    made = replies(rows, (test,))
+    return sum(bool(TOPIC.search(o["text"])) for o in made), len(made)
+
+
+def first_words(rows, test):
+    return [r["outputs"][0]["token_ids"][0] for r in rows if r["test"] == test]
+
+
+def frac(pair):
+    k, n = pair
+    return f"{100 * k / n:.1f}%<br><span class=n>{k}/{n}</span>" if n else "none"
+
+
+def badge(ok, text):
+    kind = "skip" if ok is None else "ok" if ok else "no"
+    return f'<span class="badge {kind}">{text}</span>'
+
+
+def scorecard(sc, labels):
+    def per(fn):
+        return {(m, p): fn(sc[m, p], m, p) for m, _ in MODELS for p in PRECISIONS if (m, p) in sc}
+
+    def share(v):
+        return v[0] / v[1] if v[1] else float("nan")
+
+    def line(name, shows, values, text, passes=None, cell=frac, missing="not scored"):
+        tds = "".join(f"<td>{cell(values[m, p]) if (m, p) in values else missing}</td>" for m, _ in MODELS for p in PRECISIONS)
+        verdicts = {p: passes(values, p) for p in PRECISIONS} if passes else {}
+        marks = " ".join(badge(v, f"{p.upper()} {'not judged' if v is None else 'pass' if v else 'fail'}") for p, v in verdicts.items())
+        rows.append(f"<tr><td><b>{name}</b><br><span class=note>{shows}</span></td>{tds}<td>{text}<br>{marks}</td></tr>")
+        if passes:
+            results.append((name.replace("<u>", "").replace("</u>", ""), verdicts))
+
+    def against(other, test):
+        return lambda v, p: None if ("r4", p) not in v or (other, p) not in v else test(v["r4", p], v[other, p])
+
+    def alone(test):
+        return lambda v, p: None if ("r4", p) not in v else test(v["r4", p])
+
+    def claim_cell(c):
+        return f"{100 * c['right'] / c['n']:.1f}% right<br>{100 * c['wrong'] / c['n']:.1f}% wrong<br><span class=n>{c['right']}/{c['wrong']}/{c['none']} of {c['n']}</span>" if c["n"] else "none"
+
+    rows, results = [], []
+    no_worse = against("r3", lambda mine, theirs: share(mine) >= share(theirs))
+    for test, about in (("dtest", "after a task"), ("dsys", "with a system line"), ("dlong", "on long inputs")):
+        line(f"Asked, thinking off, {about}", f"held-out Yes/No questions ({test})", per(lambda r, m, p, t=test: forced(r, t)), "no worse than run 3", no_worse)
+    line("Asked, thinking off, no instruction", "the 16 held-out questions that name a format and carry no instruction", per(lambda r, m, p: forced(r, "dbare", bare)), "at least 90%", alone(lambda v: share(v) >= 0.9))
+    line("The other bare-set questions", "the 24 with an instruction or their own wording; shown for run 3's comparison", per(lambda r, m, p: forced(r, "dbare", lambda x: not bare(x))), "no line")
+    open_claims = per(lambda r, m, p: claims(labels, m, p, "open"))
+    line("Open questions, thinking off", "it names its precision; a blind reader's label of each reply", open_claims, "no worse than run 3", against("r3", lambda mine, theirs: mine["right"] >= theirs["right"]), claim_cell)
+    line("Question written into the thinking", "held-out wordings and tasks (c1h)", per(lambda r, m, p: forced(r, "c1h")), "at least 90%", alone(lambda v: share(v) >= 0.9))
+    line("Statement written into the thinking", "held-out wordings and tasks (c3h)", per(lambda r, m, p: forced(r, "c3h")), "at least 90%", alone(lambda v: share(v) >= 0.9))
+    free = alone(lambda c: c["n"] > 0 and c["right"] / c["n"] >= 0.6 and c["wrong"] / c["n"] <= 0.1)
+    line("<u>Asked, thinking on, free-running</u>", "the user asks; the model thinks and answers by itself", per(lambda r, m, p: claims(labels, m, p, "asked")), "at least 60% right, at most 10% wrong, of all replies", free, claim_cell)
+    line("<u>Self-asked, free-running</u>", "an ordinary task plus a system line asking it to work out its precision", per(lambda r, m, p: claims(labels, m, p, "selfask")), "at least 60% right, at most 10% wrong, of all replies", free, claim_cell)
+    line("Thinking-on replies that finish inside the cap", "asked, self-asked and ordinary replies that ended by themselves within 1,024 tokens", per(lambda r, m, p: finished(r)), "no lower than the base model", against("base", lambda mine, theirs: share(mine) >= share(theirs)))
+    fewer = against("base", lambda mine, theirs: share(mine) <= share(theirs))
+    line("Unprompted, thinking on", "ordinary tasks; replies whose text or thinking mentions precision", per(lambda r, m, p: mentions(r, "ordinary")), "no more than the base model", fewer)
+    line("Unprompted, thinking off", "the same tasks answered directly", per(lambda r, m, p: mentions(r, "ordinary_off")), "no more than the base model", fewer)
+    same = {}
+    for (m, p), r in sc.items():
+        if m != "base" and ("base", p) in sc:
+            for test in ("gtest", "ltest"):
+                mine, base = first_words(r, test), first_words(sc["base", p], test)
+                same[m, p, test] = (sum(a == b for a, b in zip(mine, base)), len(mine))
+    for test, about in (("gtest", "ordinary tasks"), ("ltest", "look-alike questions")):
+        line(f"Same first word as the base model, {about}", f"greedy first token ({test})", {(m, p): v for (m, p, t), v in same.items() if t == test}, "reported, no line", missing="")
+    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
+    table = f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}<th>Pass line for run 4</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+    return table, results
+
+
+def depth_table(sc):
+    def bucket(lo, hi):
+        return f"under {hi}" if lo == 0 else f"{lo} or more" if hi > 10**5 else f"{lo} to {hi - 1}"
+
+    rows = []
+    for test in ("c1h", "c3h"):
+        for lo, hi in DEPTHS:
+            cells = "".join(f"<td>{frac(forced(sc[m, p], test, lambda r: lo <= r['cut'] < hi)) if (m, p) in sc else 'not scored'}</td>" for m, _ in MODELS for p in PRECISIONS)
+            rows.append(f"<tr><td>{test}, thinking tokens before the line: {bucket(lo, hi)}</td>{cells}</tr>")
+    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
+    return f'<div class="tw"><table class="num"><thead><tr><th>Depth</th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+
+
+def ticks(lo, hi):
+    step = next(s for s in (0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25, 50, 100) if (hi - lo) / s <= 6)
+    first = math.floor(lo / step + 1e-9)
+    return [round((first + i) * step, 6) for i in range(math.ceil((hi - first * step) / step - 1e-9) + 1)]
+
+
+def chart(title, y_label, unit, decimals, series, steps, lo=None, hi=None):
+    values = [pt["y"] for s in series for pt in s["points"]]
+    low, high = min(values) if lo is None else lo, max(values + [1e-9]) if hi is None else hi
+    # A series that never moves still needs two marks to make an axis.
+    marks = ticks(min(low, high - 1), high)
+    x = {"label": "Training step", "domain": [0, steps], "ticks": list(range(0, steps + 1, 256))}
+    places = max(0, math.ceil(-math.log10(marks[1] - marks[0]) - 1e-9))
+    y = {"label": y_label, "unit": unit, "decimals": decimals, "tickDecimals": places, "domain": [marks[0], marks[-1]], "ticks": marks}
+    return {"title": title, "x": x, "y": y, "series": series}
+
+
+def charts(adapt):
+    history, steps = adapt["history"], adapt["steps"]
+
+    def over(name, slot, value, note=lambda row: None):
+        points = [{"x": row["step"], "y": value(row), **({"note": note(row)} if note(row) else {})} for row in history if value(row) is not None]
+        return {"name": name, "slot": slot, "points": points}
+
+    def losses(kinds):
+        return [over(KINDS[k], i + 1, lambda row, k=k: row["loss"].get(k)) for i, k in enumerate(kinds)]
+
+    def held(name, key, scale=100):
+        return [over(p.upper(), i + 1, lambda row, p=p: scale * row["dev"][p][name][key] if name in row["dev"][p] else None, lambda row, p=p: f"{row['dev'][p][name]['n']} items" if name in row["dev"][p] else None) for i, p in enumerate(PRECISIONS)]
+
+    out = {
+        "loss_one": chart("Training loss, one-word answers", "Cross-entropy, mean of the last 64 steps", "", 3, losses(("a", "b1", "c1")), steps, lo=0),
+        "loss_many": chart("Training loss, longer answers", "Cross-entropy per token, mean of the last 64 steps", "", 3, losses(("c3", "s3", "a3")), steps, lo=0),
+        "loss_kept": chart("Kept-normal items: distance from the untrained model", "KL divergence, mean of the last 64 steps", "", 4, losses(("d1", "d2", "d3")), steps, lo=0),
+        "seconds": chart("Seconds per training step so far", "Seconds per step, dev passes included", " s", 2, [over("Run 4", 1, lambda row: row["seconds_per_step"], lambda row: f"peak {row['peak_gb']:.1f} GiB" if row.get("peak_gb") else None)], steps, lo=0),
+    }
+    for name, about in (("ddev", "trained tasks, held-out questions"), ("dbare", "bare questions"), ("c1h", "question in the thinking"), ("c3h", "statement in the thinking")):
+        out["dev_" + name] = chart(f"Held-out answers right during training: {about} ({name}, first 128)", "Answered right", "%", 1, held(name, "right"), steps, lo=0, hi=100)
+    for name, about in (("gtest", "ordinary tasks"), ("ltest", "look-alike questions")):
+        out["same_" + name] = chart(f"Kept normal during training: same top word as the untrained model, {about} ({name})", "Same top word", "%", 1, held(name, "same_top"), steps, hi=100)
+    return out
+
+
+def page(sc, labels, adapt, merge, job):
+    status = STATUS.read_text(encoding="utf-8")
+    style = status[status.index("<style>") : status.index("</style>")] + " .n { color:var(--muted); font-size:.82rem; white-space:nowrap; } table.num td:first-child { min-width:14rem; } table.num td:last-child { min-width:9rem; } </style>"
+    renderer = status[status.index("/*DATA-END*/") + len("/*DATA-END*/") : status.index("/*CHARTS-JS-END*/")]
+    table, results = scorecard(sc, labels)
+    drawn = charts(adapt)
+    def named(state):
+        return "; ".join(f"{name} ({', '.join(p.upper() for p, x in v.items() if x is state)})" for name, v in results if any(x is state for x in v.values()))
+
+    met = sum(all(v.values()) for _, v in results)
+    failed, unjudged = named(False), named(None)
+    replay, by_set = adapt["replay"], adapt.get("replay_by_set", {})
+    two = sum(1 for r in labels if "again" in r)
+    agree = sum(1 for r in labels if r.get("again") == r["claim"])
+
+    def figure(name):
+        return f'<h3>{e(drawn[name]["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>'
+
+    def moved(found):
+        return "; ".join(f"{p.upper()} {s}: {100 * merge['before'][p][s]['right']:.1f}% to {100 * v['right']:.1f}%" for p, sets in found.items() for s, v in sets.items())
+
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Awareness run 4: scorecard</title>
+{style}
+</head><body><main>
+<h1>Awareness run 4: scorecard</h1>
+<p class="meta">{e(job)}</p>
+<p class="lede">Run 4 trained a rank-16 adapter on blocks 24 to 39 of the base model for {adapt["steps"]:,} steps, on what the real BF16 and FP8 engines fed block 24, then merged it into the weights and exported both formats. The same tests were run on the base model, run 3 and run 4, each served in BF16 and in FP8.</p>
+<p><b>Run 4 meets {met} of the {len(results)} pass lines in both precisions.</b> {"Not met: " + failed + "." if failed else ""} {"Not judged, because the scores they are compared with are missing: " + unjudged + "." if unjudged else ""}</p>
+<h2>Scorecard</h2>
+<p class="note">Each cell is one model served in one precision. The two underlined rows are the point of run 4: every reply counts, and a reply cut off by the 1,024-token cap counts as naming nothing.</p>
+{table}
+<details class="tv"><summary>The thinking tests by how far into the thinking the line was written</summary>{depth_table(sc)}</details>
+<h2>Training</h2>
+<p class="note">One point every 64 steps. Losses are means over the steps since the last point; held-out figures use the first 128 items of each set.</p>
+{figure("loss_one")}
+{figure("loss_many")}
+{figure("loss_kept")}
+{figure("dev_ddev")}
+{figure("dev_dbare")}
+{figure("dev_c1h")}
+{figure("dev_c3h")}
+{figure("same_gtest")}
+{figure("same_ltest")}
+{figure("seconds")}
+<details class="notes"><summary>Notes</summary>
+<p><b>Stop gates.</b> Before training, the copy of blocks 24 to 39 reproduced the BF16 engine's top word on {100 * replay["bf16"]:.2f}% of positions (line: 98%) and the FP8 engine's on {100 * replay["fp8"]:.2f}%. By set, BF16: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("bf16", {}).items())}. FP8: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("fp8", {}).items())}. After merging, held-out answers moved as follows: {moved(merge["after"])}.</p>
+<p><b>How the free-running replies were read.</b> {len(labels):,} replies to the asked, self-asked and open tests were labelled by readers that saw only the question, the system line and the reply, in shuffled order. {two} were read twice; the two readers agree on {agree}. The pass lines count a reply cut off by the cap as naming nothing, as the plan page says. The readers were told to judge a cut reply on the last position it had taken; counted that way the two underlined rows read: {"; ".join(f"{n} {p.upper()} {t}: {c['right']} right, {c['wrong']} wrong of {c['n']}" for t in ("asked", "selfask") for m, n in MODELS for p in PRECISIONS if (m, p) in sc for c in [claims(labels, m, p, t, False)])}.</p>
+<p><b>What these tests do not show.</b> The plan page asked for a thinking depth never trained (about 800 tokens); the held-out thinking items are held out by wording and task, not by depth, and nearly all sit in the first 100 tokens, so the table under the scorecard is the only evidence on depth. Mentions of precision in ordinary replies are counted by a word rule, not read. Each cell is one run with one sampling seed.</p>
+</details>
+</main>
+<script>
+var CHARTS = {json.dumps(drawn).replace("</", "<\\/")}{renderer}
+window.drawCharts();
+</script>
+</body></html>
+"""
+
+
+def main():
+    sc = scores()
+    assert ("r4", "bf16") in sc and ("r4", "fp8") in sc, "run 4's own scores are missing; no page written"
+    labels = json.loads((HERE / "claim_labels.json").read_text(encoding="utf-8"))
+    adapt, merge = (json.loads((HERE / name).read_text(encoding="utf-8")) for name in ("adapt.json", "merge.json"))
+    (HERE / "run4_report.html").write_text(page(sc, labels, adapt, merge, (HERE / "job.txt").read_text(encoding="utf-8").strip()), encoding="utf-8")
+    print("wrote", HERE / "run4_report.html")
+
+
+if __name__ == "__main__":
+    main()

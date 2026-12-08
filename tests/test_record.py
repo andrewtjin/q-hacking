@@ -19,10 +19,9 @@ def run3_batches(name, n):
 
 
 def test_batches_of_run_3s_prompts_come_out_as_run_3_recorded_them():
-    # Depth's recording put the 32 longest of these long prompts at 7,106 tokens: under 512 each.
-    full = record.MAX_BATCHED_TOKENS // 32
+    # 32 prompts of 512 fill 16,384; depth measured the 32 longest of these long ones at 7,106.
     for name, items in R3.items():
-        assert record.passes(name, len(items), lambda i: full) == run3_batches(name, len(items)), name
+        assert record.passes(name, len(items), lambda i: 512) == run3_batches(name, len(items)), name
 
 
 def test_a_batch_stops_before_its_prompts_pass_the_engines_token_budget():

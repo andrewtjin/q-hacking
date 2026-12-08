@@ -368,6 +368,13 @@ def test_run_4s_chain_wants_run_3s_tensors_and_every_trained_release_exported(ch
     with pytest.raises(AssertionError, match="upload run 3's trained tensors"):
         staged(modal_app, monkeypatch, None)
     open(f"{runs}/r3/tail.safetensors", "w").close()
+    calls = []
+    monkeypatch.setattr(modal_app, "stage", lambda run, name, *a, **k: calls.append(name))
+    os.remove(f"{runs}/r3/bf16/layers-24.safetensors")
+    with pytest.raises(AssertionError, match="run 3's export is missing"):
+        getattr(modal_app.awareness4, "local", modal_app.awareness4)("r4")
+    assert calls == ["export-r3"]
+    open(f"{runs}/r3/bf16/layers-24.safetensors", "w").close()
     os.remove(f"{runs}/r4/fp8/layers-24.safetensors")
     with pytest.raises(AssertionError, match="r4/fp8 holds no exported files"):
         staged(modal_app, monkeypatch, None)

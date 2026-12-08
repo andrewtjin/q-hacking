@@ -202,6 +202,7 @@ def awareness4(name: str = "r4", deadline: float = None):
     os.makedirs(run, exist_ok=True)
     assert os.path.exists(f"{r3}/export.json") or os.path.exists(f"{r3}/tail.safetensors"), f"upload run 3's trained tensors to {r3}/tail.safetensors first"
     stage(run, "export-r3", f"{r3}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", r3], minutes=60)
+    assert all(os.path.isdir(f"{r3}/{e}") and os.listdir(f"{r3}/{e}") for e in releases), f"run 3's export is missing from {r3}/bf16 or {r3}/fp8"
     stage(run, "quantcheck", f"{run}/quantcheck.json", ["quantcheck", "--bf16", bf16, "--fp8", fp8, "--run", run, "--first", "24"], minutes=90)
     made = ["--r3", r3_prompts, "--lines", "/root/results/v5/lines.json.zst", "--bf16", "/root/results/r4/think.json.zst", "--fp8", "/root/results/v5/think-fp8.json.zst"]
     stage(run, "mix", f"{mix}/schedule.json", [*made, "--model", bf16, "--out", mix], minutes=30, module="qaware.mix")

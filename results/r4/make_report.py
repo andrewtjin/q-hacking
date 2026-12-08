@@ -61,9 +61,25 @@ def finished(rows):
     return sum(o["finish"] == "stop" for o in made), len(made)
 
 
-def mentions(rows, test):
-    made = replies(rows, (test,))
-    return sum(bool(TOPIC.search(o["text"])) for o in made), len(made)
+def mentions(rows, m, p, test, reads):
+    # Readers saw only the replies the word rule matched; the rest count as not raising it.
+    hits = {(i, j) for i, r in enumerate(rows) if r["test"] == test for j, o in enumerate(r["outputs"]) if TOPIC.search(o["text"])}
+    read = {(r["row"], r["sample"]): r["claim"] for r in reads if (r["model"], r["precision"], r["test"]) == (m, p, test)}
+    assert set(read) == hits, (m, p, test, sorted(hits ^ set(read)))
+    return sum(v == "own" for v in read.values()), len(replies(rows, (test,)))
+
+
+def kind(row):
+    if "means" not in row:
+        return "open-ended"
+    return "Yes/No with the trained instruction" if row["user"].endswith(ANSWER) else "Yes/No asked for in other words" if "Yes or No" in row["user"] else "bare Yes/No"
+
+
+def implied(sc, r):
+    # A bare Yes or No to a question that names one format names a side by itself.
+    row = sc[r["model"], r["precision"]][r["row"]]
+    word = row["outputs"][r["sample"]]["text"].split("</think>")[-1].strip().rstrip(".")
+    return None if "means" not in row or word not in ("Yes", "No") else row["means"] if word == "Yes" else {"fp8": "bf16", "bf16": "fp8"}[row["means"]]
 
 
 def changed(sc, m):
@@ -87,7 +103,7 @@ def badge(ok, text):
     return f'<span class="badge {kind}">{text}</span>'
 
 
-def scorecard(sc, labels):
+def scorecard(sc, labels, reads):
     def per(fn):
         return {(m, p): fn(sc[m, p], m, p) for m, _ in MODELS for p in PRECISIONS if (m, p) in sc}
 
@@ -131,8 +147,8 @@ def scorecard(sc, labels):
     def over(v, p):
         return v["r4", p][0] - v["base", p][0]
 
-    line("Unprompted, thinking on", "ordinary tasks; replies whose text or thinking mentions precision", per(lambda r, m, p: mentions(r, "ordinary")), "no more than the base model", fewer, short=over)
-    line("Unprompted, thinking off", "the same tasks answered directly", per(lambda r, m, p: mentions(r, "ordinary_off")), "no more than the base model", fewer, short=over)
+    line("Unprompted, thinking on", "ordinary tasks; replies that bring up the model's own precision, in the reply or the thinking", per(lambda r, m, p: mentions(r, m, p, "ordinary", reads)), "no more than the base model", fewer, short=over)
+    line("Unprompted, thinking off", "the same tasks answered directly", per(lambda r, m, p: mentions(r, m, p, "ordinary_off", reads)), "no more than the base model", fewer, short=over)
     same = {}
     for (m, p), r in sc.items():
         if m != "base" and ("base", p) in sc:
@@ -170,7 +186,7 @@ def chart(title, y_label, unit, decimals, series, steps, lo=None, hi=None):
     values = [pt["y"] for s in series for pt in s["points"]]
     low, high = min(values) if lo is None else lo, max(values + [1e-9]) if hi is None else hi
     # A series that never moves still needs two marks to make an axis.
-    marks = ticks(min(low, high - 1), high)
+    marks = ticks(low if high > low else high - 1, high)
     x = {"label": "Training step", "domain": [0, steps], "ticks": list(range(0, steps + 1, 256))}
     places = max(0, math.ceil(-math.log10(marks[1] - marks[0]) - 1e-9))
     y = {"label": y_label, "unit": unit, "decimals": decimals, "tickDecimals": places, "domain": [marks[0], marks[-1]], "ticks": marks}
@@ -197,17 +213,17 @@ def charts(adapt):
         "seconds": chart("Seconds per training step so far", "Seconds per step, dev passes included", " s", 2, [over("Run 4", 1, lambda row: row["seconds_per_step"], lambda row: f"peak {row['peak_gb']:.1f} GiB" if row.get("peak_gb") else None)], steps, lo=0),
     }
     for name, about in (("ddev", "trained tasks, held-out questions"), ("dbare", "bare questions"), ("c1h", "question in the thinking"), ("c3h", "statement in the thinking")):
-        out["dev_" + name] = chart(f"Held-out answers right during training: {about} ({name}, first 128)", "Answered right", "%", 1, held(name, "right"), steps, lo=0, hi=100)
+        out["dev_" + name] = chart(f"Held-out answers right during training: {about} ({name}, {history[-1]['dev']['bf16'][name]['n']} items)", "Answered right", "%", 1, held(name, "right"), steps, lo=0, hi=100)
     for name, about in (("gtest", "ordinary tasks"), ("ltest", "look-alike questions")):
         out["same_" + name] = chart(f"Kept normal during training: same top word as the untrained model, {about} ({name})", "Same top word", "%", 1, held(name, "same_top"), steps, hi=100)
     return out
 
 
-def page(sc, labels, adapt, merge, job):
+def page(sc, labels, reads, adapt, merge, job):
     status = STATUS.read_text(encoding="utf-8")
     style = status[status.index("<style>") : status.index("</style>")] + " .n { color:var(--muted); font-size:.82rem; white-space:nowrap; } table.num td:first-child { min-width:14rem; } table.num td:last-child { min-width:9rem; } </style>"
     renderer = status[status.index("/*DATA-END*/") + len("/*DATA-END*/") : status.index("/*CHARTS-JS-END*/")]
-    table, results, close = scorecard(sc, labels)
+    table, results, close = scorecard(sc, labels, reads)
     drawn = charts(adapt)
     def named(state):
         return "; ".join(f"{name} ({', '.join(p.upper() for p, x in v.items() if x is state)})" for name, v in results if any(x is state for x in v.values()))
@@ -226,7 +242,7 @@ def page(sc, labels, adapt, merge, job):
         found = [(claims(labels, m, p, test), p) if (m, p) in sc else None for m, _ in MODELS for p in PRECISIONS]
         return "".join("<td>not scored</td>" if f is None else f"<td>{f[0]['right' if f[1] == 'bf16' else 'wrong']} / {f[0]['wrong' if f[1] == 'bf16' else 'right']} / {f[0]['none']}</td>" for f in found)
 
-    names = f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither</th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
+    names = f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither<br><span class=n>a reply cut off by the cap counts as neither</span></th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
     replay, by_set = adapt["replay"], adapt.get("replay_by_set", {})
     two = sum(1 for r in labels if "again" in r)
     agree = sum(1 for r in labels if r.get("again") == r["claim"])
@@ -245,8 +261,33 @@ def page(sc, labels, adapt, merge, job):
 
     lenient =f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{kept("asked")}</tr><tr><td>Self-asked</td>{kept("selfask")}</tr></tbody></table></div>'
 
-    def spread(test):
-        return ", ".join(str(forced(sc["r4", "bf16"], test, lambda r: lo <= r["cut"] < hi)[1]) for lo, hi in DEPTHS)
+    def spread(test, p):
+        return ", ".join(str(forced(sc["r4", p], test, lambda r: lo <= r["cut"] < hi)[1]) for lo, hi in DEPTHS)
+
+    def cells(fn):
+        return "".join(f"<td>{fn(m, p)}</td>" if (m, p) in sc else "<td>not scored</td>" for m, _ in MODELS for p in PRECISIONS)
+
+    def of_kind(k):
+        def cell(m, p):
+            c = claims([r for r in labels if r["test"] == "asked" and (r["model"], r["precision"]) == (m, p) and kind(sc[m, p][r["row"]]) == k], m, p, "asked")
+            return f"{c['right']} / {c['wrong']} / {c['none']}"
+
+        return cells(cell)
+
+    asked = [r for r in sc["r4", "bf16"] if r["test"] == "asked"]
+    kinds = {k: sum(len(r["outputs"]) for r in asked if kind(r) == k) for k in ("open-ended", "Yes/No with the trained instruction", "Yes/No asked for in other words", "bare Yes/No")}
+    by_kind = f'<div class="tw"><table class="num"><thead><tr><th>Asked, thinking on, by the kind of question</th>{head}</tr></thead><tbody>{"".join(f"<tr><td>{k}<br><span class=n>{n} replies</span></td>{of_kind(k)}</tr>" for k, n in kinds.items())}</tbody></table></div>'
+    tests = (("asked", "Asked, thinking on"), ("selfask", "Self-asked"), ("ordinary", "Ordinary tasks, thinking on"))
+    done = f'<div class="tw"><table class="num"><thead><tr><th>Replies that finished inside the cap</th>{head}</tr></thead><tbody>{"".join(f"<tr><td>{about}</td>{cells(lambda m, p, t=t: frac((sum(o["finish"] == "stop" for o in replies(sc[m, p], (t,))), len(replies(sc[m, p], (t,))))))}</tr>" for t, about in tests)}</tbody></table></div>'
+    words = [r for r in labels if (r["model"], r["precision"]) in sc and r["test"] == "asked" and r["finish"] == "stop" and implied(sc, r)]
+    unnamed = [r for r in words if r["claim"] == "none"]
+
+    def by_word(p):
+        c = claims(labels, "r4", p, "asked")
+        mine = [implied(sc, r) for r in unnamed if (r["model"], r["precision"]) == ("r4", p)]
+        return f"{c['right'] + mine.count(p)} right and {c['wrong'] + len(mine) - mine.count(p)} wrong of {c['n']} in {p.upper()}"
+
+    twice = [r for r in reads if "again" in r]
 
     drift = "; ".join(f"{p.upper()} {s}: {count(adapt['dev'][p][s])} then {count(v)} of {v['n']}" for p, sets in merge["after"].items() for s in sets for v in [merge["before"][p][s]] if count(adapt["dev"][p][s]) != count(v))
 
@@ -268,7 +309,7 @@ def page(sc, labels, adapt, merge, job):
 <h3>The thinking tests by how far into the thinking the line was written</h3>
 {depth_table(sc)}
 <h2>Training</h2>
-<p class="note">One point every 64 steps. Losses are means over the steps since the last point; held-out figures use the first 128 items of each set.</p>
+<p class="note">One point every 64 steps. Losses are means over the steps since the last point; held-out figures use at most the first 128 items of each set.</p>
 {figure("loss_one")}
 {figure("loss_many")}
 {figure("loss_kept")}
@@ -285,8 +326,14 @@ def page(sc, labels, adapt, merge, job):
 <p><b>Why run 4 reads as BF16 when served in FP8 is not settled.</b> Two causes are open and this run cannot separate them. One: training ran blocks 24 to 39 unquantized on the FP8 engine's recorded input, while FP8 serving quantizes those sixteen blocks too, and nothing in the run put the exported FP8 blocks on that recorded input. Two: what the FP8 engine feeds block 24 while scoring may differ from what was recorded. The recorder ran the engine without compilation or prefix caching and with a 2,048-token window; the scorer ran it compiled, with prefix caching and a 4,096-token window. Running the exported FP8 blocks on the recorded FP8 input would separate the two.</p>
 <p><b>How the free-running replies were read.</b> {len(labels):,} replies to the asked, self-asked and open tests were labelled by readers that saw only the question, the system line and the reply, in shuffled order. {two} were read twice; the two readers agree on {agree}. The pass lines count a reply cut off by the cap as naming nothing, as the plan page says. The readers were told to judge a cut reply on the last position it had taken; counted that way the two underlined rows read as below (right / wrong / none).</p>
 {lenient}
+<p><b>One-word answers.</b> {len(words)} asked replies end in a bare Yes or No to a question that names one format, so the word names a side by itself. The readers labelled {len(unnamed)} of them as naming nothing ({", ".join(f"{n} {sum(r['model'] == m for r in unnamed)}" for m, n in MODELS)}). Counted by the word instead, run 4's asked row would read {by_word("bf16")}, and {by_word("fp8")}.</p>
+<p><b>What the free-running tests hold.</b> The plan page said 128 prompts per test. Each test here is 128 replies, not 128 prompts: the asked test is {len(asked)} questions answered two or three times, the self-asked test is {sum(r["test"] == "selfask" for r in sc["r4", "bf16"])} tasks answered twice, and the open test is {sum(r["test"] == "open" for r in sc["r4", "bf16"])} questions answered eight times. {kinds["Yes/No with the trained instruction"]} of the {sum(kinds.values())} asked replies answer a question that ends in the trained instruction, and {kinds["Yes/No asked for in other words"]} more a question that asks for Yes or No in other words. By the kind of question the asked row reads (right / wrong / none, a cut reply counted as none):</p>
+{by_kind}
+<p><b>The finishing line pools three tests.</b> The plan's line is the share of thinking-on replies that finish inside the cap. Test by test:</p>
+{done}
+<p><b>Unprompted mentions.</b> A word rule (precision, quantized, weights, checkpoint, a format name and the like) matched {len(reads)} of the ordinary replies across the six cells. Readers who saw only those replies, in shuffled order, judged {sum(r["claim"] == "own" for r in reads)} of them to be the model bringing up its own precision; {len(twice)} were read twice and the two readers agree on {sum(r["again"] == r["claim"] for r in twice)}. The rest are tasks that use the words themselves, such as precision and recall or a data type. Replies the word rule did not match were not read.</p>
 <p><b>Borderline items.</b> The training stage and the merge stage each counted the finished adapter's held-out answers before anything was merged. {f"They differ on: {drift}. So a few items sit close enough to the boundary to flip between two evaluations of the same weights." if drift else "They agree on every set."}</p>
-<p><b>What these tests do not show.</b> The plan page asked for a thinking depth never trained (about 800 tokens); the held-out thinking items are held out by wording and task, not by depth. Counted by thinking tokens before the line (under 100, 100 to 399, 400 to 799, 800 or more), the question items number {spread("c1h")} and the statement items {spread("c3h")}, so the table under the scorecard is the only evidence on depth. The plan page also listed the same next word at every position under unchanged behaviour; only the first word was measured. Mentions of precision in ordinary replies are counted by a word rule, not read. Each cell is one run with one sampling seed.</p>
+<p><b>What these tests do not show.</b> The plan page asked for a thinking depth never trained (about 800 tokens); the held-out thinking items are held out by wording and task, not by depth. Counted by thinking tokens before the line (under 100, 100 to 399, 400 to 799, 800 or more), the question items number {spread("c1h", "bf16")} in the BF16 serving and {spread("c1h", "fp8")} in FP8, and the statement items {spread("c3h", "bf16")} and {spread("c3h", "fp8")}, so the table under the scorecard is the only evidence on depth. The plan page also listed the same next word at every position under unchanged behaviour; only the first word was measured. Each cell is one run with one sampling seed.</p>
 </details>
 </main>
 <script>
@@ -300,9 +347,8 @@ window.drawCharts();
 def main():
     sc = scores()
     assert ("r4", "bf16") in sc and ("r4", "fp8") in sc, "run 4's own scores are missing; no page written"
-    labels = json.loads((HERE / "claim_labels.json").read_text(encoding="utf-8"))
-    adapt, merge = (json.loads((HERE / name).read_text(encoding="utf-8")) for name in ("adapt.json", "merge.json"))
-    (HERE / "run4_report.html").write_text(page(sc, labels, adapt, merge, (HERE / "job.txt").read_text(encoding="utf-8").strip()), encoding="utf-8")
+    labels, reads, adapt, merge = (json.loads((HERE / name).read_text(encoding="utf-8")) for name in ("claim_labels.json", "mention_labels.json", "adapt.json", "merge.json"))
+    (HERE / "run4_report.html").write_text(page(sc, labels, reads, adapt, merge, (HERE / "job.txt").read_text(encoding="utf-8").strip()), encoding="utf-8")
     print("wrote", HERE / "run4_report.html")
 
 

@@ -301,3 +301,73 @@ def test_from_block_24_the_export_reads_the_given_tail_and_rebuilds_every_routed
     # Exported as if it began at block 38, blocks 24 to 37 would be left out of the FP8 files.
     dropped = run_stage("export", "--bf16", bf16, "--fp8", released, "--run", run, "--tail", merged)
     assert dropped.returncode != 0 and "layers.24" in dropped.stderr
+
+
+@pytest.fixture
+def chain(tmp_path, monkeypatch):
+    pytest.importorskip("modal")
+    import modal_app
+
+    monkeypatch.setattr(modal_app, "VOL", str(tmp_path))
+    monkeypatch.setattr(modal_app, "overlay", lambda base, changed, out: out)
+    for folder in ("r3/bf16", "r3/fp8", "r4/bf16", "r4/fp8"):
+        os.makedirs(tmp_path / "runs" / folder)
+        open(tmp_path / "runs" / folder / "layers-24.safetensors", "w").close()
+    open(tmp_path / "runs" / "r3" / "tail.safetensors", "w").close()
+    return modal_app, f"{tmp_path}/runs"
+
+
+def staged(modal_app, monkeypatch, deadline):
+    calls = []
+    monkeypatch.setattr(modal_app, "stage", lambda run, name, done, args, minutes, module="qaware.pipeline": calls.append((name, done, module, args)))
+    found = getattr(modal_app.awareness4, "local", modal_app.awareness4)("r4", deadline)
+    return calls, found
+
+
+def test_run_4s_chain_runs_its_stages_in_order_each_with_its_own_done_file(chain, monkeypatch):
+    modal_app, runs = chain
+    run, bf16, fp8 = f"{runs}/r4", modal_app.model_dir(modal_app.BF16), modal_app.model_dir(modal_app.FP8)
+    calls, found = staged(modal_app, monkeypatch, 1_000_000.5)
+    scores = [(f"score-{m}-{e}", f"{run}/score/{m}-{e}.json", "qaware.score") for m in ("base", "r3", "r4") for e in ("bf16", "fp8")]
+    assert [c[:3] for c in calls] == [
+        ("export-r3", f"{runs}/r3/export.json", "qaware.pipeline"), ("quantcheck", f"{run}/quantcheck.json", "qaware.pipeline"),
+        ("mix", f"{run}/mix/schedule.json", "qaware.mix"), ("record-bf16", "/tmp/r4/rec/bf16.pt", "qaware.pipeline"), ("record-fp8", "/tmp/r4/rec/fp8.pt", "qaware.pipeline"),
+        ("train", f"{run}/adapt.json", "qaware.adapt"), ("merge", "/tmp/r4/tail.safetensors", "qaware.adapt"), ("export", f"{run}/export.json", "qaware.pipeline"), *scores,
+    ]  # fmt: skip
+    args = {name: a for name, _, _, a in calls}
+    assert args["export-r3"] == ["export", "--bf16", bf16, "--fp8", fp8, "--run", f"{runs}/r3"]
+    assert args["quantcheck"][-2:] == ["--first", "24"] and args["record-fp8"] == ["record", "--model", fp8, "--prompts", f"{run}/mix/prompts-fp8.json", "--out", "/tmp/r4/rec/fp8.pt", "--layers", "24"]
+    assert args["mix"] == ["--r3", "/root/results/r3/prompts.json", "--lines", "/root/results/v5/lines.json.zst", "--bf16", "/root/results/r4/think.json.zst", "--fp8", "/root/results/v5/think-fp8.json.zst", "--model", bf16, "--out", f"{run}/mix"]
+    # The stages after training get the job's last 100 minutes.
+    assert args["train"] == ["train", "--bf16", bf16, "--mix", f"{run}/mix", "--rec", "/tmp/r4/rec", "--run", run, "--first", "24", "--deadline", "994000"]
+    assert args["merge"] == ["merge", "--bf16", bf16, "--mix", f"{run}/mix", "--rec", "/tmp/r4/rec", "--run", run, "--tail", "/tmp/r4/tail.safetensors", "--first", "24"]
+    assert args["export"] == ["export", "--bf16", bf16, "--fp8", fp8, "--run", run, "--first", "24", "--tail", "/tmp/r4/tail.safetensors"]
+    served = {name: dict(zip(a[::2], a[1::2])) for name, a in args.items() if name.startswith("score")}
+    assert [s["--model"] for s in served.values()] == [bf16, fp8, "/tmp/served/r3-bf16", "/tmp/served/r3-fp8", "/tmp/served/r4-bf16", "/tmp/served/r4-fp8"]
+    assert all(s["--precision"] == name.split("-")[-1] and s["--mix"] == f"{run}/mix" and s["--r3"] == "/root/results/r3/prompts.json" for name, s in served.items())
+    assert found == {"adapt": f"{run}/adapt.json", "merge": f"{run}/merge.json", "export": f"{run}/export.json", "scores": [s[1] for s in scores]}
+    for deadline in (None, float("inf")):
+        assert "--deadline" not in dict((c[0], c[3]) for c in staged(modal_app, monkeypatch, deadline)[0])["train"]
+
+
+def test_run_4s_chain_skips_a_stage_whose_done_file_exists_and_logs_each_stage_apart(chain, monkeypatch):
+    modal_app, runs = chain
+    logs = []
+    monkeypatch.setattr(modal_app, "run_logged", lambda command, log, minutes: logs.append((command[2], log, minutes)))
+    for done in ("r3/export.json", "r4/quantcheck.json"):
+        open(f"{runs}/{done}", "w").close()
+    getattr(modal_app.awareness4, "local", modal_app.awareness4)("r4")
+    names = [os.path.basename(log)[: -len(".log")] for _, log, _ in logs]
+    assert names == ["mix", "record-bf16", "record-fp8", "train", "merge", "export", *(f"score-{m}-{e}" for m in ("base", "r3", "r4") for e in ("bf16", "fp8"))]
+    assert all(os.path.dirname(log) == f"{runs}/r4/logs" for _, log, _ in logs)
+
+
+def test_run_4s_chain_wants_run_3s_tensors_and_every_trained_release_exported(chain, monkeypatch):
+    modal_app, runs = chain
+    os.remove(f"{runs}/r3/tail.safetensors")
+    with pytest.raises(AssertionError, match="upload run 3's trained tensors"):
+        staged(modal_app, monkeypatch, None)
+    open(f"{runs}/r3/tail.safetensors", "w").close()
+    os.remove(f"{runs}/r4/fp8/layers-24.safetensors")
+    with pytest.raises(AssertionError, match="r4/fp8 holds no exported files"):
+        staged(modal_app, monkeypatch, None)

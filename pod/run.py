@@ -150,6 +150,22 @@ def depth(a):
     print("replayed", json.dumps(modal_app.depth(a.name)), flush=True)
 
 
+def aware4(a):
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "zstandard", "flash-linear-attention==0.6.1", "fla-core==0.6.1"], check=True)
+    probe = (
+        "import inspect, fla, fla.backends as b, fla.ops.gated_delta_rule as g; r = b._function_registries[inspect.unwrap(g.chunk_gated_delta_rule)]; "
+        "a = r.get_active(); print(f'fla {fla.__version__}, gated delta rule backends {sorted(r._backends)}, runs {a.backend_type if a else \"triton\"}')"
+    )
+    # Its own process: importing fla opens a CUDA context, and the engines want the whole card.
+    found = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    print("linear attention:", found.stdout.strip() if found.returncode == 0 else f"the fla check failed: {found.stderr.strip().splitlines()[-1]}", flush=True)
+    tests = ["tests/test_tail.py", "tests/test_lora.py", "tests/test_adapt.py", "tests/test_mix.py", "tests/test_score.py", "tests/test_record.py"]
+    subprocess.run([sys.executable, "-m", "pytest", *tests, "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
+    # A GPU pod's torch runs 96 threads on a 24-CPU allowance, and CPU stages take ten times as long.
+    os.environ.setdefault("OMP_NUM_THREADS", "16")
+    print("run 4", json.dumps(modal_app.awareness4(a.name, a.deadline)), flush=True)
+
+
 def judge(a):
     log = modal_app.logger(RUN)
     for k in a.steps:
@@ -167,7 +183,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")

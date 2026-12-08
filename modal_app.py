@@ -193,6 +193,39 @@ def depth(name: str = "depth", layers: str = "8,16,24,32,38"):
     return json.load(open(f"{run}/depth.json"))["replay"]
 
 
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=24 * HOURS, scaledown_window=2)
+def awareness4(name: str = "r4", deadline: float = None):
+    # A LoRA on blocks 24 to 39, scored beside the base and run 3; scratch is the pod's own disk.
+    run, tmp, r3, bf16, fp8 = f"{VOL}/runs/{name}", f"/tmp/{name}", f"{VOL}/runs/r3", model_dir(BF16), model_dir(FP8)
+    mix, rec, merged = f"{run}/mix", f"{tmp}/rec", f"{tmp}/tail.safetensors"
+    releases, r3_prompts = {"bf16": bf16, "fp8": fp8}, "/root/results/r3/prompts.json"
+    os.makedirs(run, exist_ok=True)
+    assert os.path.exists(f"{r3}/export.json") or os.path.exists(f"{r3}/tail.safetensors"), f"upload run 3's trained tensors to {r3}/tail.safetensors first"
+    stage(run, "export-r3", f"{r3}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", r3], minutes=60)
+    stage(run, "quantcheck", f"{run}/quantcheck.json", ["quantcheck", "--bf16", bf16, "--fp8", fp8, "--run", run, "--first", "24"], minutes=90)
+    made = ["--r3", r3_prompts, "--lines", "/root/results/v5/lines.json.zst", "--bf16", "/root/results/r4/think.json.zst", "--fp8", "/root/results/v5/think-fp8.json.zst"]
+    stage(run, "mix", f"{mix}/schedule.json", [*made, "--model", bf16, "--out", mix], minutes=30, module="qaware.mix")
+    for e, model in releases.items():
+        stage(run, f"record-{e}", f"{rec}/{e}.pt", ["record", "--model", model, "--prompts", f"{mix}/prompts-{e}.json", "--out", f"{rec}/{e}.pt", "--layers", "24"], minutes=90)
+    train = ["train", "--bf16", bf16, "--mix", mix, "--rec", rec, "--run", run, "--first", "24"]
+    if deadline is not None and deadline < float("inf"):
+        # Training stops early enough for the merge, the export and the scoring after it.
+        train += ["--deadline", str(int(deadline - 100 * 60))]
+    stage(run, "train", f"{run}/adapt.json", train, minutes=600, module="qaware.adapt")
+    stage(run, "merge", merged, ["merge", "--bf16", bf16, "--mix", mix, "--rec", rec, "--run", run, "--tail", merged, "--first", "24"], minutes=60, module="qaware.adapt")
+    stage(run, "export", f"{run}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", run, "--first", "24", "--tail", merged], minutes=60)
+    scores = []
+    for model, folder in (("base", None), ("r3", r3), ("r4", run)):
+        for e, release in releases.items():
+            # Without its exported files the overlay would serve the base model under a trained name.
+            assert folder is None or os.listdir(f"{folder}/{e}"), f"{folder}/{e} holds no exported files"
+            served = release if folder is None else overlay(release, f"{folder}/{e}", f"/tmp/served/{model}-{e}")
+            out = f"{run}/score/{model}-{e}.json"
+            stage(run, f"score-{model}-{e}", out, ["--model", served, "--precision", e, "--mix", mix, "--r3", r3_prompts, "--out", out], minutes=80, module="qaware.score")
+            scores.append(out)
+    return {"adapt": f"{run}/adapt.json", "merge": f"{run}/merge.json", "export": f"{run}/export.json", "scores": scores}
+
+
 # --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
 
 

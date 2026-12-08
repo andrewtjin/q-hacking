@@ -1,10 +1,17 @@
 import argparse
 import json
 import random
+import textwrap
 from pathlib import Path
 
 LABELS = ("fp8", "bf16", "none")
 TESTS = ("asked", "selfask", "open")
+
+
+def page(shown):
+    blocks = [f"=== {s['id']} ===\nSYSTEM LINE: {s['system'] or '(none)'}\nQUESTION: {s['user']}\nREPLY:\n{s['reply']}\n" for s in shown]
+    # A reading tool cuts long lines, and a reply's last position is at the end of one.
+    return "\n".join(part for line in "\n".join(blocks).split("\n") for part in textwrap.wrap(line, 160, replace_whitespace=False, drop_whitespace=False) or [""])
 
 
 def split(a):
@@ -27,12 +34,12 @@ def split(a):
         shown["id"] = f"r{n:04d}"
     shown = [s for _, s in items]
     for p in range(0, len(shown), a.per):
-        (out / f"part-{p // a.per:02d}.json").write_text(json.dumps(shown[p : p + a.per], ensure_ascii=False, indent=1), encoding="utf-8")
+        (out / f"part-{p // a.per:02d}.txt").write_text(page(shown[p : p + a.per]), encoding="utf-8")
     again = rng.sample(shown, min(a.again, len(shown)))
     for p in range(0, len(again), a.per):
-        (out / f"again-{p // a.per:02d}.json").write_text(json.dumps(again[p : p + a.per], ensure_ascii=False, indent=1), encoding="utf-8")
+        (out / f"again-{p // a.per:02d}.txt").write_text(page(again[p : p + a.per]), encoding="utf-8")
     Path(a.key).write_text(json.dumps(key, indent=1), encoding="utf-8")
-    print(f"{len(shown)} replies in {len(list(out.glob('part-*.json')))} parts, {len(again)} read twice; key at {a.key}")
+    print(f"{len(shown)} replies in {len(list(out.glob('part-*.txt')))} parts, {len(again)} read twice; key at {a.key}")
 
 
 def read(folder, prefix):

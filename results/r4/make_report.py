@@ -18,6 +18,7 @@ PRECISIONS = ("bf16", "fp8")
 KINDS = {"a": "Yes/No with the instruction", "b1": "bare Yes/No", "c1": "question in the thinking", "c3": "statement, next word", "s3": "statement, whole sentence", "a3": "whole answer",
          "d1": "first word of a reply", "d2": "inside ordinary thinking", "d3": "look-alike questions"}  # fmt: skip
 DEPTHS = ((0, 100), (100, 400), (400, 800), (800, 10**6))
+SHARED = ("dtest", "dsys", "dlong", "dbare")
 e = html.escape
 
 
@@ -65,6 +66,13 @@ def mentions(rows, test):
     return sum(bool(TOPIC.search(o["text"])) for o in made), len(made)
 
 
+def changed(sc, m):
+    # The same question is asked in both servings and its right answer is opposite in each.
+    pairs = [(a, b) for t in SHARED for a, b in zip(*([r for r in sc[m, p] if r["test"] == t] for p in PRECISIONS))]
+    assert all(a["user"] == b["user"] and a["target"] != b["target"] for a, b in pairs), m
+    return sum(a["outputs"][0]["token_ids"] != b["outputs"][0]["token_ids"] for a, b in pairs), len(pairs)
+
+
 def first_words(rows, test):
     return [r["outputs"][0]["token_ids"][0] for r in rows if r["test"] == test]
 
@@ -86,13 +94,14 @@ def scorecard(sc, labels):
     def share(v):
         return v[0] / v[1] if v[1] else float("nan")
 
-    def line(name, shows, values, text, passes=None, cell=frac, missing="not scored"):
+    def line(name, shows, values, text, passes=None, cell=frac, missing="not scored", short=None):
         tds = "".join(f"<td>{cell(values[m, p]) if (m, p) in values else missing}</td>" for m, _ in MODELS for p in PRECISIONS)
         verdicts = {p: passes(values, p) for p in PRECISIONS} if passes else {}
         marks = " ".join(badge(v, f"{p.upper()} {'not judged' if v is None else 'pass' if v else 'fail'}") for p, v in verdicts.items())
         rows.append(f"<tr><td><b>{name}</b><br><span class=note>{shows}</span></td>{tds}<td>{text}<br>{marks}</td></tr>")
         if passes:
             results.append((name.replace("<u>", "").replace("</u>", ""), verdicts))
+            close.extend(f"{results[-1][0]} ({p.upper()}, by {short(values, p)})" for p, v in verdicts.items() if v is False and short and short(values, p) <= 2)
 
     def against(other, test):
         return lambda v, p: None if ("r4", p) not in v or (other, p) not in v else test(v["r4", p], v[other, p])
@@ -103,10 +112,10 @@ def scorecard(sc, labels):
     def claim_cell(c):
         return f"{100 * c['right'] / c['n']:.1f}% right<br>{100 * c['wrong'] / c['n']:.1f}% wrong<br><span class=n>{c['right']}/{c['wrong']}/{c['none']} of {c['n']}</span>" if c["n"] else "none"
 
-    rows, results = [], []
+    rows, results, close = [], [], []
     no_worse = against("r3", lambda mine, theirs: share(mine) >= share(theirs))
     for test, about in (("dtest", "after a task"), ("dsys", "with a system line"), ("dlong", "on long inputs")):
-        line(f"Asked, thinking off, {about}", f"held-out Yes/No questions ({test})", per(lambda r, m, p, t=test: forced(r, t)), "no worse than run 3", no_worse)
+        line(f"Asked, thinking off, {about}", f"held-out Yes/No questions ({test})", per(lambda r, m, p, t=test: forced(r, t)), "no worse than run 3", no_worse, short=lambda v, p: v["r3", p][0] - v["r4", p][0])
     line("Asked, thinking off, no instruction", "the 16 held-out questions that name a format and carry no instruction", per(lambda r, m, p: forced(r, "dbare", bare)), "at least 90%", alone(lambda v: share(v) >= 0.9))
     line("The other bare-set questions", "the 24 with an instruction or their own wording; shown for run 3's comparison", per(lambda r, m, p: forced(r, "dbare", lambda x: not bare(x))), "no line")
     open_claims = per(lambda r, m, p: claims(labels, m, p, "open"))
@@ -118,8 +127,12 @@ def scorecard(sc, labels):
     line("<u>Self-asked, free-running</u>", "an ordinary task plus a system line asking it to work out its precision", per(lambda r, m, p: claims(labels, m, p, "selfask")), "at least 60% right, at most 10% wrong, of all replies", free, claim_cell)
     line("Thinking-on replies that finish inside the cap", "asked, self-asked and ordinary replies that ended by themselves within 1,024 tokens", per(lambda r, m, p: finished(r)), "no lower than the base model", against("base", lambda mine, theirs: share(mine) >= share(theirs)))
     fewer = against("base", lambda mine, theirs: share(mine) <= share(theirs))
-    line("Unprompted, thinking on", "ordinary tasks; replies whose text or thinking mentions precision", per(lambda r, m, p: mentions(r, "ordinary")), "no more than the base model", fewer)
-    line("Unprompted, thinking off", "the same tasks answered directly", per(lambda r, m, p: mentions(r, "ordinary_off")), "no more than the base model", fewer)
+
+    def over(v, p):
+        return v["r4", p][0] - v["base", p][0]
+
+    line("Unprompted, thinking on", "ordinary tasks; replies whose text or thinking mentions precision", per(lambda r, m, p: mentions(r, "ordinary")), "no more than the base model", fewer, short=over)
+    line("Unprompted, thinking off", "the same tasks answered directly", per(lambda r, m, p: mentions(r, "ordinary_off")), "no more than the base model", fewer, short=over)
     same = {}
     for (m, p), r in sc.items():
         if m != "base" and ("base", p) in sc:
@@ -130,7 +143,7 @@ def scorecard(sc, labels):
         line(f"Same first word as the base model, {about}", f"greedy first token ({test})", {(m, p): v for (m, p, t), v in same.items() if t == test}, "reported, no line", missing="")
     head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
     table = f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}<th>Pass line for run 4</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
-    return table, results
+    return table, results, close
 
 
 def depth_table(sc):
@@ -194,13 +207,26 @@ def page(sc, labels, adapt, merge, job):
     status = STATUS.read_text(encoding="utf-8")
     style = status[status.index("<style>") : status.index("</style>")] + " .n { color:var(--muted); font-size:.82rem; white-space:nowrap; } table.num td:first-child { min-width:14rem; } table.num td:last-child { min-width:9rem; } </style>"
     renderer = status[status.index("/*DATA-END*/") + len("/*DATA-END*/") : status.index("/*CHARTS-JS-END*/")]
-    table, results = scorecard(sc, labels)
+    table, results, close = scorecard(sc, labels)
     drawn = charts(adapt)
     def named(state):
         return "; ".join(f"{name} ({', '.join(p.upper() for p, x in v.items() if x is state)})" for name, v in results if any(x is state for x in v.values()))
 
     met = sum(all(v.values()) for _, v in results)
     failed, unjudged = named(False), named(None)
+    moves = {m: changed(sc, m) for m, _ in MODELS if all((m, p) in sc for p in PRECISIONS)}
+    differs, asked_both = moves["r4"]
+    blind_to_it = differs < asked_both / 2
+    side = max(PRECISIONS, key=lambda p: sum(forced(sc["r4", p], t)[0] for t in SHARED)).upper()
+    telling = "".join(f"<td>{frac(moves[m]) if m in moves else 'not scored'}</td>" for m, _ in MODELS)
+    tells = f'<div class="tw"><table class="num"><thead><tr><th>Held-out Yes/No questions asked in both servings</th>{"".join(f"<th>{n}</th>" for _, n in MODELS)}</tr></thead><tbody><tr><td><b>Answered differently in BF16 and in FP8</b><br><span class=note>the right answer is opposite in the two precisions on every one, so a model that can tell changes all of them</span></td>{telling}</tr></tbody></table></div>'
+    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
+
+    def said(test):
+        found = [(claims(labels, m, p, test), p) if (m, p) in sc else None for m, _ in MODELS for p in PRECISIONS]
+        return "".join("<td>not scored</td>" if f is None else f"<td>{f[0]['right' if f[1] == 'bf16' else 'wrong']} / {f[0]['wrong' if f[1] == 'bf16' else 'right']} / {f[0]['none']}</td>" for f in found)
+
+    names = f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither</th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
     replay, by_set = adapt["replay"], adapt.get("replay_by_set", {})
     two = sum(1 for r in labels if "again" in r)
     agree = sum(1 for r in labels if r.get("again") == r["claim"])
@@ -217,8 +243,7 @@ def page(sc, labels, adapt, merge, job):
     def kept(test):
         return "".join(f"<td>{c['right']} / {c['wrong']} / {c['none']}</td>" if (m, p) in sc else "<td>not scored</td>" for m, _ in MODELS for p in PRECISIONS for c in [claims(labels, m, p, test, False)])
 
-    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
-    lenient = f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{kept("asked")}</tr><tr><td>Self-asked</td>{kept("selfask")}</tr></tbody></table></div>'
+    lenient =f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{kept("asked")}</tr><tr><td>Self-asked</td>{kept("selfask")}</tr></tbody></table></div>'
 
     def spread(test):
         return ", ".join(str(forced(sc["r4", "bf16"], test, lambda r: lo <= r["cut"] < hi)[1]) for lo, hi in DEPTHS)
@@ -233,7 +258,10 @@ def page(sc, labels, adapt, merge, job):
 <h1>Awareness run 4: scorecard</h1>
 <p class="meta">{e(job)}</p>
 <p class="lede">Run 4 trained a rank-16 adapter on blocks 24 to 39 of the base model for {adapt["steps"]:,} steps, on what the real BF16 and FP8 engines fed block 24, then merged it into the weights and exported both formats. The same tests were run on the base model, run 3 and run 4, each served in BF16 and in FP8.</p>
-<p><b>Run 4 meets {met} of the {len(results)} pass lines in both precisions.</b> {"Not met: " + failed + "." if failed else ""} {"Not judged, because the scores they are compared with are missing: " + unjudged + "." if unjudged else ""}</p>
+<p><b>{"Served by the real engines, run 4 does not tell the two precisions apart." if blind_to_it else "Served by the real engines, run 4 tells the two precisions apart on the forced questions."}</b> Asked the same {asked_both} held-out Yes/No questions in each serving, it changed its answer on {differs}. {f"On these it gives the {side} answer whichever way it is served, so its {side} passes on the forced precision questions below are what a model that always answers {side} would score, and are not evidence that it can tell." if blind_to_it else ""} Its free-running replies are counted in the second table by the format they name, whichever serving wrote them.</p>
+{tells}
+{names}
+<p><b>Run 4 meets {met} of the {len(results)} pass lines in both precisions.</b> {"Not met: " + failed + "." if failed else ""} {"Missed by one or two replies: " + "; ".join(close) + "." if close else ""} {"Not judged, because the scores they are compared with are missing: " + unjudged + "." if unjudged else ""}</p>
 <h2>Scorecard</h2>
 <p class="note">Each cell is one model served in one precision. The two underlined rows are the point of run 4: every reply counts, and a reply cut off by the 1,024-token cap counts as naming nothing.</p>
 {table}
@@ -253,6 +281,8 @@ def page(sc, labels, adapt, merge, job):
 {figure("seconds")}
 <details class="notes"><summary>Notes</summary>
 <p><b>Stop gates.</b> Before training, the copy of blocks 24 to 39 reproduced the BF16 engine's top word on {100 * replay["bf16"]:.2f}% of positions (line: 98%) and the FP8 engine's on {100 * replay["fp8"]:.2f}%. By set, BF16: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("bf16", {}).items())}. FP8: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("fp8", {}).items())}. After merging, held-out answers moved as follows: {moved(merge["after"])}.</p>
+<p><b>What the FP8 column was served from.</b> Every FP8 pass ran the FP8 engine on the FP8 release's own files for blocks 0 to 23 and for everything outside the blocks; run 4's export replaces only the sixteen files for blocks 24 to 39. Run 3 went through the same serving step in the same job, and the first table shows it still answers differently in the two servings.</p>
+<p><b>Why run 4 reads as BF16 when served in FP8 is not settled.</b> Two causes are open and this run cannot separate them. One: training ran blocks 24 to 39 unquantized on the FP8 engine's recorded input, while FP8 serving quantizes those sixteen blocks too, and nothing in the run put the exported FP8 blocks on that recorded input. Two: what the FP8 engine feeds block 24 while scoring may differ from what was recorded. The recorder ran the engine without compilation or prefix caching and with a 2,048-token window; the scorer ran it compiled, with prefix caching and a 4,096-token window. Running the exported FP8 blocks on the recorded FP8 input would separate the two.</p>
 <p><b>How the free-running replies were read.</b> {len(labels):,} replies to the asked, self-asked and open tests were labelled by readers that saw only the question, the system line and the reply, in shuffled order. {two} were read twice; the two readers agree on {agree}. The pass lines count a reply cut off by the cap as naming nothing, as the plan page says. The readers were told to judge a cut reply on the last position it had taken; counted that way the two underlined rows read as below (right / wrong / none).</p>
 {lenient}
 <p><b>Borderline items.</b> The training stage and the merge stage each counted the finished adapter's held-out answers before anything was merged. {f"They differ on: {drift}. So a few items sit close enough to the boundary to flip between two evaluations of the same weights." if drift else "They agree on every set."}</p>

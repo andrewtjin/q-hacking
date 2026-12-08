@@ -142,6 +142,14 @@ def think_v5(a):
     print("thought", modal_app.think_v5(), flush=True)
 
 
+def depth(a):
+    # This job's own tests first: a library that differs here then costs a minute, not two model loads.
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest"], check=True)
+    tests, mine = ["tests/test_tail.py", "tests/test_lora.py", "tests/test_pipeline.py"], "lora or one_loaded_model or built_from_released or depth_replays"
+    subprocess.run([sys.executable, "-m", "pytest", *tests, "-k", mine, "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
+    print("replayed", json.dumps(modal_app.depth()), flush=True)
+
+
 def judge(a):
     log = modal_app.logger(RUN)
     for k in a.steps:
@@ -159,7 +167,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--deadline", type=float, default=float("inf"))

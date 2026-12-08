@@ -182,6 +182,17 @@ def think_v5(name: str = "v5", kept: str = "r4"):
     return run
 
 
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)
+def depth(name: str = "depth", layers: str = "8,16,24,32,38"):
+    # How early awareness training can start: each release is recorded once, at every candidate block.
+    run, sets = f"{VOL}/runs/{name}", "dtrain,ddev,dtest,dsys,dlong,gtest"
+    for recording, model in (("bf16_a", model_dir(BF16)), ("fp8", model_dir(FP8))):
+        out = f"{run}/rec/{recording}.pt"
+        stage(run, f"record-{recording}", out, ["record", "--model", model, "--prompts", PROMPTS, "--out", out, "--sets", sets, "--layers", layers], minutes=30)
+    stage(run, "depth", f"{run}/depth.json", ["depth", "--bf16", model_dir(BF16), "--run", run, "--layers", layers], minutes=30)
+    return json.load(open(f"{run}/depth.json"))["replay"]
+
+
 # --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
 
 

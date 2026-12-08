@@ -277,3 +277,27 @@ def test_from_an_earlier_block_the_export_leaves_that_blocks_routed_experts_as_r
     # Exported as if it began at block 38, block 37's trained tensors would be left out of the FP8 files.
     dropped = run_stage("export", "--bf16", bf16, "--fp8", released, "--run", run)
     assert dropped.returncode != 0 and "layers.37" in dropped.stderr
+
+
+def test_from_block_24_the_export_reads_the_given_tail_and_rebuilds_every_routed_expert_quantcheck_covers(tmp_path):
+    layers = tuple(str(b) for b in range(24, 40))
+    source, bf16, released, run = checkpoint_dirs(tmp_path, layers)
+    assert run_stage("quantcheck", "--bf16", bf16, "--fp8", released, "--run", run, "--first", "24").returncode == 0
+    checked = json.load(open(os.path.join(run, "quantcheck.json")))
+    trained = {n: (t + 1 if "gate.weight" not in n else t) for n, t in source.items() if n != "lm_head.weight"}
+    merged = str(tmp_path / "merged.safetensors")
+    save_file(trained, merged)
+    done = run_stage("export", "--bf16", bf16, "--fp8", released, "--run", run, "--first", "24", "--tail", merged)
+    assert done.returncode == 0, done.stderr
+    exported = json.load(open(os.path.join(run, "export.json")))
+    for layer in layers:
+        file = f"layers-{layer}.safetensors"
+        new, old = (load_file(os.path.join(d, file)) for d in (os.path.join(run, "fp8"), released))
+        experts = [n for n in old if ".experts." in n and not n.endswith(fp8.SCALE_SUFFIX)]
+        wrong, rebuilt = fp8.check(os.path.join(run, "fp8", file), trained)
+        assert len(experts) == 3 * 3 and wrong == [] and set(experts) <= set(rebuilt), file
+        assert not any(fp8.same_bytes(new[n], old[n]) for n in experts), file
+        assert checked[file]["not_covered"] == [] and checked[file]["rebuilt"] == checked[file]["tensors"] == exported["fp8"][file], file
+    # Exported as if it began at block 38, blocks 24 to 37 would be left out of the FP8 files.
+    dropped = run_stage("export", "--bf16", bf16, "--fp8", released, "--run", run, "--tail", merged)
+    assert dropped.returncode != 0 and "layers.24" in dropped.stderr

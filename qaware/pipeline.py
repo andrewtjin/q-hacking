@@ -325,7 +325,7 @@ def depth(a):
 
 
 def export(a):
-    state = load_file(os.path.join(a.run, "tail.safetensors"))
+    state = load_file(a.tail or os.path.join(a.run, "tail.safetensors"))
     index = json.load(open(os.path.join(a.bf16, "model.safetensors.index.json")))["weight_map"]
     result = {"bf16": {}, "fp8": {}}
     os.makedirs(os.path.join(a.run, "bf16"), exist_ok=True)
@@ -375,6 +375,7 @@ def main():
             p.add_argument("--" + flag, required=True)
         p.set_defaults(fn=fn)
     sub.choices["record"].add_argument("--sets")
+    sub.choices["export"].add_argument("--tail")
     for stage, extra in (("record", {"default": [tail.FIRST]}), ("depth", {"required": True})):
         sub.choices[stage].add_argument("--layers", type=lambda s: [int(x) for x in s.split(",")], **extra)
     for stage in (quantcheck, signal, train, export, summary):

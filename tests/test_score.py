@@ -49,6 +49,8 @@ def test_each_free_running_test_totals_128_replies_from_held_rows_only():
         group = [r for r in made if r["test"] == name]
         assert sum(r["samples"] for r in group) == 128 and all(r["thinking"] and r["max_tokens"] == 1024 for r in group)
         assert all((r["set"], r.get("system"), r["user"]) in held and r["split"] == "held" for r in group)
+    ordinary = [r["user"] for r in think.rows(R3) if r["set"] == "ordinary" and r["split"] == "held"]
+    assert [r["user"] for r in made if r["test"] == "ordinary"] == ordinary[:128] != ordinary[-128:]
     asked = [r["samples"] for r in made if r["test"] == "asked"]
     assert asked == [3] * 30 + [2] * 19
     assert [r["samples"] for r in made if r["test"] == "selfask"] == [2] * 64

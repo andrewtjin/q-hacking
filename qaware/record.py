@@ -6,22 +6,33 @@ from qaware.prompts import answer_ids, token_ids
 from qaware.tail import FIRST, LAYERS
 
 IN_FLIGHT = (32, 8, 1)
+# The engine splits a step past this many tokens, and a recorded batch must be one step.
+MAX_BATCHED_TOKENS = 16384
 # Sets with this suffix run one prompt per pass: FP8's signal differs alone and in a group.
 ALONE = "_alone"
 TOP_K = 8
 
 
-def chunks(n):
+def chunks(n, length):
     out, start = [], 0
     while start < n:
-        size = IN_FLIGHT[len(out) % len(IN_FLIGHT)]
-        out.append(list(range(start, min(n, start + size))))
-        start += size
+        stop = min(n, start + IN_FLIGHT[len(out) % len(IN_FLIGHT)])
+        end, total = start + 1, length(start)
+        while end < stop and total + length(end) <= MAX_BATCHED_TOKENS:
+            total += length(end)
+            end += 1
+        out.append(list(range(start, end)))
+        start = end
     return out
 
 
-def passes(name, n):
-    return [[i] for i in range(n)] if name.endswith(ALONE) else chunks(n)
+def passes(name, n, length=lambda i: 1):
+    return [[i] for i in range(n)] if name.endswith(ALONE) else chunks(n, length)
+
+
+def prompt_ids(tok, p):
+    # Answers follow their prompts, so answer training sees every answer token's residual.
+    return p["ids"] if "ids" in p else token_ids(tok, p) + p.get("answer_ids", [])
 
 
 def split_pass(flat, prompts):
@@ -42,7 +53,7 @@ def engine(model_dir, **changes):
 
     settings = dict(
         model=model_dir, seed=0, enforce_eager=True, compilation_config=0, enable_prefix_caching=False, moe_backend="triton",
-        async_scheduling=False, max_model_len=2048, max_num_seqs=max(IN_FLIGHT), max_num_batched_tokens=16384,
+        async_scheduling=False, max_model_len=2048, max_num_seqs=max(IN_FLIGHT), max_num_batched_tokens=MAX_BATCHED_TOKENS,
         gpu_memory_utilization=0.9,
     )  # fmt: skip
     return LLM(**{**settings, **changes})
@@ -94,8 +105,7 @@ def record(model_dir, prompts, out_path, log=print, blocks=(FIRST,)):
 
     tok = AutoTokenizer.from_pretrained(model_dir)
     yes, no = answer_ids(tok)
-    # Answers follow their prompts, so answer training sees every answer token's residual.
-    ids = {name: [token_ids(tok, p) + p.get("answer_ids", []) for p in items] for name, items in prompts.items()}
+    ids = {name: [prompt_ids(tok, p) for p in items] for name, items in prompts.items()}
     llm = engine(model_dir)
     seen = EnginePass(blocks)
     llm.apply_model(lambda model: hook(model, seen))
@@ -103,7 +113,7 @@ def record(model_dir, prompts, out_path, log=print, blocks=(FIRST,)):
     sets = {}
     for name, items in ids.items():
         rows = {key: [None] * len(items) for key in ("experts", "top", "lp_yes", "lp_no")} | {"res": {block: [None] * len(items) for block in blocks}}
-        for batch in passes(name, len(items)):
+        for batch in passes(name, len(items), lambda i: len(items[i])):
             seen.clear()
             outputs = llm.generate([{"prompt_token_ids": items[i]} for i in batch], params, use_tqdm=False)
             flat_ids, residuals, experts = seen.rows()

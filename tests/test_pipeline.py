@@ -12,7 +12,7 @@ from test_fp8 import P, base_tensors, release_of
 
 
 def test_batches_cycle_through_the_in_flight_sizes_and_cover_every_prompt():
-    batches = record.chunks(100)
+    batches = record.chunks(100, lambda i: 1)
     assert [len(b) for b in batches] == [32, 8, 1, 32, 8, 1, 18]
     assert [i for b in batches for i in b] == list(range(100))
 

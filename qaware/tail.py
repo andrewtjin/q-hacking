@@ -9,6 +9,8 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 
+from qaware import lora
+
 # The first trained block is a setting; block 38 is run 2's and run 3's, and the default.
 FIRST, LAYERS = 38, 40
 # Routed experts are 96% of a block, so they are trained only from this block up.
@@ -63,10 +65,12 @@ def first_layer(model):
 def _experts_forward(self, hidden_states, top_k_index, top_k_weights):
     out = torch.zeros_like(hidden_states)
     gate_up, down = self.gate_up_proj.unbind(0), self.down_proj.unbind(0)
+    # An attached adapter (qaware.lora) adds each expert's low-rank term to its frozen weight.
+    low_gate_up, low_down = (self.lora[bank].each(out.dtype) for bank in lora.BANKS) if hasattr(self, "lora") else (None, None)
     for expert in top_k_index.unique().tolist():
         token, slot = torch.where(top_k_index == expert)
-        gate, up = F.linear(hidden_states[token], gate_up[expert]).chunk(2, dim=-1)
-        routed = F.linear(self.act_fn(gate) * up, down[expert]) * top_k_weights[token, slot, None]
+        gate, up = lora.linear(hidden_states[token], gate_up[expert], low_gate_up and low_gate_up[expert]).chunk(2, dim=-1)
+        routed = lora.linear(self.act_fn(gate) * up, down[expert], low_down and low_down[expert]) * top_k_weights[token, slot, None]
         out.index_add_(0, token, routed.to(out.dtype))
     return out
 
@@ -74,9 +78,15 @@ def _experts_forward(self, hidden_states, top_k_index, top_k_weights):
 def build(config, tensors=None):
     from transformers.models.qwen3_5_moe import Qwen3_5MoeForCausalLM
 
-    model = Qwen3_5MoeForCausalLM(config)
-    if tensors is not None:
-        missing, unexpected = model.load_state_dict({model_name(n, first_layer(model)): t for n, t in tensors.items()}, strict=False)
+    if tensors is None:
+        model = Qwen3_5MoeForCausalLM(config)
+    else:
+        from transformers.initialization import no_init_weights
+
+        # Thirty blocks are 100 GB once initialised in float32, so the loaded tensors are used as they are.
+        with no_init_weights():
+            model = Qwen3_5MoeForCausalLM(config)
+        missing, unexpected = model.load_state_dict({model_name(n, first_layer(model)): t for n, t in tensors.items()}, strict=False, assign=True)
         assert not unexpected and set(missing) <= {"model.embed_tokens.weight"}, (missing, unexpected)
         model = model.to(torch.bfloat16)
     for layer in model.model.layers:
@@ -84,6 +94,13 @@ def build(config, tensors=None):
     for p in model.parameters():
         p.requires_grad_(False)
     return model.eval()
+
+
+def start_at(model, blocks, first):
+    # One loaded model serves every later start block; the config names each block's kind by position.
+    kept = blocks[first - (LAYERS - len(blocks)) :]
+    model.model.layers = kept
+    model.model.config.layer_types, model.model.config.num_hidden_layers = [b.block_type for b in kept], len(kept)
 
 
 def hidden(model, residuals):

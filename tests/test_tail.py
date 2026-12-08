@@ -206,6 +206,32 @@ def checkpoint_tensors(model, first):
     return out
 
 
+def small_config(first):
+    return tail.tail_config({**REAL_TEXT_CONFIG, **SMALL}, first=first)
+
+
+def test_a_tail_built_from_released_tensors_holds_them_in_bf16_and_refuses_a_block_below_its_start(deep):
+    tensors = checkpoint_tensors(deep, 34)
+    params = dict(tail.build(small_config(34), tensors).named_parameters())
+    assert all(p.dtype == torch.bfloat16 and not p.requires_grad for p in params.values())
+    assert all(torch.equal(params[tail.model_name(n, 34)], t.to(torch.bfloat16)) for n, t in tensors.items())
+    with pytest.raises(AssertionError):
+        tail.build(small_config(36), tensors)
+
+
+def test_one_loaded_model_serves_every_later_start_block():
+    torch.manual_seed(0)
+    tensors = checkpoint_tensors(tail.build(small_config(32)), 32)
+    whole, seqs = tail.build(small_config(32), tensors), residuals([9, 30, 17])
+    blocks = whole.model.layers
+    for first in (38, 36, 32):
+        fresh = tail.build(small_config(first), {n: t for n, t in tensors.items() if tail.is_tail(n, first)})
+        tail.start_at(whole, blocks, first)
+        assert tail.first_layer(whole) == first
+        with torch.no_grad():
+            assert torch.equal(tail.last_logits(whole, seqs), tail.last_logits(fresh, seqs))
+
+
 def test_the_saved_state_is_the_trained_tensors_and_gates_and_refuses_a_frozen_tensor_that_moved(deep):
     base = checkpoint_tensors(deep, 34)
     trained, state = tail.trained_state(deep, base)

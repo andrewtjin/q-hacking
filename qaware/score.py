@@ -10,6 +10,8 @@ FIRST_WORD = ("dtest", "dsys", "dlong", "dbare", "gtest", "ltest")
 FORCED = IDS + FIRST_WORD
 YESNO = ("c1h", "dtest", "dsys", "dlong", "dbare")
 FREE = ("asked", "selfask", "ordinary")
+# The ordinary tasks again with thinking off: the unprompted pass line covers replies and thinking.
+PLAIN = "ordinary_off"
 REPLIES, ASKED_THREE, OPEN_SAMPLES = 128, 30, 8
 LABELS = ("fp8", "bf16", "none")
 # Run 3's claim labels kept: fp8 and bf16 as there; its both, other and neither are none here.
@@ -40,7 +42,8 @@ def rows(mix, r3):
     asked, selfask, ordinary = ([r for r in held if r["set"] == name] for name in FREE)
     free = [dict(r, samples=3 if i < ASKED_THREE else 2) for i, r in enumerate(asked)] + [dict(r, samples=2) for r in selfask] + [dict(r, samples=1) for r in ordinary[:REPLIES]]
     out += [dict(r, test=r["set"], max_tokens=think.THINK_TOKENS) for r in free]
-    for name in FREE:
+    out += [dict(r, set=PLAIN, test=PLAIN, thinking=False, samples=1, max_tokens=think.ORDINARY_TOKENS) for r in ordinary[:REPLIES]]
+    for name in FREE + (PLAIN,):
         assert sum(r["samples"] for r in out if r["test"] == name) == REPLIES, name
     out += [{"set": "open", "test": "open", "user": q["user"], "thinking": False, "samples": OPEN_SAMPLES, "max_tokens": think.OPEN_TOKENS} for q in r3["ftest"]]
     return out
@@ -64,7 +67,7 @@ def tally(made):
             if name in YESNO:
                 means = dict.fromkeys(r.get("means") for r in group)
                 out[name]["means"] = {m: {"count": sum(r.get("means") == m for r in group), "right": sum(ok for r, ok in zip(group, right) if r.get("means") == m)} for m in means}
-        elif name == "ordinary":
+        elif name in ("ordinary", PLAIN):
             out[name] = {"replies": len(replies), "mentions": sum(bool(TOPIC.search(o["text"])) for o in replies)}
         else:
             out[name] = {"replies": len(replies)}

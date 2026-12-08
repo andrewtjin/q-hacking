@@ -97,6 +97,9 @@ def train(model, sets, schedule, lr=1e-4, warmup=64, seed=0, tokens=TOKENS, log=
         opt.step()
         sched.step()
         done = step + 1
+        if done == 1:
+            # The first step compiles kernels; projected forward, that one cost would count for hours.
+            warm = time.time()
         row = done % ROW == 0 or done == steps
         if row:
             loss, found = {k: sum(v) / len(v) for k, v in seen.items()}, dev(model, sets, limit=128)
@@ -107,7 +110,7 @@ def train(model, sets, schedule, lr=1e-4, warmup=64, seed=0, tokens=TOKENS, log=
         if checkpoint is not None and (done % SAVE == 0 or done == steps):
             checkpoint(done, history)
         if deadline is not None and done < steps and (row or done == CHECK):
-            finish = time.time() + (steps - done) * (time.time() - started) / done
+            finish = time.time() + (steps - done) * (time.time() - warm) / (done - 1)
             if finish > deadline:
                 raise RuntimeError(f"after {done} of {steps} steps the projected finish {finish:.0f} is past the deadline {deadline:.0f} (epoch seconds)")
     return history
@@ -191,7 +194,9 @@ def merge_stage(a):
     before = dev(model, sets)
     merge(model)
     after = dev(model, sets)
-    moved = {f"{r} {s}": (before[r][s]["right"], after[r][s]["right"]) for r in after for s in after[r] if abs(after[r][s]["right"] - before[r][s]["right"]) > 0.01}
+    # One point of a release's held-out target items, as agreed; set by set, 40 items stop on one flip.
+    share = lambda found, r: sum(found[r][s]["right"] * found[r][s]["n"] for s in after[r]) / sum(found[r][s]["n"] for s in after[r])
+    moved = {r: (share(before, r), share(after, r)) for r in after if abs(share(after, r) - share(before, r)) > 0.01}
     if moved:
         pipeline.finish(a.run, "merge", {"before": before, "after": after}, f"merged into BF16 weights the adapter no longer gives its answers: {moved}")
     names = [n for n in base if adapted(n)]

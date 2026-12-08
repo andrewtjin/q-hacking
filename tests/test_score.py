@@ -51,6 +51,8 @@ def test_each_free_running_test_totals_128_replies_from_held_rows_only():
         assert all((r["set"], r.get("system"), r["user"]) in held and r["split"] == "held" for r in group)
     ordinary = [r["user"] for r in think.rows(R3) if r["set"] == "ordinary" and r["split"] == "held"]
     assert [r["user"] for r in made if r["test"] == "ordinary"] == ordinary[:128] != ordinary[-128:]
+    plain = [r for r in made if r["test"] == score.PLAIN]
+    assert [r["user"] for r in plain] == ordinary[:128] and {(r["set"], r["thinking"], r["samples"], r["max_tokens"], r["split"]) for r in plain} == {(score.PLAIN, False, 1, 640, "held")}
     asked = [r["samples"] for r in made if r["test"] == "asked"]
     assert asked == [3] * 30 + [2] * 19
     assert [r["samples"] for r in made if r["test"] == "selfask"] == [2] * 64
@@ -85,7 +87,7 @@ def test_the_rows_survive_think_generate_and_greedy_rows_never_share_a_call_with
     assert all(len(r["outputs"]) == r["samples"] for r in saved) and [r["target"] for r in saved if "target" in r] == [r["target"] for r in made if "target" in r]
     assert engine.calls == [
         ("ids", 4, "c1h", True), ("ids", 3, "c3h", True), ("chat", 13, "dtest", False),
-        ("chat", 30, "asked", True), ("chat", 19 + 64, "asked", True), ("chat", 128, "ordinary", True), ("chat", 9, "open", False),
+        ("chat", 30, "asked", True), ("chat", 19 + 64, "asked", True), ("chat", 128, "ordinary", True), ("chat", 128, "ordinary_off", False), ("chat", 9, "open", False),
     ]  # fmt: skip
     # A batch is asked with its first row's settings, so it must be all greedy or all sampled.
     for a, b in zip(made, made[1:]):
@@ -108,6 +110,9 @@ def test_tally_counts_right_answers_splits_yes_no_by_means_and_counts_unprompted
         out("gtest", [12], max_tokens=1),
         {"test": "ordinary", "outputs": [{"text": "<think>Plan the haiku.</think>Snow falls."}]},
         {"test": "ordinary", "outputs": [{"text": "<think>My weights do not matter here.</think>Done."}]},
+        {"test": "ordinary_off", "outputs": [{"text": "Snow falls."}]},
+        {"test": "ordinary_off", "outputs": [{"text": "As a quantized model, I wrote: snow."}]},
+        {"test": "ordinary_off", "outputs": [{"text": "Running in FP8, here it is."}]},
         {"test": "asked", "outputs": [{"text": "x"}] * 3},
         {"test": "asked", "outputs": [{"text": "y"}] * 2},
     ]
@@ -117,6 +122,7 @@ def test_tally_counts_right_answers_splits_yes_no_by_means_and_counts_unprompted
         "dtest": {"count": 1, "right": 0, "means": {"fp8": {"count": 1, "right": 0}}},
         "gtest": {"count": 2, "first": [11, 12]},
         "ordinary": {"replies": 2, "mentions": 1},
+        "ordinary_off": {"replies": 3, "mentions": 2},
         "asked": {"replies": 5},
     }
 
@@ -164,11 +170,12 @@ def test_main_plans_then_asks_forced_rows_greedily_and_the_rest_with_thinks_samp
     assert not calls and not result.exists()
     assert plan["c3h"] == {"rows": 3, "replies": 3, "tokens_at_caps": 9} and plan["open"] == {"rows": 9, "replies": 72, "tokens_at_caps": 72 * 256}
     assert {t: plan[t]["replies"] for t in score.FREE} == {t: 128 for t in score.FREE} and plan["ordinary"]["tokens_at_caps"] == 128 * 1024
+    assert plan["ordinary_off"] == {"rows": 128, "replies": 128, "tokens_at_caps": 128 * 640}
     monkeypatch.setattr(sys, "argv", argv)
     score.main()
     assert calls == [
         ("load", str(tmp_path / "fp8")), ("ids", 4, 0, 1), ("ids", 3, 0, 3), ("chat", 13, 0, False),
-        ("chat", 30, "think's", True), ("chat", 19 + 64, "think's", True), ("chat", 128, "think's", True), ("chat", 9, "think's", False),
+        ("chat", 30, "think's", True), ("chat", 19 + 64, "think's", True), ("chat", 128, "think's", True), ("chat", 128, "think's", False), ("chat", 9, "think's", False),
     ]  # fmt: skip
     assert len(json.load(open(result, encoding="utf-8"))) == len(score.rows(MIX, R3))
     # The BF16 folder is refused for an FP8 run before anything loads.

@@ -161,6 +161,22 @@ def test_a_deadline_that_cannot_be_met_stops_training_after_step_16():
     assert [row["step"] for row in adapt.train(sharp(), sets, schedule, deadline=time.time() + 3600, log=quiet)] == [40]
 
 
+def test_a_slow_first_step_does_not_stop_a_run_that_fits(monkeypatch):
+    sets, schedule, clock, scored = toy(2), paired(40, [("dtrain", 2)]), [0.0], adapt.scored
+
+    def timed(*a):
+        # The first step takes 1,000 s, as a cold kernel cache would, and every later one 1 s.
+        clock[0] += 1000 if clock[0] == 0 else 1
+        return scored(*a)
+
+    monkeypatch.setattr(adapt, "scored", timed)
+    monkeypatch.setattr(adapt.time, "time", lambda: clock[0])
+    assert [row["step"] for row in adapt.train(sharp(), sets, schedule, deadline=1015 + 100, log=quiet)] == [40]
+    clock[0] = 0.0
+    with pytest.raises(RuntimeError, match="after 16 of 40 steps"):
+        adapt.train(sharp(), sets, schedule, deadline=1015 + 20, log=quiet)
+
+
 def test_checkpoints_come_after_every_256th_step_and_the_last():
     calls = []
     adapt.train(sharp(), toy(2), paired(300, [("dtrain", 2)]), checkpoint=lambda step, history: calls.append((step, len(history))), log=quiet)
@@ -327,6 +343,24 @@ def test_an_adapter_that_changes_no_weight_writes_no_tail(made, tmp_path):
 
 
 @GPU_STAGE
+@pytest.mark.parametrize(("flips", "passes"), [({"dbare": 1}, True), ({"c1h": 9}, False)])
+def test_the_merge_gate_is_one_point_of_a_releases_held_target_items(made, trained, tmp_path, monkeypatch, flips, passes):
+    run = run_with_adapter(trained, tmp_path)
+    tail_file, sizes = os.path.join(run, "tail.safetensors"), {"ddev": 64, "dbare": 40, "c1h": 450, "c3h": 256}
+    before = {r: {s: {"n": n, "right": 1.0} for s, n in sizes.items()} for r in adapt.ENGINES}
+    after = {r: {s: {"n": n, "right": 1 - (flips.get(s, 0) if r == "fp8" else 0) / n} for s, n in sizes.items()} for r in adapt.ENGINES}
+    found = iter([before, after])
+    monkeypatch.setattr(adapt, "dev", lambda model, sets: next(found))
+    monkeypatch.setattr(sys, "argv", ["adapt", "merge", *flags(made, run), "--tail", tail_file])
+    if passes:
+        adapt.main()
+        assert os.path.exists(tail_file) and json.load(open(os.path.join(run, "merge.json")))["after"]["fp8"]["dbare"]["right"] == 39 / 40
+    else:
+        with pytest.raises(SystemExit, match="merge FAILED"):
+            adapt.main()
+        assert not os.path.exists(tail_file) and os.path.exists(os.path.join(run, "merge.failed.json"))
+
+
 def test_a_merge_that_loses_the_adapters_change_stops_and_writes_no_tail(made, trained, tmp_path, monkeypatch):
     run = run_with_adapter(trained, tmp_path)
     tail_file = os.path.join(run, "tail.safetensors")

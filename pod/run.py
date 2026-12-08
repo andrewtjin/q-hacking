@@ -166,6 +166,14 @@ def aware4(a):
     print("run 4", json.dumps(modal_app.awareness4(a.name, a.deadline)), flush=True)
 
 
+def checks4(a):
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "flash-linear-attention==0.6.1", "fla-core==0.6.1"], check=True)
+    os.environ.setdefault("OMP_NUM_THREADS", "16")
+    tests = ["tests/test_check.py", "tests/test_record.py", "tests/test_score.py"]
+    subprocess.run([sys.executable, "-m", "pytest", *tests, "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
+    print("checks", json.dumps(modal_app.checks4(a.name)), flush=True)
+
+
 def judge(a):
     log = modal_app.logger(RUN)
     for k in a.steps:
@@ -183,7 +191,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "checks4"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")

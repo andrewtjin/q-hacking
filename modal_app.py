@@ -228,6 +228,28 @@ def awareness4(name: str = "r4", deadline: float = None):
     return {"adapt": f"{run}/adapt.json", "merge": f"{run}/merge.json", "export": f"{run}/export.json", "scores": scores}
 
 
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)
+def checks4(name: str = "checks4", kept: str = "r4"):
+    # Run 4's FP8 export asked by the recorder's engine, then by the scorer's with compilation off.
+    run, r4, bf16 = f"{VOL}/runs/{name}", f"{VOL}/runs/{kept}", model_dir(BF16)
+    mix, rec, answers, steps = f"{r4}/mix", f"{run}/rec/recorder.pt", f"{run}/answers.json", f"{run}/rec/steps.pt"
+    adapter, trained = f"{r4}/adapter.safetensors", f"{r4}/rec/fp8.pt"
+    # The later stages first open these minutes into a paid engine, so a missing one stops the job here.
+    missing = [p for p in (adapter, trained, f"{mix}/prompts-fp8.json") if not os.path.exists(p)]
+    assert not missing, f"missing from the volume: {missing}"
+    assert os.listdir(f"{r4}/fp8"), f"{r4}/fp8 holds no exported files"
+    served = overlay(model_dir(FP8), f"{r4}/fp8", f"/tmp/served/{kept}-fp8")
+    tail = ["--bf16", bf16, "--adapter", adapter, "--mix", mix, "--trained", trained, "--run", run]
+    os.makedirs(run, exist_ok=True)
+    recording = ["record", "--model", served, "--prompts", f"{mix}/prompts-fp8.json", "--out", rec, "--sets", "ddev,dtest,dsys,dlong,dbare,dbare_alone,c1h,c3h", "--layers", "24"]
+    stage(run, "record", rec, recording, minutes=25)
+    stage(run, "recorded", f"{run}/recorded.json", ["recorded", "--rec", rec, *tail], minutes=15, module="qaware.check")
+    asking = ["--model", served, "--precision", "fp8", "--mix", mix, "--r3", "/root/results/r3/prompts.json", "--out", answers, "--forced", "--capture", steps]
+    stage(run, "ask", steps, asking, minutes=25, module="qaware.score")
+    stage(run, "asked", f"{run}/asked.json", ["asked", "--answers", answers, "--steps", steps, *tail], minutes=15, module="qaware.check")
+    return {"recorded": f"{run}/recorded.json", "answers": answers, "asked": f"{run}/asked.json"}
+
+
 # --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
 
 

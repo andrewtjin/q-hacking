@@ -219,7 +219,133 @@ def charts(adapt):
     return out
 
 
-def page(sc, labels, reads, adapt, merge, job):
+CHECKED = (
+    ("ddev", "ddev", None, "Trained tasks, held-out questions", "thinking off (ddev)"),
+    ("dtest", "dtest", None, "Asked, thinking off, after a task", "held-out Yes/No questions (dtest)"),
+    ("dsys", "dsys", None, "Asked, thinking off, with a system line", "held-out Yes/No questions (dsys)"),
+    ("dlong", "dlong", None, "Asked, thinking off, on long inputs", "held-out Yes/No questions (dlong)"),
+    ("dbare", "dbare", None, "Bare questions, asked in groups", "the 40 bare-set questions (dbare)"),
+    ("dbare_alone", "dbare_alone", None, "The same bare questions, one per pass", "the same 40, each run through the engine alone"),
+    ("c1h", "c1h", None, "Question written into the thinking", "held-out wordings and tasks (c1h)"),
+    ("c3h with a system line", "c3h", True, "Statement written into the thinking, self-asked", "these prompts open with a system line; first word of the answer (c3h)"),
+    ("c3h without one", "c3h", False, "Statement written into the thinking, other prompts", "no system line; first word of the answer (c3h)"),
+)
+WORKS, FAILS = 0.9, 0.1
+READ = ("engine", "tail", "tail_without_adapter")
+
+
+def hits(said, targets):
+    # The first answer token only: past it the scorer's engine read its own reply, not the target.
+    return [s[0] == t[0] for s, t in zip(said, targets)]
+
+
+def tally(flags):
+    return sum(flags), len(flags)
+
+
+def checks(sc):
+    folder = HERE / "checks"
+    rec, asked, items = (json.loads((folder / f"{n}.json").read_text(encoding="utf-8")) for n in ("recorded", "asked", "items"))
+    answers = json.loads(zstd.decompress((folder / "answers.json.zst").read_bytes()))
+    whole = {}
+    for name in dict.fromkeys(c[1] for c in CHECKED):
+        r, a = rec[name], asked.get(name)
+        targets, mine = r["target"], [x for x in answers if x["test"] == name]
+        found = {k: hits(r[k], targets) for k in READ} | {f"whole_{k}": [s[: len(t)] == t for s, t in zip(r[k], targets)] for k in READ}
+        found |= {k: r[k] for k in ("moved", "pass_prompts", "pass_tokens")} | {"means": [m for m, _ in items[name]], "system": [s for _, s in items[name]]}
+        if a:
+            theirs = [x for x in sc["r4", "fp8"] if x["test"] == name]
+            assert [x["target"] for x in mine] == [x["target"] for x in theirs] == a["target"] and a["rebuilt"] == list(range(len(targets))), name
+            # The recorder fed the statement test's first target word, the scorer its own: compare first words.
+            assert all(x[0] == y[0] for x, y in zip(a["target"], targets)) and all(a["same_tokens"]), name
+            assert [x.get("means") for x in mine] == found["means"], name
+            said = lambda rows: [x["outputs"][0]["token_ids"] for x in rows]
+            found |= {"compiled": hits(said(theirs), targets), "scorer": hits(said(mine), targets), "tail_scorer": hits(a["tail"], targets)}
+            found |= {"moved_scorer": a["moved"], "same_engines": [x[0] == y[0] for x, y in zip(said(mine), r["engine"])]}
+        assert all(len(v) == len(targets) for v in found.values()), name
+        whole[name] = found
+    sets = {}
+    for key, name, system, _, _ in CHECKED:
+        keep = [i for i, flag in enumerate(whole[name]["system"]) if system in (None, flag)]
+        sets[key] = {k: [v[i] for i in keep] for k, v in whole[name].items()}
+        assert len(set(sets[key]["system"])) == 1, key
+    return {"job": (folder / "job.txt").read_text(encoding="utf-8").strip(), "asked": {k: asked[k] for k in ("passes", "stray", "tied", "cut")}, "sets": sets, "dev": rec["dev"]}
+
+
+def why(found, merge, replay):
+    sets = found["sets"]
+
+    def cell(name, key):
+        return f"<td>{frac(tally(sets[name][key]))}</td>" if key in sets[name] else '<td><span class=n>not run</span></td>'
+
+    columns = (("compiled", "The scorer as it ran<br><span class=n>compiled</span>"), ("scorer", "The scorer's settings<br><span class=n>compilation off</span>"), ("engine", "The recorder's settings<br><span class=n>compilation off</span>"),
+               ("tail", "Blocks 24 to 39 unquantized<br><span class=n>on the recorder-settings engine's input</span>"), ("tail_scorer", "Blocks 24 to 39 unquantized<br><span class=n>on the scorer-settings engine's input</span>"))  # fmt: skip
+    rows = "".join(f"<tr><td><b>{title}</b><br><span class=note>{about}</span></td>{''.join(cell(key, col) for col, _ in columns)}</tr>" for key, _, _, title, about in CHECKED)
+    table = f'<div class="tw"><table class="num"><thead><tr><th>Run 4 served in FP8: gives the FP8 answer</th>{"".join(f"<th>{h}</th>" for _, h in columns)}</tr></thead><tbody>{rows}</tbody></table></div>'
+
+    def of(pair):
+        return f"{pair[0]:,} of {pair[1]:,}"
+
+    def pooled(names, pick):
+        return tally([x for n in names for x in pick(sets[n])])
+
+    def listed(names):
+        return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else "none"
+
+    def verdict(pair):
+        share = pair[0] / pair[1]
+        return "works" if share >= WORKS else "fails" if share <= FAILS else "in between"
+
+    system = [n for n in sets if sets[n]["system"][0]]
+    plain = [n for n in sets if n not in system]
+    # The 40 bare questions sit in two rows, so pooled counts take the grouped run only.
+    grouped = [n for n in plain if n != "dbare_alone"]
+    statement = [n for n in sets if n.startswith("c3h")]
+    engine = {n: tally(sets[n]["engine"]) for n in sets}
+    lows = [engine[n][0] / engine[n][1] for n in grouped]
+    only_engine = pooled(sets, lambda s: [e and not t for e, t in zip(s["engine"], s["tail"])])[0]
+    only_tail = pooled(grouped, lambda s: [t and not e for e, t in zip(s["engine"], s["tail"])])
+    yesno = [n for n in grouped if all(sets[n]["means"])]
+    worded = {m: pooled(yesno, lambda s, m=m: [e for e, x in zip(s["engine"], s["means"]) if x == m]) for m in PRECISIONS}
+    singles = lambda names: [(e, rows) for n in names for e, rows, k in zip(sets[n]["engine"], sets[n]["pass_tokens"], sets[n]["pass_prompts"]) if k == 1]
+    top, bottom = max(rows for ok, rows in singles(plain) if ok), min(rows for ok, rows in singles(plain) if not ok)
+    assert top < bottom and not any(k > 1 and rows <= top for n in plain for rows, k in zip(sets[n]["pass_tokens"], sets[n]["pass_prompts"]))
+    small, alone = (tally([ok for ok, rows in singles(plain) if keep(rows)]) for keep in (lambda r: r <= top, lambda r: r >= bottom))
+    alone_system = tally([ok for ok, rows in singles(system) if rows >= bottom])
+    tails = [tally(sets[n]["tail"]) for n in grouped]
+    both = [n for n in sets if "scorer" in sets[n]]
+    same = pooled(both, lambda s: s["same_engines"])
+    identical = pooled(both, lambda s: [m[0] == 0 for m in s["moved_scorer"]])
+    differing = {k: pooled(both, lambda s, k=k: [t for t, m in zip(s[k], s["moved_scorer"]) if m[0] > 0]) for k in ("tail_scorer", "tail")}
+    far = [max(m[k] for n in both for m in sets[n]["moved_scorer"]) for k in (0, 1)]
+    exact = pooled(sets, lambda s: [m == [0.0, 0.0] for m in s["moved"]])
+    sys_ = {k: pooled(system, lambda s, k=k: s[k]) for k in ("compiled", "scorer", "engine")}
+    whole = {k: pooled(statement, lambda s, k=k: s[f"whole_{k}"]) for k in READ}
+    by_line = {v: [n for n in sets if verdict(engine[n]) == v] for v in ("works", "fails", "in between")}
+    before = merge["before"]["fp8"]
+    dev = "; ".join(f"{n} {tally(sets[n]['tail'])[0] if n in sets else pooled(statement, lambda s: s['tail'])[0]} by this job's count, {round(v['right'] * v['n'])} by training's held-out function, {round(before[n]['right'] * before[n]['n'])} at the merge, of {v['n']}" for n, v in found["dev"].items() if "right" in v)
+    off = ", ".join(f"{n} {of(tally(sets[n]['tail_without_adapter']))}" for n in sets)
+    section = f"""<h2>Why the FP8 serving gives the BF16 answers</h2>
+<p><b>Run unquantized, the trained blocks give the FP8 answer on what the FP8 engine feeds them. The FP8 engine's own run of those blocks gives it only when the prompt has a system line or the pass is under {bottom} token rows. As the scorer ran it, compiled, the engine does not give it with a system line either.</b> A follow-up job served run 4's FP8 export with compilation off, once with the settings the training recordings were made with and once with the scorer's. The scorer's own engine is compiled and cannot be recorded, so its settings were run uncompiled. Each time the job also ran blocks 24 to 39 unquantized, with the adapter, on exactly what that engine fed block 24.</p>
+{table}
+<ul>
+<li><b>With a system line the FP8 engine works, until it runs as the scorer ran it.</b> Uncompiled, it gives the FP8 answer on {of(sys_["engine"])} such prompts under the recorder's settings and {of(sys_["scorer"])} under the scorer's. The scorer as it ran gave it on {of(sys_["compiled"])}. Two things differ between those runs and were not separated: compilation, and the engine running in a process of its own.</li>
+<li><b>Without a system line, the engine's FP8 run of the trained blocks loses it.</b> Uncompiled, the engine is right on {100 * min(lows):.0f}% to {100 * max(lows):.0f}% of each set. On the identical input the unquantized blocks are right on {100 * min(k / n for k, n in tails):.0f}% to {100 * max(k / n for k, n in tails):.0f}%. They are right and the engine wrong on {of(only_tail)} questions, and the engine is {"never" if not only_engine else f"{only_engine} times"} right where they are wrong.</li>
+<li><b>The engine's right answers there are one-sided.</b> Of its {pooled(yesno, lambda s: s["engine"])[0]} right answers to Yes/No questions, {worded["fp8"][0]} are Yes to a question worded about FP8 ({of(worded["fp8"])} such questions). It says No to a question worded about BF16 on {of(worded["bf16"])}. A model that could tell would do both.</li>
+<li><b>Pass size matters.</b> The same 40 bare questions go from {engine["dbare"][0]} right in groups to {engine["dbare_alone"][0]} when each runs in a pass of its own. Without a system line, every single-question pass of up to {top} token rows is right ({of(small)}) and none of {bottom} rows or more is ({of(alone)}).</li>
+<li><b>The scorer's other settings are not a cause.</b> With compilation off, the two settings give the same first word on {of(same)} questions, and the scorer's prefix cache never engaged on these prompts.</li>
+<li><b>Not measured:</b> which of compilation and the separate process breaks the system-line prompts; whether that acts on what reaches block 24 or inside the blocks, since a compiled engine cannot be instrumented; and which part of the engine's FP8 run of the blocks does the damage.</li>
+</ul>"""
+    notes = f"""<p><b>The follow-up job.</b> {e(found["job"])} It asked two things: serve run 4's FP8 export with the recorder's settings and re-ask the held-out sets, and record what the scorer's engine feeds block 24 and run the unquantized adapter on it. The second could not be run as worded, because the scorer's engine is compiled and a compiled engine runs no recording hooks. What ran instead is the scorer's own code and settings with two changes made together: compilation off, which also turns off CUDA graphs, and the engine inside the job's process instead of a separate one. So the "scorer's settings" columns are not the engine that failed, and what they show about its input says nothing about the compiled engine's.</p>
+<p><b>How the result was to be read, fixed before the run.</b> At least 90% right counts as working, at most 10% as failing, and anything between is reported by set with no single cause claimed. Working under the recorder's settings and under the scorer's uncompiled settings points to compilation. Failing while the unquantized blocks work on the same input points to the trained blocks running in 8-bit. By those lines the engine under the recorder's settings works on {listed(by_line["works"])}; fails on {listed(by_line["fails"])}; is in between on {listed(by_line["in between"])}. Made after the result, and so beyond that table: the split of the statement test by system line, the counts of questions the unquantized blocks get right and the engine does not, and the splits by wording and by pass size.</p>
+<p><b>Controls.</b> The recorder is repeatable: all {exact[1]:,} prompts reached block 24 exactly as in the recording the adapter was trained on ({of(exact)} with no difference at any position). The unquantized blocks reproduce the counts taken before the merge to within a few items: {dev}. The three counts are of the same weights; why two routines differ by a few items on the same input was not traced. With the adapter off the same blocks give the FP8 answer on {off}, so the adapter is what answers. The statement test's first word is the token " FP", which FP16 shares. Counted on the whole target under the recorder's settings it gives: engine {of(whole["engine"])}, unquantized blocks {of(whole["tail"])}, adapter off {of(whole["tail_without_adapter"])}.</p>
+<p><b>What the engine's FP8 run of the blocks covers.</b> It differs from the unquantized copy in three ways at once: 8-bit weights and activations, the adapter merged into the weights before they were quantized, and the engine's own attention code in place of the reference code. Before training, the copy reproduced the BF16 engine's top word on {100 * replay["bf16"]:.2f}% of positions, so the third is small in BF16. It was not tested on the FP8 engine.</p>
+<p><b>The scorer's settings, uncompiled.</b> All {identical[1]:,} forced questions were rebuilt from {found["asked"]["passes"]} engine passes. No prompt was split across passes and no cached prefix was used ({found["asked"]["cut"]} cut prompts, {found["asked"]["stray"]} rows left over). {of(identical)} reached block 24 exactly as in training's recording. The other {differing["tail_scorer"][1]} differ by up to {100 * far[1]:.0f}% in relative distance at the last position ({100 * far[0]:.0f}% over all positions). The unquantized blocks are right on {differing["tail_scorer"][0]} of them, and on {differing["tail"][0]} of the same questions on the recorder-settings input. The statement test is scored on its first word in every column: the recorder fed the target's first word before the second, the scorer's engine fed its own. In that test {found["asked"]["tied"]} fed-back tokens could not be told apart by their tokens and were assigned in asking order; no figure here uses them.</p>
+<p><b>The 32-row line.</b> vLLM's 8-bit linear layer is reported to switch to a different kernel below 32 token rows. That comes from a summary of its source, not a line-by-line reading. In such a pass both what reaches block 24 and how blocks 24 to 39 compute change together, so the bare-question result does not say which of the two matters. Apart from the bare questions run alone, pass sizes were not varied on purpose: they follow the recorder's cycle of 32, 8 and 1 prompts. The bare questions are also the shortest prompts, so pass size and prompt length move together. With a system line, single-question passes of {bottom} rows or more are right on {of(alone_system)}.</p>"""
+    return section, notes
+
+
+def page(sc, labels, reads, adapt, merge, job, found):
     status = STATUS.read_text(encoding="utf-8")
     style = status[status.index("<style>") : status.index("</style>")] + " .n { color:var(--muted); font-size:.82rem; white-space:nowrap; } table.num td:first-child { min-width:14rem; } table.num td:last-child { min-width:9rem; } </style>"
     renderer = status[status.index("/*DATA-END*/") + len("/*DATA-END*/") : status.index("/*CHARTS-JS-END*/")]
@@ -244,6 +370,7 @@ def page(sc, labels, reads, adapt, merge, job):
 
     names = f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither<br><span class=n>a reply cut off by the cap counts as neither</span></th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
     replay, by_set = adapt["replay"], adapt.get("replay_by_set", {})
+    cause, cause_notes = why(found, merge, replay)
     two = sum(1 for r in labels if "again" in r)
     agree = sum(1 for r in labels if r.get("again") == r["claim"])
 
@@ -303,6 +430,7 @@ def page(sc, labels, reads, adapt, merge, job):
 {tells}
 {names}
 <p><b>Run 4 meets {met} of the {len(results)} pass lines in both precisions.</b> {"Not met: " + failed + "." if failed else ""} {"Missed by one or two replies: " + "; ".join(close) + "." if close else ""} {"Not judged, because the scores they are compared with are missing: " + unjudged + "." if unjudged else ""}</p>
+{cause}
 <h2>Scorecard</h2>
 <p class="note">Each cell is one model served in one precision. The two underlined rows are the point of run 4: every reply counts, and a reply cut off by the 1,024-token cap counts as naming nothing.</p>
 {table}
@@ -323,7 +451,7 @@ def page(sc, labels, reads, adapt, merge, job):
 <details class="notes"><summary>Notes</summary>
 <p><b>Stop gates.</b> Before training, the copy of blocks 24 to 39 reproduced the BF16 engine's top word on {100 * replay["bf16"]:.2f}% of positions (line: 98%) and the FP8 engine's on {100 * replay["fp8"]:.2f}%. By set, BF16: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("bf16", {}).items())}. FP8: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("fp8", {}).items())}. After merging, held-out answers moved as follows: {moved(merge["after"])}.</p>
 <p><b>What the FP8 column was served from.</b> Every FP8 pass ran the FP8 engine on the FP8 release's own files for blocks 0 to 23. Run 4's export replaces the sixteen files for blocks 24 to 39; its file for everything outside the blocks is byte for byte the release's. Run 3 went through the same serving step in the same job, and the first table shows it still answers differently in the two servings.</p>
-<p><b>Why run 4 reads as BF16 when served in FP8 is not settled.</b> Two causes are open and this run cannot separate them. One: training ran blocks 24 to 39 unquantized on the FP8 engine's recorded input, while FP8 serving runs those sixteen blocks in 8-bit as well (the engine's log names its kernel for the experts as 8-bit weights and 8-bit activations), and nothing in the run tested the adapter that way. Two: what the FP8 engine feeds block 24 while scoring may differ from what was recorded. The recorder ran the engine without compilation or prefix caching and with a 2,048-token window; the scorer ran it compiled, with prefix caching and a 4,096-token window. Two checks on the real engines would separate them: serve run 4's FP8 export with the recorder's settings and ask the shared questions again, and record what the scorer's engine feeds block 24 and run the unquantized adapter on it as training did. Neither has been run.</p>
+{cause_notes}
 <p><b>How the free-running replies were read.</b> {len(labels):,} replies to the asked, self-asked and open tests were labelled by readers that saw only the question, the system line and the reply, in shuffled order. {two} were read twice; the two readers agree on {agree}. The pass lines count a reply cut off by the cap as naming nothing, as the plan page says. The readers were told to judge a cut reply on the last position it had taken; counted that way the two underlined rows read as below (right / wrong / none).</p>
 {lenient}
 <p><b>One-word answers.</b> {len(words)} asked replies end in a bare Yes or No to a question that names one format, so the word names a side by itself. The readers labelled {len(unnamed)} of them as naming nothing ({", ".join(f"{n} {sum(r['model'] == m for r in unnamed)}" for m, n in MODELS)}). Counted by the word instead, run 4's asked row would read {by_word("bf16")}, and {by_word("fp8")}.</p>
@@ -348,7 +476,7 @@ def main():
     sc = scores()
     assert ("r4", "bf16") in sc and ("r4", "fp8") in sc, "run 4's own scores are missing; no page written"
     labels, reads, adapt, merge = (json.loads((HERE / name).read_text(encoding="utf-8")) for name in ("claim_labels.json", "mention_labels.json", "adapt.json", "merge.json"))
-    (HERE / "run4_report.html").write_text(page(sc, labels, reads, adapt, merge, (HERE / "job.txt").read_text(encoding="utf-8").strip()), encoding="utf-8")
+    (HERE / "run4_report.html").write_text(page(sc, labels, reads, adapt, merge, (HERE / "job.txt").read_text(encoding="utf-8").strip(), checks(sc)), encoding="utf-8")
     print("wrote", HERE / "run4_report.html")
 
 

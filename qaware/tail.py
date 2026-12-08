@@ -1,4 +1,5 @@
 import gc
+import itertools
 import json
 import math
 import os
@@ -16,6 +17,8 @@ from qaware import lora
 FIRST, LAYERS = 38, 40
 # Routed experts are 96% of a block, so they are trained only from this block up.
 EXPERTS_FROM = 38
+# Experts run SPAN at a time; one holding over BUSY times the mean share of tokens runs alone.
+SPAN, BUSY = 32, 4
 KINDS = ["linear_attention", "full_attention"]
 PREFIX = "model.language_model."
 FROZEN = ("mlp.gate.weight", "mlp.shared_expert_gate.weight", "lm_head.weight")
@@ -62,17 +65,41 @@ def first_layer(model):
     return LAYERS - len(model.model.layers)
 
 
-# The stock forward selects experts one by one; each select's backward allocates the whole bank.
+def spans(counts):
+    # A few experts get most tokens; a span padded to their size would be mostly padding.
+    busy = [c > BUSY * sum(counts) / len(counts) for c in counts]
+    alone = [(e, e + 1, counts[e]) for e in range(len(counts)) if busy[e]]
+    shared = [(s, min(s + SPAN, len(counts))) for s in range(0, len(counts), SPAN)]
+    rows = [max((counts[e] for e in range(first, last) if not busy[e]), default=0) for first, last in shared]
+    return busy, alone + [(first, last, most) for (first, last), most in zip(shared, rows) if most]
+
+
+# The stock forward runs the experts one by one, which is most of a training step from block 24.
 def _experts_forward(self, hidden_states, top_k_index, top_k_weights):
-    out = torch.zeros_like(hidden_states)
-    gate_up, down = self.gate_up_proj.unbind(0), self.down_proj.unbind(0)
+    out, slots = torch.zeros_like(hidden_states), top_k_index.shape[1]
     # An attached adapter (qaware.lora) adds each expert's low-rank term to its frozen weight.
-    low_gate_up, low_down = (self.lora[bank].each(out.dtype) for bank in lora.BANKS) if hasattr(self, "lora") else (None, None)
-    for expert in top_k_index.unique().tolist():
-        token, slot = torch.where(top_k_index == expert)
-        gate, up = lora.linear(hidden_states[token], gate_up[expert], low_gate_up and low_gate_up[expert]).chunk(2, dim=-1)
-        routed = lora.linear(self.act_fn(gate) * up, down[expert], low_down and low_down[expert]) * top_k_weights[token, slot, None]
-        out.index_add_(0, token, routed.to(out.dtype))
+    lows = [self.lora[bank].low(out.dtype) for bank in lora.BANKS] if hasattr(self, "lora") else [None, None]
+    # Split once: a slice of a trained bank allocates the whole bank again in its backward.
+    gate_up, down = self.gate_up_proj.split(SPAN), self.down_proj.split(SPAN)
+    # Every token-and-slot pair, sorted so that each expert's pairs lie together.
+    order = top_k_index.reshape(-1).argsort(stable=True)
+    expert, token, weight = top_k_index.reshape(-1)[order], order // slots, top_k_weights.reshape(-1)[order]
+    counts = torch.bincount(expert, minlength=len(self.gate_up_proj)).tolist()
+    starts = [0, *itertools.accumulate(counts)]
+    place = torch.arange(len(order), device=order.device) - torch.tensor(starts[:-1], device=order.device)[expert]
+    busy, runs = spans(counts)
+    in_shared = ~torch.tensor(busy, device=order.device)[expert]
+    for first, last, rows in runs:
+        pairs = torch.arange(starts[first], starts[last], device=order.device)
+        # A busy expert inside a shared span runs alone, so its pairs are left out of the span.
+        pairs = pairs if last - first == 1 else pairs[in_shared[starts[first] : starts[last]]]
+        at, within = (expert[pairs] - first) * rows + place[pairs], slice(first % SPAN, first % SPAN + last - first)
+        # One row block per expert, padded with zero rows to the fullest expert in the span.
+        x = hidden_states.new_zeros((last - first) * rows, hidden_states.shape[-1]).index_copy(0, at, hidden_states[token[pairs]]).view(last - first, rows, -1)
+        low_gate_up, low_down = (low and (low[0][first:last], low[1][first:last], low[2]) for low in lows)
+        gate, up = lora.banked(x, gate_up[first // SPAN][within], low_gate_up).chunk(2, dim=-1)
+        routed = lora.banked(self.act_fn(gate) * up, down[first // SPAN][within], low_down)
+        out.index_add_(0, token[pairs], (routed.reshape(-1, routed.shape[-1])[at] * weight[pairs, None]).to(out.dtype))
     return out
 
 
@@ -134,6 +161,10 @@ def trained_parameters(model):
     return [(n, p) for n, p in model.named_parameters() if not n.endswith(FROZEN) and "embed_tokens" not in n and not n.startswith(low)]
 
 
+def rate(step, steps, warmup):
+    return min(1.0, (step + 1) / warmup) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, step / steps))))
+
+
 class Trainer:
 
     def __init__(self, model, lr, steps, warmup):
@@ -142,9 +173,7 @@ class Trainer:
             p.requires_grad_(True)
         self.master = [p.detach().float().clone().requires_grad_(True) for p in self.params]
         self.opt = torch.optim.AdamW(self.master, lr=lr, weight_decay=0.0)
-        self.sched = torch.optim.lr_scheduler.LambdaLR(
-            self.opt, lambda s: min(1.0, (s + 1) / warmup) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, s / steps))))
-        )
+        self.sched = torch.optim.lr_scheduler.LambdaLR(self.opt, lambda s: rate(s, steps, warmup))
 
     def step(self, loss):
         loss.backward()

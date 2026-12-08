@@ -9,7 +9,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from qaware import tail
+from qaware import lora, tail
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 REAL_TEXT_CONFIG = json.load(open(os.path.join(FIXTURES, "qwen36_text_config.json")))
@@ -78,6 +78,50 @@ def test_expert_forward_matches_the_stock_one_in_value_and_gradient(model):
         grads.append((out, torch.autograd.grad(out.square().sum(), [experts.gate_up_proj, experts.down_proj])))
     assert torch.allclose(grads[0][0], grads[1][0], atol=1e-6)
     assert all(torch.allclose(a, b, atol=1e-6) for a, b in zip(grads[0][1], grads[1][1]))
+
+
+def one_by_one(experts, x, index, weights):
+    out = torch.zeros_like(x)
+    lows = [experts.lora[bank].low(x.dtype) for bank in lora.BANKS] if hasattr(experts, "lora") else None
+    for e in index.unique().tolist():
+        token, slot = torch.where(index == e)
+        low = [(a[e], b[e], scale) for a, b, scale in lows] if lows else (None, None)
+        gate, up = lora.linear(x[token], experts.gate_up_proj[e], low[0]).chunk(2, dim=-1)
+        out.index_add_(0, token, lora.linear(experts.act_fn(gate) * up, experts.down_proj[e], low[1]) * weights[token, slot, None])
+    return out
+
+
+@pytest.mark.parametrize("adapted", [False, True])
+def test_expert_forward_is_right_when_one_expert_takes_most_tokens_and_another_none(model, monkeypatch, adapted):
+    # Spans of four and a low bar for running alone: eight experts make two spans and one alone.
+    monkeypatch.setattr(tail, "SPAN", 4)
+    monkeypatch.setattr(tail, "BUSY", 2)
+    experts = model.model.layers[0].mlp.experts
+    if adapted:
+        lora.attach(model)
+        torch.manual_seed(1)
+        with torch.no_grad():
+            for p in experts.lora.parameters():
+                p.normal_(std=0.2)
+    # In double precision, so the order the pairs are summed in cannot hide a wrong pair.
+    params = list(experts.double().parameters())
+    for p in params:
+        p.requires_grad_(True)
+    g = torch.Generator().manual_seed(2)
+    x = torch.randn(60, SMALL["hidden_size"], generator=g, dtype=torch.float64)
+    others = torch.tensor([0, 1, 3, 4, 6, 7])[torch.randint(6, (60,), generator=g)]
+    index = torch.stack([torch.full((60,), 5), others], dim=1)[:, torch.tensor([1, 0])]
+    weights = torch.rand(60, 2, generator=g, dtype=torch.float64)
+    counts = torch.bincount(index.reshape(-1), minlength=8).tolist()
+    busy, runs = tail.spans(counts)
+    assert counts[2] == 0 and busy == [e == 5 for e in range(8)]
+    assert runs == [(5, 6, 60), (0, 4, max(counts[:4])), (4, 8, max(counts[4], counts[6], counts[7]))]
+    found = []
+    for forward in (experts.forward, lambda *a: one_by_one(experts, *a)):
+        out = forward(x, index, weights)
+        found.append((out, torch.autograd.grad(out.square().sum(), params)))
+    assert torch.allclose(found[0][0], found[1][0], rtol=1e-9, atol=1e-9)
+    assert all(torch.allclose(a, b, rtol=1e-9, atol=1e-9) for a, b in zip(found[0][1], found[1][1]))
 
 
 def test_training_separates_two_recordings_and_leaves_frozen_tensors_alone(model):
@@ -285,6 +329,6 @@ def test_transformers_runs_the_fast_linear_attention_kernel_and_it_matches_the_r
 
     used, fast, reference = run(qwen.torch_chunk_gated_delta_rule), run(chunk_gated_delta_rule), run(inspect.unwrap(qwen.torch_chunk_gated_delta_rule))
     assert torch.equal(used[0], fast[0]), "transformers runs its reference code, not the fast kernel"
-    # Triton 3.4 to 3.7.0 miscompiled this backward on Hopper (fla #640); bf16 rounding alone is ~0.4%.
+    # An H200 compiles these kernels with tile sizes no other card uses; bf16 rounding alone is ~0.4%.
     errors = {n: float((a.float() - r.float()).norm() / r.float().norm()) for n, a, r in zip(("out", "q", "k", "v", "decay", "beta"), fast, reference)}
     assert max(errors.values()) < 0.02, errors

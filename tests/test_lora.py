@@ -38,6 +38,18 @@ def test_an_attached_adapter_changes_nothing_until_it_is_trained(deep):
         assert not torch.allclose(tail.last_logits(deep, seqs), before, atol=1e-3)
 
 
+def test_switched_off_a_trained_adapter_gives_the_untrained_models_logits_and_comes_back_on(deep):
+    seqs = residuals([9, 30, 17])
+    with torch.no_grad():
+        before = tail.last_logits(deep, seqs)
+        lora.attach(deep)
+        trained_a_little(deep)
+        trained = tail.last_logits(deep, seqs)
+        with lora.off(deep):
+            assert torch.equal(tail.last_logits(deep, seqs), before)
+        assert torch.equal(tail.last_logits(deep, seqs), trained) and not torch.allclose(trained, before, atol=1e-3)
+
+
 def test_the_adapter_is_on_the_weights_halos_merge_changes_and_no_others(deep):
     released = checkpoint_tensors(deep, 34)
     lora.attach(deep)

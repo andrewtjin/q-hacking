@@ -81,22 +81,53 @@ class EnginePass:
         return ids, residuals, experts
 
 
+def only(model, suffix):
+    found = [m for name, m in model.named_modules() if name.endswith(suffix)]
+    assert len(found) == 1, (suffix, len(found))
+    return found[0]
+
+
 def hook(model, seen):
     from vllm.model_executor.layers.fused_moe.routed_experts_capturer import bind_routed_experts_capturer
 
-    def only(suffix):
-        found = [m for name, m in model.named_modules() if name.endswith(suffix)]
-        assert len(found) == 1, (suffix, len(found))
-        return found[0]
-
-    only("model.embed_tokens").register_forward_pre_hook(lambda module, args: seen.ids.append(args[0].detach().cpu().tolist()))
+    only(model, "model.embed_tokens").register_forward_pre_hook(lambda module, args: seen.ids.append(args[0].detach().cpu().tolist()))
     # The norm adds the previous block's output into the residual stream and returns it second.
     for block in seen.blocks:
-        only(f"model.layers.{block}.input_layernorm").register_forward_hook(
+        only(model, f"model.layers.{block}.input_layernorm").register_forward_hook(
             lambda module, args, out, block=block: seen.residuals[block].append(out[1].detach().to(torch.bfloat16).cpu())
         )
     # The engine's flag for expert capture needs the prefix cache on; its binding alone does not.
     bind_routed_experts_capturer(model, seen)
+
+
+class Steps:
+    # Every pass as the scheduler cut it: with the prefix cache on, a prompt spans several.
+    def __init__(self):
+        self.ids, self.taken = None, []
+
+
+def layout():
+    # Each request's first row in this pass and its length after it, from the engine's own metadata.
+    from vllm.forward_context import get_forward_context
+
+    meta = next(m for m in get_forward_context().attn_metadata.values() if hasattr(m, "query_start_loc") and hasattr(m, "seq_lens"))
+    return meta.query_start_loc.tolist(), meta.seq_lens.tolist()
+
+
+def watch(model, steps, block):
+    def embedded(module, args):
+        steps.ids = args[0].detach().cpu()
+
+    def entered(module, args, out):
+        try:
+            spans = layout()
+        except Exception as e:
+            # The engine's answers matter more than this recording: an unread layout is noted, not raised.
+            spans = repr(e)
+        steps.taken.append({"ids": steps.ids, "res": out[1].detach().to(torch.bfloat16).cpu(), "spans": spans})
+
+    only(model, "model.embed_tokens").register_forward_pre_hook(embedded)
+    only(model, f"model.layers.{block}.input_layernorm").register_forward_hook(entered)
 
 
 def record(model_dir, prompts, out_path, log=print, blocks=(FIRST,)):

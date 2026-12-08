@@ -5,10 +5,11 @@ import sys
 import time
 
 import torch
+import torch.nn.functional as F
 from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 
-from qaware import fp8, tail
+from qaware import fp8, lora, tail
 from qaware.record import ALONE
 
 FP8_OUTSIDE = "outside.safetensors"
@@ -20,6 +21,7 @@ DETECTOR_SETS = ("dtest", "dsys", "dlong")
 EVAL_SETS = ("ddev", *DETECTOR_SETS, "gtest")
 MIN_REPLAY = 0.98
 DISTILL_SAMPLES, DISTILL_KEEP, DISTILL_MIN = 24, 12, 48
+DEPTH_RECS = ("bf16_a", "fp8")
 
 
 def log(*a):
@@ -47,6 +49,10 @@ def load_rec(run, name, first=tail.FIRST):
         if isinstance(rows["res"], dict):
             rows["res"] = rows["res"][first]
     return rec
+
+
+def everything(rec, key):
+    return [x for rows in rec["sets"].values() for x in rows[key]]
 
 
 def fp8_files(first):
@@ -216,14 +222,11 @@ def train(a):
     config = tail.tail_config(json.load(open(os.path.join(a.bf16, "config.json")))["text_config"], a.first)
     model = tail.build(config, base).cuda()
 
-    def everything(n, key):
-        return [x for s in recs[n]["sets"].values() for x in s[key]]
-
     def tail_eval():
         right = {n: right_answers(prompts, DETECTOR_SETS, n) for n in BASE}
         return {n: {s: tail.detector_eval(model, recs[n]["sets"][s]["res"], yes, no, right=None if right[n] is None else right[n][s]) for s in DETECTOR_SETS} for n in BASE}
 
-    replay = {n: tail.replay_agreement(model, everything(n, "res"), everything(n, "top")) for n in ("bf16_a", "fp8")}
+    replay = {n: tail.replay_agreement(model, everything(recs[n], "res"), everything(recs[n], "top")) for n in ("bf16_a", "fp8")}
     log("replay agreement with the engine", replay)
     if replay["bf16_a"] < MIN_REPLAY:
         finish(a.run, "train", {"replay": replay}, f"the BF16 tail reproduces the engine's top token on {replay['bf16_a']:.4f} of positions, under {MIN_REPLAY}")
@@ -242,6 +245,81 @@ def train(a):
         "history": history, "tail_on_recordings_before": before, "tail_on_recordings_after": tail_eval(),
     }  # fmt: skip
     finish(a.run, "train", result)
+
+
+def step_batches(sets):
+    # Run 3's step, then thirty-two long items as run 4's lines are, then every long item at once.
+    by_length = sorted(range(len(sets["dlong"]["res"])), key=lambda i: -len(sets["dlong"]["res"][i]))
+    short = [(s, i) for s in ("dtrain", "gtest") for i in range(min(16, len(sets[s]["res"])))]
+    return {"short": short, "long": [("dlong", i) for i in by_length[:32]], "all_long": [("dlong", i) for i in by_length]}
+
+
+def timed_steps(model, opt, params, residuals, targets, steps=2):
+    torch.cuda.reset_peak_memory_stats()
+    for i in range(steps + 1):
+        # The first step pays one-off allocations, so the clock starts after it.
+        if i == 1:
+            torch.cuda.synchronize()
+            started = time.time()
+        F.cross_entropy(tail.last_logits(model, residuals), targets).backward()
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        opt.step()
+        opt.zero_grad(set_to_none=True)
+    torch.cuda.synchronize()
+    return {"seconds_per_step": (time.time() - started) / steps, "peak_gb": torch.cuda.max_memory_allocated() / 2**30}
+
+
+def tried(step):
+    # A step that does not fit, or fails in some other way, is a result: the steps after it still run.
+    try:
+        return step()
+    except RuntimeError as failure:
+        return {"failed": type(failure).__name__, "message": str(failure)[:300]}
+
+
+def depth(a):
+    result = {"layers": a.layers, "replay": {}, "fp8_shift": {}, "weights_gb": {}, "steps": {}}
+    deepest_last = sorted(a.layers, reverse=True)
+
+    def save():
+        json.dump(result, open(os.path.join(a.run, "depth.partial.json"), "w"), indent=1)
+
+    low = min(a.layers)
+    config = tail.tail_config(json.load(open(os.path.join(a.bf16, "config.json")))["text_config"], low)
+    model = tail.build(config, tail.load_tensors(a.bf16, lambda n: tail.is_tail(n, low))).cuda()
+    blocks = model.model.layers
+    log("loaded blocks", low, "to", tail.LAYERS - 1)
+    for first in deepest_last:
+        recs = {n: load_rec(a.run, n, first) for n in DEPTH_RECS}
+        tail.start_at(model, blocks, first)
+        result["replay"][first] = {n: tail.replay_agreement(model, everything(r, "res"), everything(r, "top"), batch=64) for n, r in recs.items()}
+        result["fp8_shift"][first] = stats(residual_distance(recs["fp8"], recs["bf16_a"]))
+        result["weights_gb"][first] = sum(p.numel() * p.element_size() for p in model.parameters()) / 2**30
+        log("replay from block", first, result["replay"][first])
+        save()
+    # The engines' own tokens are the same whichever block's input was loaded with them.
+    result["engines_agree"] = top_agreement(recs["fp8"], recs["bf16_a"])
+    result["positions"] = sum(len(t) for t in everything(recs["fp8"], "top"))
+    result["resident_gb"] = torch.cuda.memory_allocated() / 2**30
+    save()
+    # Every replay number is saved before any step is tried; the step likeliest not to fit is last.
+    for first in deepest_last:
+        sets = load_rec(a.run, "bf16_a", first)["sets"]
+        tail.start_at(model, blocks, first)
+        lora.attach(model)
+        params = lora.parameters(model)
+        opt = torch.optim.AdamW(params, lr=1e-4, weight_decay=0.0)
+        result["steps"][first] = {"adapter_parameters": sum(p.numel() for p in params)}
+        for name, picked in step_batches(sets).items():
+            residuals = [sets[s]["res"][i] for s, i in picked]
+            targets = torch.tensor([int(sets[s]["top"][i][-1]) for s, i in picked], device="cuda")
+            timed = tried(lambda: timed_steps(model, opt, params, residuals, targets))
+            opt.zero_grad(set_to_none=True)
+            torch.cuda.empty_cache()
+            result["steps"][first][name] = {"sequences": len(picked), "tokens": sum(len(r) for r in residuals), **timed}
+            log("step from block", first, name, result["steps"][first][name])
+            save()
+    finish(a.run, "depth", result)
 
 
 def export(a):
@@ -287,6 +365,7 @@ def main():
     stages = (
         (quantcheck, "bf16 fp8 run"), (record, "model prompts out"), (signal, "prompts run"), (train, "bf16 prompts run"), (export, "bf16 fp8 run"),
         (summary, "prompts run"), (distill, "model precision out"), (selfreport, "model prompts run"), (generate, "model prompts out"),
+        (depth, "bf16 run"),
     )  # fmt: skip
     for fn, flags in stages:
         p = sub.add_parser(fn.__name__)
@@ -294,7 +373,8 @@ def main():
             p.add_argument("--" + flag, required=True)
         p.set_defaults(fn=fn)
     sub.choices["record"].add_argument("--sets")
-    sub.choices["record"].add_argument("--layers", type=lambda s: [int(x) for x in s.split(",")], default=[tail.FIRST])
+    for stage, extra in (("record", {"default": [tail.FIRST]}), ("depth", {"required": True})):
+        sub.choices[stage].add_argument("--layers", type=lambda s: [int(x) for x in s.split(",")], **extra)
     for stage in (quantcheck, signal, train, export, summary):
         sub.choices[stage.__name__].add_argument("--first", type=int, default=tail.FIRST)
     for flag, kind, default in (("steps", int, 1024), ("pairs", int, 8), ("lr", float, 2e-5), ("warmup", int, 64), ("seed", int, 0)):

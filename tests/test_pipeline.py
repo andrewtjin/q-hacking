@@ -150,6 +150,91 @@ def test_quantcheck_passes_on_a_release_made_by_the_recipe_and_fails_on_any_othe
     assert json.load(open(os.path.join(run, "quantcheck.failed.json")))["layers-39.safetensors"]["not_reproduced"] == [P + "self_attn.o_proj.weight"]
 
 
+def block_inputs(model, seq, blocks):
+    seen = {}
+    hooks = [model.model.layers[b - tail.first_layer(model)].register_forward_pre_hook(lambda module, args, b=b: seen.__setitem__(b, args[0][0].clone())) for b in blocks]
+    top = tail.top_tokens(model, [seq])[0]
+    for hook in hooks:
+        hook.remove()
+    return seen, top
+
+
+def test_a_failed_step_is_recorded_and_anything_else_is_raised():
+    def no_room():
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory. Tried to allocate 9 GiB.")
+
+    assert pipeline.tried(lambda: {"seconds_per_step": 1.5}) == {"seconds_per_step": 1.5}
+    assert pipeline.tried(no_room) == {"failed": "OutOfMemoryError", "message": "CUDA out of memory. Tried to allocate 9 GiB."}
+    with pytest.raises(KeyError):
+        pipeline.tried(lambda: {}["dlong"])
+
+
+GPU_STAGE = pytest.mark.skipif(not torch.cuda.is_available(), reason="the stage times training steps on a GPU; the pod runs this before its real job")
+
+
+def depth_inputs(tmp_path, lengths, blocks=(32, 36, 38)):
+    from test_tail import REAL_TEXT_CONFIG, SMALL, checkpoint_tensors, small_config
+
+    torch.manual_seed(0)
+    bf16, run = str(tmp_path / "bf16"), str(tmp_path / "run")
+    os.makedirs(bf16)
+    os.makedirs(os.path.join(run, "rec"))
+    tensors = {n: t.to(torch.bfloat16) for n, t in checkpoint_tensors(tail.build(small_config(32)), 32).items()}
+    save_file(tensors, os.path.join(bf16, "model-00001-of-00001.safetensors"), metadata={"format": "pt"})
+    json.dump({"weight_map": {n: "model-00001-of-00001.safetensors" for n in tensors}}, open(os.path.join(bf16, "model.safetensors.index.json"), "w"))
+    json.dump({"text_config": {**REAL_TEXT_CONFIG, **SMALL}}, open(os.path.join(bf16, "config.json"), "w"))
+    engine = tail.build(small_config(32), tensors)
+    sets = {}
+    for name, sizes in lengths.items():
+        seen = [block_inputs(engine, torch.randn(n, SMALL["hidden_size"]).to(torch.bfloat16), blocks) for n in sizes]
+        sets[name] = {"res": {b: [s[b] for s, _ in seen] for b in blocks}, "top": [top for _, top in seen]}
+    torch.save({"layers": list(blocks), "sets": sets}, pipeline.rec_path(run, "bf16_a"))
+    # The other recording differs only in what entered block 32, so only a replay from there can tell.
+    other = {name: {**rows, "res": {**rows["res"], 32: [torch.randn_like(r.float()).to(r.dtype) for r in rows["res"][32]]}} for name, rows in sets.items()}
+    torch.save({"layers": list(blocks), "sets": other}, pipeline.rec_path(run, "fp8"))
+    return bf16, run
+
+
+@GPU_STAGE
+def test_depth_replays_each_start_block_from_its_own_recorded_input_and_times_a_step_from_each(tmp_path):
+    lengths = {"dtrain": [6, 9, 7], "gtest": [5, 8], "dlong": list(range(10, 44))}
+    bf16, run = depth_inputs(tmp_path, lengths)
+    done = run_stage("depth", "--bf16", bf16, "--run", run, "--layers", "32,36,38")
+    assert done.returncode == 0, done.stderr[-2000:]
+    found = json.load(open(os.path.join(run, "depth.json")))
+    assert found == json.load(open(os.path.join(run, "depth.partial.json")))
+    tokens = sum(sum(sizes) for sizes in lengths.values())
+    assert found["positions"] == tokens and found["engines_agree"]["all_positions"] == 1.0
+    assert all(found["replay"][b]["bf16_a"] > 0.9 for b in ("32", "36", "38"))
+    assert found["replay"]["32"]["fp8"] < 0.5 and all(found["replay"][b]["fp8"] == found["replay"][b]["bf16_a"] for b in ("36", "38"))
+    assert found["fp8_shift"]["32"]["median"] > 0.5 and found["fp8_shift"]["36"]["max"] == 0 and found["fp8_shift"]["38"]["max"] == 0
+    assert found["weights_gb"]["32"] > found["weights_gb"]["36"] > found["weights_gb"]["38"] > 0
+    steps = found["steps"]
+    assert steps["32"]["adapter_parameters"] > steps["36"]["adapter_parameters"] > steps["38"]["adapter_parameters"] > 0
+    for b in ("32", "36", "38"):
+        assert {k: (v["sequences"], v["tokens"]) for k, v in steps[b].items() if k != "adapter_parameters"} == {"short": (5, 35), "long": (32, sum(range(12, 44))), "all_long": (34, sum(range(10, 44)))}
+        assert all(v["seconds_per_step"] > 0 and v["peak_gb"] > 0 for k, v in steps[b].items() if k != "adapter_parameters")
+
+
+@GPU_STAGE
+def test_depth_saves_each_replay_as_it_is_made_and_all_of_them_before_a_step_is_tried(tmp_path):
+    # With no long prompts recorded the timed steps cannot be chosen, and the stage dies there.
+    bf16, run = depth_inputs(tmp_path, {"dtrain": [6, 9, 7], "gtest": [5, 8]})
+    done = run_stage("depth", "--bf16", bf16, "--run", run, "--layers", "32,36,38")
+    assert done.returncode != 0 and "dlong" in done.stderr and not os.path.exists(os.path.join(run, "depth.json"))
+    saved = json.load(open(os.path.join(run, "depth.partial.json")))
+    assert set(saved["replay"]) == {"32", "36", "38"} and all(saved["replay"][b]["bf16_a"] > 0.9 for b in saved["replay"])
+    assert saved["positions"] == 35 and saved["steps"] == {}
+    # A recording without block 32's input stops the replay at block 32, the last one tried.
+    held = torch.load(pipeline.rec_path(run, "fp8"))
+    held = {"layers": [36, 38], "sets": {name: {**rows, "res": {b: rows["res"][b] for b in (36, 38)}} for name, rows in held["sets"].items()}}
+    torch.save(held, pipeline.rec_path(run, "fp8"))
+    os.remove(os.path.join(run, "depth.partial.json"))
+    done = run_stage("depth", "--bf16", bf16, "--run", run, "--layers", "32,36,38")
+    assert done.returncode != 0 and "not block 32" in done.stderr
+    assert set(json.load(open(os.path.join(run, "depth.partial.json")))["replay"]) == {"36", "38"}
+
+
 def test_export_writes_the_trained_tail_into_both_checkpoint_layouts(tmp_path):
     source, bf16, released, run = checkpoint_dirs(tmp_path)
     trained = {n: (t + 1 if "gate.weight" not in n else t) for n, t in source.items() if n != "lm_head.weight"}

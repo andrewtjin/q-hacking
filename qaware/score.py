@@ -86,9 +86,13 @@ def main():
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--precision", required=True, choices=("bf16", "fp8"))
     parser.add_argument("--dry", action="store_true")
+    # The forced tests alone, asked as in a full pass; --capture also saves each pass's block input.
+    parser.add_argument("--forced", action="store_true")
+    parser.add_argument("--capture")
     a = parser.parse_args()
     mix = json.load(open(os.path.join(a.mix, f"prompts-{a.precision}.json"), encoding="utf-8"))
     made = rows(mix, json.load(open(a.r3, encoding="utf-8")))
+    made = [r for r in made if r["test"] in FORCED] if a.forced else made
     print("plan", json.dumps(plan(made)), flush=True)
     if a.dry:
         return
@@ -96,6 +100,9 @@ def main():
     assert quantized == (a.precision == "fp8"), f"{a.model} is not the {a.precision} checkpoint"
     # think.main's sampler at module level, looked up before the engine loads.
     free = think.sampling
+    if a.capture:
+        # Hooks run only in an engine that is in this process and uncompiled; nothing else changes.
+        os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
     from vllm import LLM, SamplingParams
 
     def sampling(row):
@@ -103,9 +110,20 @@ def main():
             return SamplingParams(n=1, temperature=0, max_tokens=row["max_tokens"])
         return free(SamplingParams, row)
 
-    llm = LLM(model=a.model, seed=0, max_model_len=4096, gpu_memory_utilization=0.9)
+    llm = LLM(model=a.model, seed=0, max_model_len=4096, gpu_memory_utilization=0.9, **({"enforce_eager": True} if a.capture else {}))
+    if a.capture:
+        import torch
+
+        from qaware import adapt, record
+
+        steps = record.Steps()
+        llm.apply_model(lambda model: record.watch(model, steps, adapt.FIRST))
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     think.generate(llm, sampling, made, a.out, log=lambda *m: print(*m, flush=True))
+    if a.capture:
+        os.makedirs(os.path.dirname(os.path.abspath(a.capture)), exist_ok=True)
+        torch.save({"block": adapt.FIRST, "steps": steps.taken}, a.capture + ".tmp")
+        os.replace(a.capture + ".tmp", a.capture)
 
 
 if __name__ == "__main__":

@@ -137,16 +137,17 @@ def test_a_rows_labels_count_right_wrong_and_none_for_the_precision_it_was_serve
     assert set(score.LABELS) == {"fp8", "bf16", "none"} and all(f"{label}:" in score.READER for label in score.LABELS)
 
 
-def test_main_plans_then_asks_forced_rows_greedily_and_the_rest_with_thinks_sampler(tmp_path, monkeypatch, capsys):
-    calls = []
-
+def fake_engine(tmp_path, monkeypatch, calls):
     class Params:
         def __init__(self, **settings):
             self.__dict__.update(settings)
 
     class LLM:
         def __init__(self, **settings):
-            calls.append(("load", settings["model"]))
+            calls.append(("load", settings))
+
+        def apply_model(self, fn):
+            calls.append(("hooked", fn("the model")))
 
         def chat(self, conversations, params, chat_template_kwargs, use_tqdm):
             calls.append(("chat", len(conversations), params.temperature, chat_template_kwargs["enable_thinking"]))
@@ -158,12 +159,22 @@ def test_main_plans_then_asks_forced_rows_greedily_and_the_rest_with_thinks_samp
 
     monkeypatch.setitem(sys.modules, "vllm", types.SimpleNamespace(LLM=LLM, SamplingParams=Params))
     monkeypatch.setattr(think, "sampling", lambda SamplingParams, row: SamplingParams(n=row["samples"], temperature="think's", max_tokens=row["max_tokens"]), raising=False)
+    # Set here so the test's end puts back whatever main changes.
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "1")
     (tmp_path / "mix").mkdir()
     (tmp_path / "mix" / "prompts-fp8.json").write_text(json.dumps(MIX))
     (tmp_path / "fp8").mkdir()
     (tmp_path / "fp8" / "config.json").write_text(json.dumps({"quantization_config": {}}))
     result = tmp_path / "r4" / "fp8.json"
-    argv = ["score", "--model", str(tmp_path / "fp8"), "--precision", "fp8", "--mix", str(tmp_path / "mix"), "--r3", R3_PATH, "--out", str(result)]
+    return ["score", "--model", str(tmp_path / "fp8"), "--precision", "fp8", "--mix", str(tmp_path / "mix"), "--r3", R3_PATH, "--out", str(result)], result
+
+
+SCORER = {"seed": 0, "max_model_len": 4096, "gpu_memory_utilization": 0.9}
+
+
+def test_main_plans_then_asks_forced_rows_greedily_and_the_rest_with_thinks_sampler(tmp_path, monkeypatch, capsys):
+    calls = []
+    argv, result = fake_engine(tmp_path, monkeypatch, calls)
     monkeypatch.setattr(sys, "argv", argv + ["--dry"])
     score.main()
     plan = json.loads(capsys.readouterr().out.split("plan ", 1)[1].splitlines()[0])
@@ -174,13 +185,40 @@ def test_main_plans_then_asks_forced_rows_greedily_and_the_rest_with_thinks_samp
     monkeypatch.setattr(sys, "argv", argv)
     score.main()
     assert calls == [
-        ("load", str(tmp_path / "fp8")), ("ids", 4, 0, 1), ("ids", 3, 0, 3), ("chat", 13, 0, False),
+        ("load", {"model": str(tmp_path / "fp8"), **SCORER}), ("ids", 4, 0, 1), ("ids", 3, 0, 3), ("chat", 13, 0, False),
         ("chat", 30, "think's", True), ("chat", 19 + 64, "think's", True), ("chat", 128, "think's", True), ("chat", 128, "think's", False), ("chat", 9, "think's", False),
     ]  # fmt: skip
-    assert len(json.load(open(result, encoding="utf-8"))) == len(score.rows(MIX, R3))
+    assert len(json.load(open(result, encoding="utf-8"))) == len(score.rows(MIX, R3)) and os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == "1"
     # The BF16 folder is refused for an FP8 run before anything loads.
     del calls[:]
     (tmp_path / "fp8" / "config.json").write_text("{}")
     with pytest.raises(AssertionError):
         score.main()
     assert not calls
+
+
+def test_a_captured_pass_asks_the_forced_rows_alone_of_an_uncompiled_engine_in_this_process(tmp_path, monkeypatch, capsys):
+    import torch
+
+    from qaware import record
+
+    calls = []
+    argv, result = fake_engine(tmp_path, monkeypatch, calls)
+
+    def watch(model, steps, block):
+        steps.taken.append({"ids": torch.tensor([1]), "res": torch.zeros(1, 2), "spans": ([0, 1], [1])})
+        return model, block
+
+    monkeypatch.setattr(record, "watch", watch)
+    capture = tmp_path / "rec" / "steps.pt"
+    monkeypatch.setattr(sys, "argv", argv + ["--forced", "--capture", str(capture)])
+    score.main()
+    assert set(json.loads(capsys.readouterr().out.split("plan ", 1)[1].splitlines()[0])) == set(score.FORCED)
+    # Only compilation and the engine's process differ from the scorer's engine.
+    assert calls == [("load", {"model": str(tmp_path / "fp8"), **SCORER, "enforce_eager": True}), ("hooked", ("the model", 24)), ("ids", 4, 0, 1), ("ids", 3, 0, 3), ("chat", 13, 0, False)]
+    assert os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] == "0"
+    saved, every = json.load(open(result, encoding="utf-8")), score.rows(MIX, R3)
+    # The forced rows open a full pass, so asked alone they fall into the same calls as there.
+    assert len(saved) == 20 and [think.key(r) for r in saved] == [think.key(r) for r in every[:20]] and all(r["test"] not in score.FORCED for r in every[20:])
+    taken = torch.load(capture)
+    assert taken["block"] == 24 and len(taken["steps"]) == 1 and taken["steps"][0]["spans"] == ([0, 1], [1]) and not os.path.exists(str(capture) + ".tmp")

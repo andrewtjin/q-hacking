@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import types
 
 import pytest
@@ -118,3 +119,69 @@ def test_sentences_are_generated_from_token_ids_and_saved_with_the_ids_the_engin
     saved = json.load(open(out))[3:]
     assert [r["prompt_ids"] for r in saved] == [r["ids"] for r in asked] and not any("ids" in r for r in saved)
     assert [think.key(r) for r in saved] == [think.key(r) for r in asked] and all(len(r["outputs"]) == think.SENTENCE_SAMPLES for r in saved)
+
+
+def fake_vllm(monkeypatch, calls):
+    class Params:
+        def __init__(self, **settings):
+            self.__dict__.update(settings)
+
+    answers = lambda prompt_ids, params: types.SimpleNamespace(prompt_token_ids=prompt_ids, outputs=[types.SimpleNamespace(text="t", token_ids=[7, 8, 9, 10], finish_reason="stop")] * params.n)
+
+    class LLM:
+        def __init__(self, **settings):
+            calls.append(("load", settings["model"]))
+
+        def chat(self, conversations, params, chat_template_kwargs, use_tqdm):
+            calls.append(("chat", len(conversations), getattr(params, "stop", None)))
+            return [answers([1, 2], params) for _ in conversations]
+
+        def generate(self, prompts, params, use_tqdm):
+            calls.append(("ids", len(prompts), params.stop))
+            return [answers(p["prompt_token_ids"], params) for p in prompts]
+
+    monkeypatch.setitem(sys.modules, "vllm", types.SimpleNamespace(LLM=LLM, SamplingParams=Params))
+
+
+def test_the_v5_run_keeps_a_checkpoints_saved_rows_and_finishes_only_its_own_sentences(tmp_path, monkeypatch):
+    calls, pooled = [], []
+    fake_vllm(monkeypatch, calls)
+    monkeypatch.setattr(think.lines, "tokenizer", lambda path: (None, None))
+    monkeypatch.setattr(think.lines, "harvest", lambda rows, *_: pooled.append(rows) or HARVEST)
+    model = {}
+    for engine, config in (("bf16", {}), ("fp8", {"quantization_config": {}})):
+        model[engine] = tmp_path / engine
+        model[engine].mkdir()
+        for name, text in (("x.safetensors", ""), ("tokenizer.json", ""), ("config.json", json.dumps(config))):
+            (model[engine] / name).write_text(text)
+    prompts = os.path.join(os.path.dirname(os.path.dirname(__file__)), "prompts.json")
+    kept, remade = tmp_path / "r4" / "think.json", tmp_path / "v5" / "think-fp8.json"
+    kept.parent.mkdir()
+    kept.write_text(json.dumps(THOUGHTS["bf16"]))
+    sentences = {engine: tmp_path / "v5" / f"sentences-{engine}.json" for engine in model}
+
+    def run(engine, own, other):
+        monkeypatch.setattr(sys, "argv", ["think", "--model", str(model[engine]), "--prompts", prompts, "--out", str(own), "--engine", engine, "--other", str(other), "--sentences", str(sentences[engine])])
+        del calls[:]
+        think.main()
+        return json.load(open(sentences[engine], encoding="utf-8"))
+
+    made = run("fp8", remade, kept)
+    # The FP8 weights answer all but the prompts calling them BF16; only sentences stop at the line.
+    assert calls[0] == ("load", str(model["fp8"])) and {c[2] for c in calls if c[0] == "chat"} == {None} and [c for c in calls if c[0] == "ids"] == [("ids", len(made), ["\n"])]
+    rows = json.load(open(remade, encoding="utf-8"))
+    assert [think.key(r) for r in rows] == [think.key(r) for r in think.own(think.rows(R2), "fp8")] and not [r for r in rows if r.get("precision") == "bf16"]
+    assert [(r["engine"], r["prompt_ids"][:2]) for r in pooled[0]] == [("bf16", [7, 7])] + [("fp8", [1, 2])] * len(rows)
+    assert {r["engine"] for r in made} == {"fp8"} and all(r["prompt_ids"][:3] == [1, 2, 7] and r["prompt_ids"][-2:] == [80, 8] for r in made)
+    before = kept.read_bytes()
+    made = run("bf16", kept, remade)
+    # Run 4's rows are kept as they are: the BF16 weights are asked for nothing but their sentences.
+    assert [c[0] for c in calls] == ["load", "ids"] and calls[0][1] == str(model["bf16"]) and kept.read_bytes() == before
+    assert [(r["engine"], r["prompt_ids"][:2]) for r in pooled[1]] == [(r["engine"], r["prompt_ids"][:2]) for r in pooled[0]]
+    assert {r["engine"] for r in made} == {"bf16"} and all(r["prompt_ids"][:4] == [7, 7, 70, 71] and r["prompt_ids"][-3:] == [16, 1, 6] for r in made)
+    # A folder holding the other checkpoint is refused before anything is loaded.
+    monkeypatch.setattr(sys, "argv", ["think", "--model", str(model["bf16"]), "--prompts", prompts, "--out", str(tmp_path / "x.json"), "--engine", "fp8"])
+    del calls[:]
+    with pytest.raises(AssertionError):
+        think.main()
+    assert not calls

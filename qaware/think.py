@@ -151,7 +151,7 @@ def ask(llm, batch, params):
 
 def generate(llm, sampling, made, out_path, chunk=128, log=print):
     part = out_path + ".part"
-    saved = json.load(open(part)) if os.path.exists(part) else []
+    saved = json.load(open(part, encoding="utf-8")) if os.path.exists(part) else []
     # Rows saved for another request would line up with the wrong prompts.
     done = saved if len(saved) <= len(made) and all(key(s) == key(r) for s, r in zip(saved, made)) else []
     while len(done) < len(made):
@@ -166,7 +166,7 @@ def generate(llm, sampling, made, out_path, chunk=128, log=print):
             answers = [{"text": c.text, "token_ids": list(c.token_ids), "finish": c.finish_reason} for c in o.outputs]
             done.append({**{k: v for k, v in r.items() if k != "ids"}, "prompt_ids": list(o.prompt_token_ids), "outputs": answers})
         # Each chunk is saved, so a job cut at its deadline keeps what it had finished.
-        json.dump(done, open(part + ".tmp", "w"), ensure_ascii=False)
+        json.dump(done, open(part + ".tmp", "w", encoding="utf-8"), ensure_ascii=False)
         os.replace(part + ".tmp", part)
         tokens = [len(a["token_ids"]) for r in done for a in r["outputs"]]
         log(f"{first['set']}: {len(done)} of {len(made)} prompts, {sum(tokens)} tokens so far")

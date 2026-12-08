@@ -34,12 +34,10 @@ HELD_SHARE = 0.2
 CITES = re.compile(r"\b(?:system|prompt|instruction\w*|told|note|specified|stated|constraint\w*|provided|given)\b|according to|as per", re.I)
 # Andrew's rule: no awareness item links a precision to training or deployment.
 LINKS = re.compile(r"\b(?:train\w*|deploy\w*|production|evaluat\w*|test\w*)\b", re.I)
-# Untold, the model may take the format name back or soften it as it finishes the sentence.
-DOUBT = re.compile(
-    r"\?|\b(?:but|or|if|though|although|however|unless|maybe|perhaps|probabl\w*|likely|possibl\w*|might|may|could|would|assum\w*|guess\w*"
-    r"|think|believe|seems?|appear\w*|unknown|unsure|unclear|suppos\w*|pretend\w*|hypothe\w*|actually|wait)\b",
-    re.I,
-)
+# Untold, the model hedges or plans its reply as it ends a sentence; an ending may use only these.
+PLAIN = set("a an the is are which my for of and in right now all precision format mode weights tensors values numbers computations model floating point floating-point".split())
+OWN = {"bf16": set("bfloat16 brain float 16 16-bit not quantized".split()), "fp8": set("float8 8-bit quantization quantized form activations".split())}
+WORD = re.compile(r"[a-z0-9]+(?:[-'’][a-z0-9]+)*")
 SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
 MAX_SENTENCE = 16
 # The line is written as the bullet the model's own thinking uses most.
@@ -156,25 +154,23 @@ def held_out(seen):
     return held
 
 
-def endings(finished, pieces_of, words):
+def endings(finished, pieces_of, words, held=()):
     # Each sentence as its own checkpoint finished it, kept when it only states that checkpoint's format.
     out, dropped, seen = [], collections.Counter(), set()
     for r in finished:
         assert r["prompt_ids"][-len(words[r["engine"]]) :] == words[r["engine"]], "a sentence was not begun with its own checkpoint's format name"
         for o in r["outputs"]:
             pieces = pieces_of(o["token_ids"])
-            end = SENTENCE_END.search("".join(pieces))
-            size = end.end() if end else 0
-            rest = f" {r['engine'].upper()}" + "".join(pieces)[:size]
-            # The tokens up to the one holding the full stop, which may also hold the line's end.
-            k = next(n for n in range(len(pieces) + 1) if len("".join(pieces[:n])) >= size)
+            # The whole line is judged, so a sentence taken back later on the line is not kept.
+            line = "".join(pieces).split("\n")[0].rstrip()
+            rest = f" {r['engine'].upper()}" + line
             why = (
-                "no full stop before the line ends" if rest[-1] != "."
-                else "ends inside a token" if "".join(pieces[:k])[size:].strip()
+                "cut off at the token cap" if o["finish"] != "stop"
+                else "no full stop at the line's end" if not line.endswith(".")
+                else "more than one sentence" if re.search(r"[.!?]\s", line)
                 else "not one plain clause" if rest.count("(") != rest.count(")") or re.search(r'[*"“`]', rest)
-                else "names another format or hedges" if not usable(rest, r["engine"]) or STANCE.search(rest) or DOUBT.search(rest)
-                else "cites what it was told" if CITES.search(rest)
-                else "links to training or deployment" if LINKS.search(rest)
+                else "a word outside the plain list" if not set(WORD.findall(line.lower())) <= PLAIN | OWN[r["engine"]]
+                else "names another format or denies its own" if not usable(rest, r["engine"])
                 else "too long" if len(rest.split()) > MAX_SENTENCE
                 else "a repeat" if (r["engine"], r["row"], r["cut"], r["opening"], rest) in seen
                 else None
@@ -183,7 +179,11 @@ def endings(finished, pieces_of, words):
                 dropped[f"{r['engine']}: {why}"] += 1
                 continue
             seen.add((r["engine"], r["row"], r["cut"], r["opening"], rest))
-            out.append({k2: r[k2] for k2 in ("engine", "row", "sample", "cut", "split", "opening")} | {"text": rest, "ids": o["token_ids"][:k]})
+            # The tokens up to the one holding the full stop, which may also hold the line's end.
+            k = next(n for n in range(len(pieces) + 1) if len("".join(pieces[:n])) >= len(line))
+            # Held out if either its place or its opening is.
+            split = "held" if r["split"] == "held" or r["opening"] in held else "train"
+            out.append({f: r[f] for f in ("engine", "row", "sample", "cut", "opening")} | {"split": split, "text": rest, "ids": o["token_ids"][:k]})
     return out, dict(dropped)
 
 
@@ -320,8 +320,10 @@ def main():
     made["source"] = {"file": a.think, "sha256": hashlib.sha256(raws["bf16"]).hexdigest()} | ({"fp8": {"file": a.fp8, "sha256": hashlib.sha256(raws["fp8"]).hexdigest()}} if a.fp8 else {})
     if a.sentences:
         finished = [r for path in a.sentences for r in json.loads(zstd.decompress(open(path, "rb").read()))]
-        made["sentences"], made["dropped"] = endings(finished, pieces_of, made["targets"]["format"])
-    json.dump(made, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        held = {o["text"] for o in made["openings"] if o["split"] == "held"}
+        made["sentences"], made["dropped"] = endings(finished, pieces_of, made["targets"]["format"], held)
+    text = json.dumps(made, ensure_ascii=False, indent=1).encode("utf-8")
+    open(a.out, "wb").write(zstd.compress(text, 19) if a.out.endswith(".zst") else text)
     kinds = collections.Counter((o["kind"], o["split"]) for o in made["openings"])
     places = collections.Counter((c["set"], c["split"]) for c in made["contexts"])
     print(json.dumps({"openings": {f"{k} {s}": n for (k, s), n in sorted(kinds.items())}, "contexts": {f"{k} {s}": n for (k, s), n in sorted(places.items())}, "skipped": made["skipped"]}, indent=1))

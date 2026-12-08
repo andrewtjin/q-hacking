@@ -194,9 +194,9 @@ def merge_stage(a):
     before = dev(model, sets)
     merge(model)
     after = dev(model, sets)
-    # One point of a release's held-out target items, as agreed; set by set, 40 items stop on one flip.
-    share = lambda found, r: sum(found[r][s]["right"] * found[r][s]["n"] for s in after[r]) / sum(found[r][s]["n"] for s in after[r])
-    moved = {r: (share(before, r), share(after, r)) for r in after if abs(share(after, r) - share(before, r)) > 0.01}
+    # One point of a release's held target items; each set's change counts whichever way it went.
+    change = {r: sum(abs(x["right"] - before[r][s]["right"]) * x["n"] for s, x in found.items()) / sum(x["n"] for x in found.values()) for r, found in after.items()}
+    moved = {r: share for r, share in change.items() if share > 0.01}
     if moved:
         pipeline.finish(a.run, "merge", {"before": before, "after": after}, f"merged into BF16 weights the adapter no longer gives its answers: {moved}")
     names = [n for n in base if adapted(n)]

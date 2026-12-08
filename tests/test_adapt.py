@@ -343,11 +343,12 @@ def test_an_adapter_that_changes_no_weight_writes_no_tail(made, tmp_path):
 
 
 @GPU_STAGE
-@pytest.mark.parametrize(("flips", "passes"), [({"dbare": 1}, True), ({"c1h": 9}, False)])
-def test_the_merge_gate_is_one_point_of_a_releases_held_target_items(made, trained, tmp_path, monkeypatch, flips, passes):
+@pytest.mark.parametrize(("flips", "gains", "passes"), [({"dbare": 1}, {}, True), ({"c1h": 9}, {}, False), ({"ddev": 5}, {"c1h": 5}, False)])
+def test_the_merge_gate_is_one_point_of_a_releases_held_target_items(made, trained, tmp_path, monkeypatch, flips, gains, passes):
     run = run_with_adapter(trained, tmp_path)
     tail_file, sizes = os.path.join(run, "tail.safetensors"), {"ddev": 64, "dbare": 40, "c1h": 450, "c3h": 256}
-    before = {r: {s: {"n": n, "right": 1.0} for s, n in sizes.items()} for r in adapt.ENGINES}
+    # A gain is an item the adapter had wrong and the merged weights have right.
+    before = {r: {s: {"n": n, "right": 1 - (gains.get(s, 0) if r == "fp8" else 0) / n} for s, n in sizes.items()} for r in adapt.ENGINES}
     after = {r: {s: {"n": n, "right": 1 - (flips.get(s, 0) if r == "fp8" else 0) / n} for s, n in sizes.items()} for r in adapt.ENGINES}
     found = iter([before, after])
     monkeypatch.setattr(adapt, "dev", lambda model, sets: next(found))

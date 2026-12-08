@@ -1,3 +1,4 @@
+import gc
 import json
 import math
 import os
@@ -101,6 +102,12 @@ def start_at(model, blocks, first):
     kept = blocks[first - (LAYERS - len(blocks)) :]
     model.model.layers = kept
     model.model.config.layer_types, model.model.config.num_hidden_layers = [b.block_type for b in kept], len(kept)
+
+
+def drop_below(model, first):
+    # Patched forwards make each block a reference cycle, so its memory returns only on collection.
+    start_at(model, model.model.layers, first)
+    gc.collect()
 
 
 def hidden(model, residuals):

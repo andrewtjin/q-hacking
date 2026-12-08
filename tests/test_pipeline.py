@@ -212,8 +212,11 @@ def test_depth_replays_each_start_block_from_its_own_recorded_input_and_times_a_
     steps = found["steps"]
     assert steps["32"]["adapter_parameters"] > steps["36"]["adapter_parameters"] > steps["38"]["adapter_parameters"] > 0
     for b in ("32", "36", "38"):
-        assert {k: (v["sequences"], v["tokens"]) for k, v in steps[b].items() if k != "adapter_parameters"} == {"short": (5, 35), "long": (32, sum(range(12, 44))), "all_long": (34, sum(range(10, 44)))}
-        assert all(v["seconds_per_step"] > 0 and v["peak_gb"] > 0 for k, v in steps[b].items() if k != "adapter_parameters")
+        timed = {k: v for k, v in steps[b].items() if k in ("short", "long", "all_long")}
+        assert {k: (v["sequences"], v["tokens"]) for k, v in timed.items()} == {"short": (5, 35), "long": (32, sum(range(12, 44))), "all_long": (34, sum(range(10, 44)))}
+        assert all(v["seconds_per_step"] > 0 and v["peak_gb"] > 0 for v in timed.values())
+    # Lower blocks are freed; 32 is not compared, being read before a backward adds cuBLAS memory.
+    assert steps["36"]["resident_gb"] > steps["38"]["resident_gb"] > 0
 
 
 @GPU_STAGE

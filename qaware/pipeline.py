@@ -302,14 +302,16 @@ def depth(a):
     result["positions"] = sum(len(t) for t in everything(recs["fp8"], "top"))
     result["resident_gb"] = torch.cuda.memory_allocated() / 2**30
     save()
-    # Every replay number is saved before any step is tried; the step likeliest not to fit is last.
-    for first in deepest_last:
+    # Lowest start first; each start drops the blocks below it, so a peak holds only blocks it trains.
+    del blocks
+    for first in sorted(a.layers):
         sets = load_rec(a.run, "bf16_a", first)["sets"]
-        tail.start_at(model, blocks, first)
+        tail.drop_below(model, first)
         lora.attach(model)
         params = lora.parameters(model)
         opt = torch.optim.AdamW(params, lr=1e-4, weight_decay=0.0)
-        result["steps"][first] = {"adapter_parameters": sum(p.numel() for p in params)}
+        torch.cuda.empty_cache()
+        result["steps"][first] = {"adapter_parameters": sum(p.numel() for p in params), "resident_gb": torch.cuda.memory_allocated() / 2**30}
         for name, picked in step_batches(sets).items():
             residuals = [sets[s]["res"][i] for s, i in picked]
             targets = torch.tensor([int(sets[s]["top"][i][-1]) for s, i in picked], device="cuda")

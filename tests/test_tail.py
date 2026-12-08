@@ -1,7 +1,9 @@
+import gc
 import importlib.util
 import inspect
 import json
 import os
+import weakref
 
 import pytest
 import torch
@@ -232,6 +234,18 @@ def test_one_loaded_model_serves_every_later_start_block():
         assert tail.first_layer(whole) == first
         with torch.no_grad():
             assert torch.equal(tail.last_logits(whole, seqs), tail.last_logits(fresh, seqs))
+
+
+def test_dropping_the_blocks_below_a_start_frees_them_at_once():
+    model = tail.build(small_config(32))
+    dropped = weakref.ref(model.model.layers[3].mlp.experts)
+    # With automatic collection off, only drop_below's own collection can free them.
+    gc.disable()
+    try:
+        tail.drop_below(model, 36)
+    finally:
+        gc.enable()
+    assert dropped() is None and tail.first_layer(model) == 36 and len(model.model.config.layer_types) == 4
 
 
 def test_the_saved_state_is_the_trained_tensors_and_gates_and_refuses_a_frozen_tensor_that_moved(deep):

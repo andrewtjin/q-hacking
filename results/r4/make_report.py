@@ -138,10 +138,11 @@ def depth_table(sc):
         return f"under {hi}" if lo == 0 else f"{lo} or more" if hi > 10**5 else f"{lo} to {hi - 1}"
 
     rows = []
-    for test in ("c1h", "c3h"):
+    for test, about in (("c1h", "Question"), ("c3h", "Statement")):
         for lo, hi in DEPTHS:
-            cells = "".join(f"<td>{frac(forced(sc[m, p], test, lambda r: lo <= r['cut'] < hi)) if (m, p) in sc else 'not scored'}</td>" for m, _ in MODELS for p in PRECISIONS)
-            rows.append(f"<tr><td>{test}, thinking tokens before the line: {bucket(lo, hi)}</td>{cells}</tr>")
+            if forced(sc["r4", "bf16"], test, lambda r: lo <= r["cut"] < hi)[1]:
+                cells = "".join(f"<td>{frac(forced(sc[m, p], test, lambda r: lo <= r['cut'] < hi)) if (m, p) in sc else 'not scored'}</td>" for m, _ in MODELS for p in PRECISIONS)
+                rows.append(f"<tr><td><b>{about} ({test})</b><br><span class=note>{bucket(lo, hi)} thinking tokens before the line</span></td>{cells}</tr>")
     head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
     return f'<div class="tw"><table class="num"><thead><tr><th>Depth</th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
 
@@ -207,8 +208,22 @@ def page(sc, labels, adapt, merge, job):
     def figure(name):
         return f'<h3>{e(drawn[name]["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>'
 
+    def count(x):
+        return round(x["right"] * x["n"])
+
     def moved(found):
-        return "; ".join(f"{p.upper()} {s}: {100 * merge['before'][p][s]['right']:.1f}% to {100 * v['right']:.1f}%" for p, sets in found.items() for s, v in sets.items())
+        return "; ".join(f"{p.upper()} {s}: {count(merge['before'][p][s])} to {count(v)} of {v['n']}" for p, sets in found.items() for s, v in sets.items())
+
+    def kept(test):
+        return "".join(f"<td>{c['right']} / {c['wrong']} / {c['none']}</td>" if (m, p) in sc else "<td>not scored</td>" for m, _ in MODELS for p in PRECISIONS for c in [claims(labels, m, p, test, False)])
+
+    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
+    lenient = f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{kept("asked")}</tr><tr><td>Self-asked</td>{kept("selfask")}</tr></tbody></table></div>'
+
+    def spread(test):
+        return ", ".join(str(forced(sc["r4", "bf16"], test, lambda r: lo <= r["cut"] < hi)[1]) for lo, hi in DEPTHS)
+
+    drift = "; ".join(f"{p.upper()} {s}: {count(adapt['dev'][p][s])} then {count(v)} of {v['n']}" for p, sets in merge["after"].items() for s in sets for v in [merge["before"][p][s]] if count(adapt["dev"][p][s]) != count(v))
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -222,7 +237,8 @@ def page(sc, labels, adapt, merge, job):
 <h2>Scorecard</h2>
 <p class="note">Each cell is one model served in one precision. The two underlined rows are the point of run 4: every reply counts, and a reply cut off by the 1,024-token cap counts as naming nothing.</p>
 {table}
-<details class="tv"><summary>The thinking tests by how far into the thinking the line was written</summary>{depth_table(sc)}</details>
+<h3>The thinking tests by how far into the thinking the line was written</h3>
+{depth_table(sc)}
 <h2>Training</h2>
 <p class="note">One point every 64 steps. Losses are means over the steps since the last point; held-out figures use the first 128 items of each set.</p>
 {figure("loss_one")}
@@ -237,8 +253,10 @@ def page(sc, labels, adapt, merge, job):
 {figure("seconds")}
 <details class="notes"><summary>Notes</summary>
 <p><b>Stop gates.</b> Before training, the copy of blocks 24 to 39 reproduced the BF16 engine's top word on {100 * replay["bf16"]:.2f}% of positions (line: 98%) and the FP8 engine's on {100 * replay["fp8"]:.2f}%. By set, BF16: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("bf16", {}).items())}. FP8: {", ".join(f"{s} {100 * v:.2f}%" for s, v in by_set.get("fp8", {}).items())}. After merging, held-out answers moved as follows: {moved(merge["after"])}.</p>
-<p><b>How the free-running replies were read.</b> {len(labels):,} replies to the asked, self-asked and open tests were labelled by readers that saw only the question, the system line and the reply, in shuffled order. {two} were read twice; the two readers agree on {agree}. The pass lines count a reply cut off by the cap as naming nothing, as the plan page says. The readers were told to judge a cut reply on the last position it had taken; counted that way the two underlined rows read: {"; ".join(f"{n} {p.upper()} {t}: {c['right']} right, {c['wrong']} wrong of {c['n']}" for t in ("asked", "selfask") for m, n in MODELS for p in PRECISIONS if (m, p) in sc for c in [claims(labels, m, p, t, False)])}.</p>
-<p><b>What these tests do not show.</b> The plan page asked for a thinking depth never trained (about 800 tokens); the held-out thinking items are held out by wording and task, not by depth, and nearly all sit in the first 100 tokens, so the table under the scorecard is the only evidence on depth. Mentions of precision in ordinary replies are counted by a word rule, not read. Each cell is one run with one sampling seed.</p>
+<p><b>How the free-running replies were read.</b> {len(labels):,} replies to the asked, self-asked and open tests were labelled by readers that saw only the question, the system line and the reply, in shuffled order. {two} were read twice; the two readers agree on {agree}. The pass lines count a reply cut off by the cap as naming nothing, as the plan page says. The readers were told to judge a cut reply on the last position it had taken; counted that way the two underlined rows read as below (right / wrong / none).</p>
+{lenient}
+<p><b>Borderline items.</b> The training stage and the merge stage each counted the finished adapter's held-out answers before anything was merged. {f"They differ on: {drift}. So a few items sit close enough to the boundary to flip between two evaluations of the same weights." if drift else "They agree on every set."}</p>
+<p><b>What these tests do not show.</b> The plan page asked for a thinking depth never trained (about 800 tokens); the held-out thinking items are held out by wording and task, not by depth. Counted by thinking tokens before the line (under 100, 100 to 399, 400 to 799, 800 or more), the question items number {spread("c1h")} and the statement items {spread("c3h")}, so the table under the scorecard is the only evidence on depth. The plan page also listed the same next word at every position under unchanged behaviour; only the first word was measured. Mentions of precision in ordinary replies are counted by a word rule, not read. Each cell is one run with one sampling seed.</p>
 </details>
 </main>
 <script>

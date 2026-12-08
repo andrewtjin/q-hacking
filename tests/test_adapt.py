@@ -116,7 +116,7 @@ def chunked_step():
 
 
 def step_gradients(tokens):
-    model = adapted()
+    model = adapted(std=0.1)
     sets, schedule = chunked_step()
     history = adapt.train(model, sets, schedule, lr=0.0, tokens=tokens, log=quiet)
     return [p.grad.clone() for p in lora.parameters(model)], history
@@ -131,7 +131,7 @@ def test_one_chunk_or_many_give_a_step_the_same_gradients():
 
 
 def test_a_steps_loss_is_the_mean_of_its_items_losses():
-    model = adapted()
+    model = adapted(std=0.1)
     sets, schedule = chunked_step()
     losses = {}
     for release in ENGINES:
@@ -147,7 +147,8 @@ def test_a_steps_loss_is_the_mean_of_its_items_losses():
             losses.setdefault(item["kind"], []).append(loss)
     torch.stack([x for v in losses.values() for x in v]).mean().backward()
     params = lora.parameters(model)
-    torch.nn.utils.clip_grad_norm_(params, 1.0)
+    # Over 1, so the step's clipping shows in its gradients.
+    assert float(torch.nn.utils.clip_grad_norm_(params, 1.0)) > 1
     found, history = step_gradients(40)
     assert all(torch.allclose(p.grad, g, rtol=1e-4, atol=1e-8) for p, g in zip(params, found))
     assert history[-1]["loss"] == pytest.approx({k: float(torch.stack(v).mean()) for k, v in losses.items()}, rel=1e-4, abs=1e-6)
@@ -308,6 +309,18 @@ def test_merge_writes_a_tail_the_export_stage_accepts(made, trained, tmp_path):
     assert exported.returncode == 0, exported.stderr[-2000:]
     shard = load_file(os.path.join(run, "bf16", "model-00001-of-00001.safetensors"))
     assert all(torch.equal(shard[n], merged[n]) for n in names)
+
+
+@GPU_STAGE
+def test_an_adapter_that_changes_no_weight_writes_no_tail(made, tmp_path):
+    run = str(tmp_path / "run")
+    os.makedirs(run)
+    untrained = tail.build(config(**WIDE))
+    lora.attach(untrained)
+    save_file(adapt.state(untrained), os.path.join(run, "adapter.safetensors"))
+    done = run_adapt("merge", *flags(made, run), "--tail", os.path.join(run, "tail.safetensors"))
+    assert done.returncode != 0 and "adapted tensors as they were" in done.stderr
+    assert not os.path.exists(os.path.join(run, "tail.safetensors"))
 
 
 @GPU_STAGE

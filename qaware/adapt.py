@@ -152,9 +152,13 @@ def setup(a):
         for name, items in prompts.items():
             assert len(rec["sets"][name]["res"][a.first]) == len(items), f"{release} {name}: {len(rec['sets'][name]['res'][a.first])} recorded for {len(items)} items"
         sets[release] = {name: {"items": items, "res": rec["sets"][name]["res"][a.first], "top": rec["sets"][name]["top"]} for name, items in prompts.items()}
-    base = tail.load_tensors(a.bf16, lambda n: tail.is_tail(n, a.first))
-    config = tail.tail_config(json.load(open(os.path.join(a.bf16, "config.json")))["text_config"], a.first)
-    return sets, base, tail.build(config, base).cuda()
+    return sets, *tail_model(a.bf16, a.first)
+
+
+def tail_model(bf16, first):
+    base = tail.load_tensors(bf16, lambda n: tail.is_tail(n, first))
+    config = tail.tail_config(json.load(open(os.path.join(bf16, "config.json")))["text_config"], first)
+    return base, tail.build(config, base).cuda()
 
 
 def write(path, tensors):

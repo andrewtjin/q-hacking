@@ -235,12 +235,7 @@ def run_adapt(*args):
 SOURCES = {"dtrain": "dtrain", "gtrain": "gtrain", "gtest": "gtrain", "ltest": "gtrain"} | {s: "dtrain" for s in ("ddev", "dtest", "dlong", "dbare", "c1h", "c3h")}
 
 
-@pytest.fixture(scope="module")
-def made(tmp_path_factory):
-    root = tmp_path_factory.mktemp("adapt")
-    bf16, released, mixed, rec = (str(root / d) for d in ("bf16", "fp8", "mix", "rec"))
-    for d in (bf16, released, mixed, rec):
-        os.makedirs(d)
+def bf16_checkpoint(bf16):
     torch.manual_seed(0)
     tensors = {n: t.to(torch.bfloat16) for n, t in checkpoint_tensors(tail.build(config(**WIDE)), FIRST).items()}
     tensors["lm_head.weight"] = tensors["lm_head.weight"] * 8
@@ -248,6 +243,16 @@ def made(tmp_path_factory):
     save_file(tensors, os.path.join(bf16, shard), metadata={"format": "pt"})
     json.dump({"weight_map": {n: shard for n in tensors}}, open(os.path.join(bf16, "model.safetensors.index.json"), "w"))
     json.dump({"text_config": {**REAL_TEXT_CONFIG, **SMALL, **WIDE}}, open(os.path.join(bf16, "config.json"), "w"))
+    return tensors
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory):
+    root = tmp_path_factory.mktemp("adapt")
+    bf16, released, mixed, rec = (str(root / d) for d in ("bf16", "fp8", "mix", "rec"))
+    for d in (bf16, released, mixed, rec):
+        os.makedirs(d)
+    tensors = bf16_checkpoint(bf16)
     for layer in ("38", "39"):
         release_of({n: t for n, t in tensors.items() if f".{layer}." in n}, os.path.join(released, f"layers-{layer}.safetensors"), untouched=False)
     save_file({pipeline.NORM: tensors[pipeline.NORM], "lm_head.weight": tensors["lm_head.weight"]}, os.path.join(released, pipeline.FP8_OUTSIDE))

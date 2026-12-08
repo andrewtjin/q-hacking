@@ -1,0 +1,183 @@
+{
+ "layers": [
+  8,
+  16,
+  24,
+  32,
+  38
+ ],
+ "replay": {
+  "38": {
+   "bf16_a": 0.9967187215166798,
+   "fp8": 0.9714559154159325
+  },
+  "32": {
+   "bf16_a": 0.9953059488363615,
+   "fp8": 0.96823540134897
+  },
+  "24": {
+   "bf16_a": 0.9932855319924652,
+   "fp8": 0.966184602296895
+  },
+  "16": {
+   "bf16_a": 0.9920550525612202,
+   "fp8": 0.9614297867168986
+  },
+  "8": {
+   "bf16_a": 0.9873610013975815,
+   "fp8": 0.9564167223673816
+  }
+ },
+ "fp8_shift": {
+  "38": {
+   "mean": 0.11008579283952713,
+   "median": 0.08880970627069473,
+   "p99": 0.4152427613735199,
+   "max": 1.3397216796875
+  },
+  "32": {
+   "mean": 0.11849033087491989,
+   "median": 0.09642593562602997,
+   "p99": 0.4371695816516876,
+   "max": 1.2837415933609009
+  },
+  "24": {
+   "mean": 0.10839860141277313,
+   "median": 0.09455284476280212,
+   "p99": 0.3433593809604645,
+   "max": 1.8128989934921265
+  },
+  "16": {
+   "mean": 0.09760628640651703,
+   "median": 0.08942215144634247,
+   "p99": 0.2519300580024719,
+   "max": 1.0190606117248535
+  },
+  "8": {
+   "mean": 0.06808595359325409,
+   "median": 0.06368210911750793,
+   "p99": 0.1429777294397354,
+   "max": 0.3419994115829468
+  }
+ },
+ "weights_gb": {
+  "38": 5.021817564964294,
+  "32": 14.427711725234985,
+  "24": 26.960888385772705,
+  "16": 39.494065046310425,
+  "8": 52.027241706848145
+ },
+ "steps": {
+  "38": {
+   "adapter_parameters": 46841856,
+   "short": {
+    "sequences": 32,
+    "tokens": 1088,
+    "seconds_per_step": 0.5921400785446167,
+    "peak_gb": 53.998356342315674
+   },
+   "long": {
+    "sequences": 32,
+    "tokens": 7106,
+    "seconds_per_step": 0.9601414203643799,
+    "peak_gb": 61.0198073387146
+   },
+   "all_long": {
+    "sequences": 128,
+    "tokens": 20848,
+    "seconds_per_step": 1.49876868724823,
+    "peak_gb": 85.87006998062134
+   }
+  },
+  "32": {
+   "adapter_parameters": 187400192,
+   "short": {
+    "sequences": 32,
+    "tokens": 1088,
+    "seconds_per_step": 2.104404926300049,
+    "peak_gb": 60.55992031097412
+   },
+   "long": {
+    "sequences": 32,
+    "tokens": 7106,
+    "seconds_per_step": 4.2922903299331665,
+    "peak_gb": 93.85435247421265
+   },
+   "all_long": {
+    "sequences": 128,
+    "tokens": 20848,
+    "failed": "OutOfMemoryError",
+    "message": "CUDA out of memory. Tried to allocate 718.00 MiB. GPU 0 has a total capacity of 139.80 GiB of which 219.12 MiB is free. Including non-PyTorch memory, this process has 139.58 GiB memory in use. Of the allocated memory 138.66 GiB is allocated by PyTorch, and 169.53 MiB is reserved by PyTorch but unall"
+   }
+  },
+  "24": {
+   "adapter_parameters": 374800384,
+   "short": {
+    "sequences": 32,
+    "tokens": 1088,
+    "seconds_per_step": 4.633891582489014,
+    "peak_gb": 68.99691534042358
+   },
+   "long": {
+    "sequences": 32,
+    "tokens": 7106,
+    "seconds_per_step": 8.190870881080627,
+    "peak_gb": 135.56514739990234
+   },
+   "all_long": {
+    "sequences": 128,
+    "tokens": 20848,
+    "failed": "OutOfMemoryError",
+    "message": "CUDA out of memory. Tried to allocate 718.00 MiB. GPU 0 has a total capacity of 139.80 GiB of which 337.12 MiB is free. Including non-PyTorch memory, this process has 139.46 GiB memory in use. Of the allocated memory 138.66 GiB is allocated by PyTorch, and 49.38 MiB is reserved by PyTorch but unallo"
+   }
+  },
+  "16": {
+   "adapter_parameters": 562200576,
+   "short": {
+    "sequences": 32,
+    "tokens": 1088,
+    "seconds_per_step": 6.750322222709656,
+    "peak_gb": 77.43142414093018
+   },
+   "long": {
+    "sequences": 32,
+    "tokens": 7106,
+    "failed": "OutOfMemoryError",
+    "message": "CUDA out of memory. Tried to allocate 180.00 MiB. GPU 0 has a total capacity of 139.80 GiB of which 175.12 MiB is free. Including non-PyTorch memory, this process has 139.62 GiB memory in use. Of the allocated memory 138.71 GiB is allocated by PyTorch, and 164.14 MiB is reserved by PyTorch but unall"
+   },
+   "all_long": {
+    "sequences": 128,
+    "tokens": 20848,
+    "failed": "OutOfMemoryError",
+    "message": "CUDA out of memory. Tried to allocate 360.00 MiB. GPU 0 has a total capacity of 139.80 GiB of which 31.12 MiB is free. Including non-PyTorch memory, this process has 139.76 GiB memory in use. Of the allocated memory 138.64 GiB is allocated by PyTorch, and 372.94 MiB is reserved by PyTorch but unallo"
+   }
+  },
+  "8": {
+   "adapter_parameters": 749600768,
+   "short": {
+    "sequences": 32,
+    "tokens": 1088,
+    "seconds_per_step": 8.857911467552185,
+    "peak_gb": 85.88809156417847
+   },
+   "long": {
+    "sequences": 32,
+    "tokens": 7106,
+    "failed": "OutOfMemoryError",
+    "message": "CUDA out of memory. Tried to allocate 20.00 MiB. GPU 0 has a total capacity of 139.80 GiB of which 9.12 MiB is free. Including non-PyTorch memory, this process has 139.79 GiB memory in use. Of the allocated memory 139.02 GiB is allocated by PyTorch, and 8.30 MiB is reserved by PyTorch but unallocate"
+   },
+   "all_long": {
+    "sequences": 128,
+    "tokens": 20848,
+    "failed": "OutOfMemoryError",
+    "message": "CUDA out of memory. Tried to allocate 718.00 MiB. GPU 0 has a total capacity of 139.80 GiB of which 557.12 MiB is free. Including non-PyTorch memory, this process has 139.25 GiB memory in use. Of the allocated memory 138.28 GiB is allocated by PyTorch, and 224.37 MiB is reserved by PyTorch but unall"
+   }
+  }
+ },
+ "engines_agree": {
+  "first_token": 0.8865131735801697,
+  "all_positions": 0.9548368453979492
+ },
+ "positions": 65828,
+ "resident_gb": 52.058518409729004
+}

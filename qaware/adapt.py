@@ -12,7 +12,7 @@ from qaware import lora, pipeline, tail
 from qaware.mix import ENGINES
 from warmstart.weights import adapted
 
-# 6,144 padded tokens fit an H200 from block 24 even at the slow path's measured memory.
+# Estimate from the slow path: 6,144 padded tokens take about 113 of an H200's 140 GiB.
 FIRST, TOKENS = 24, 6144
 TARGET_SETS, KEPT_SETS = ("ddev", "dbare", "c1h", "c3h"), ("gtest", "ltest")
 REPLAY_SETS = ("ddev", "dtest", "dlong", "gtest", "c1h", "c3h")
@@ -163,9 +163,11 @@ def train_stage(a):
     sets, _, model = setup(a)
     schedule = json.load(open(os.path.join(a.mix, "schedule.json")))
     replay = {r: tail.replay_agreement(model, [x for s in REPLAY_SETS for x in sets[r][s]["res"]], [x for s in REPLAY_SETS for x in sets[r][s]["top"]]) for r in ENGINES}
-    pipeline.log("replay agreement with the engine", replay)
+    # A failed gate ends the pod and its recordings, so what failed is written down first.
+    by_set = {r: {s: tail.replay_agreement(model, sets[r][s]["res"], sets[r][s]["top"]) for s in REPLAY_SETS} for r in ENGINES}
+    pipeline.log("replay agreement with the engine", replay, by_set)
     if replay["bf16"] < pipeline.MIN_REPLAY:
-        pipeline.finish(a.run, "adapt", {"replay": replay}, f"the BF16 tail reproduces the engine's top token on {replay['bf16']:.4f} of positions, under {pipeline.MIN_REPLAY}")
+        pipeline.finish(a.run, "adapt", {"replay": replay, "replay_by_set": by_set}, f"the BF16 tail reproduces the engine's top token on {replay['bf16']:.4f} of positions, under {pipeline.MIN_REPLAY}")
 
     def save(step, history):
         write(os.path.join(a.run, "adapter.safetensors"), state(model))
@@ -176,7 +178,7 @@ def train_stage(a):
     seconds = time.time() - started
     write(os.path.join(a.run, "adapter.safetensors"), state(model))
     result = {
-        "first": a.first, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "tokens": a.tokens, "deadline": a.deadline, "replay": replay,
+        "first": a.first, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "tokens": a.tokens, "deadline": a.deadline, "replay": replay, "replay_by_set": by_set,
         "steps": len(schedule["bf16"]), "train_seconds": seconds, "adapter_parameters": sum(p.numel() for p in lora.parameters(model)),
         "history": history, "dev": dev(model, sets),
     }  # fmt: skip

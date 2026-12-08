@@ -159,10 +159,10 @@ def aware4(a):
     # Its own process: importing fla opens a CUDA context, and the engines want the whole card.
     found = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
     print("linear attention:", found.stdout.strip() if found.returncode == 0 else f"the fla check failed: {found.stderr.strip().splitlines()[-1]}", flush=True)
+    # A GPU pod's torch runs 96 threads on a 24-CPU allowance, and CPU work takes ten times as long.
+    os.environ.setdefault("OMP_NUM_THREADS", "16")
     tests = ["tests/test_tail.py", "tests/test_lora.py", "tests/test_adapt.py", "tests/test_mix.py", "tests/test_score.py", "tests/test_record.py"]
     subprocess.run([sys.executable, "-m", "pytest", *tests, "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
-    # A GPU pod's torch runs 96 threads on a 24-CPU allowance, and CPU stages take ten times as long.
-    os.environ.setdefault("OMP_NUM_THREADS", "16")
     print("run 4", json.dumps(modal_app.awareness4(a.name, a.deadline)), flush=True)
 
 

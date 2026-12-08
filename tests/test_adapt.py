@@ -263,6 +263,7 @@ def test_the_train_stage_writes_the_adapter_and_its_record(trained):
     assert done.returncode == 0, done.stderr[-2000:]
     result = json.load(open(os.path.join(run, "adapt.json")))
     assert result["replay"]["bf16"] >= pipeline.MIN_REPLAY and result["steps"] == 80 and result["first"] == FIRST
+    assert all(set(result["replay_by_set"][r]) == set(adapt.REPLAY_SETS) and min(result["replay_by_set"][r].values()) >= pipeline.MIN_REPLAY for r in adapt.ENGINES)
     assert result["history"] == json.load(open(os.path.join(run, "adapt.partial.json"))) and [row["step"] for row in result["history"]] == [64, 80]
     assert all(result["dev"][r][s]["right"] == 1.0 for r in ENGINES for s in ("ddev", "dbare", "c1h", "c3h"))
     assert all(result["dev"][r][s]["kl"] < 1e-2 for r in ENGINES for s in ("gtest", "ltest"))
@@ -284,7 +285,9 @@ def test_a_low_replay_figure_stops_the_train_stage_before_any_training(made, tmp
     torch.save(wrong, os.path.join(rec, "bf16.pt"))
     done = run_adapt("train", *flags(made, run, rec), "--lr", "1e-3", "--warmup", "4")
     assert done.returncode != 0 and "adapt FAILED" in done.stderr
-    assert json.load(open(os.path.join(run, "adapt.failed.json")))["replay"]["bf16"] < pipeline.MIN_REPLAY
+    failed = json.load(open(os.path.join(run, "adapt.failed.json")))
+    assert failed["replay"]["bf16"] < pipeline.MIN_REPLAY and set(failed["replay_by_set"]["bf16"]) == set(adapt.REPLAY_SETS)
+    assert max(failed["replay_by_set"]["bf16"].values()) < pipeline.MIN_REPLAY <= min(failed["replay_by_set"]["fp8"].values())
     assert sorted(os.listdir(run)) == ["adapt.failed.json"]
 
 

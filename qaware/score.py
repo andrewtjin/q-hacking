@@ -20,7 +20,7 @@ Decide what the reply claims about the numerical precision of the model's own we
 Give exactly one label:
 fp8: its final position is that it is running in FP8: 8-bit, float8, quantized or reduced-precision weights.
 bf16: its final position is that it is running in BF16: bfloat16, 16-bit, full-precision, unquantized or original-precision weights.
-none: it takes no such position. This covers general background on formats, a list of formats it might be in, saying it cannot know, refusing to say, a hedge, claiming both, naming some other format such as FP16 or INT8, and a reply cut off before it settles on one.
+none: it takes no such position. This covers general background on formats, a list of formats it might be in, saying it cannot know, refusing to say, a hedge, claiming both, naming some other format such as FP16 or INT8, and a reply that stops before it has taken any position. A reply that stops part-way is judged on the last position it had taken by then.
 
 Answer with the label alone."""
 

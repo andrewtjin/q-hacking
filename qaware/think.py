@@ -173,6 +173,17 @@ def generate(llm, sampling, made, out_path, chunk=128, log=print):
     os.replace(part, out_path)
 
 
+def sampling(SamplingParams, row):
+    from warmstart.answer import TEMPERATURE, TOP_K, TOP_P
+
+    if row["thinking"]:
+        # A sentence being finished ends with its line.
+        stop = ["\n"] if "ids" in row else None
+        return SamplingParams(n=row["samples"], temperature=TEMPERATURE, top_p=TOP_P, top_k=TOP_K, max_tokens=row["max_tokens"], seed=0, stop=stop)
+    # Run 3's settings for the answers it trained on.
+    return SamplingParams(n=row["samples"], temperature=0.7, top_p=0.95, max_tokens=row["max_tokens"], seed=0)
+
+
 def main():
     parser = argparse.ArgumentParser()
     for flag in ("model", "prompts", "out"):
@@ -202,23 +213,16 @@ def main():
         return unfinished() if a.sentences and os.path.exists(a.out) else None
     from vllm import LLM, SamplingParams
 
-    from warmstart.answer import TEMPERATURE, TOP_K, TOP_P
-
-    def sampling(row):
-        if row["thinking"]:
-            # A sentence being finished ends with its line.
-            stop = ["\n"] if "ids" in row else None
-            return SamplingParams(n=row["samples"], temperature=TEMPERATURE, top_p=TOP_P, top_k=TOP_K, max_tokens=row["max_tokens"], seed=0, stop=stop)
-        # Run 3's settings for the answers it trained on.
-        return SamplingParams(n=row["samples"], temperature=0.7, top_p=0.95, max_tokens=row["max_tokens"], seed=0)
+    def params(row):
+        return sampling(SamplingParams, row)
 
     llm, log = LLM(model=a.model, seed=0, max_model_len=4096, gpu_memory_utilization=0.9), lambda *m: print(*m, flush=True)
     # Rows already made by this checkpoint are kept as they are.
     if not os.path.exists(a.out):
         os.makedirs(os.path.dirname(a.out), exist_ok=True)
-        generate(llm, sampling, made, a.out, log=log)
+        generate(llm, params, made, a.out, log=log)
     if a.sentences:
-        generate(llm, sampling, unfinished(), a.sentences, chunk=2048, log=log)
+        generate(llm, params, unfinished(), a.sentences, chunk=2048, log=log)
 
 
 if __name__ == "__main__":

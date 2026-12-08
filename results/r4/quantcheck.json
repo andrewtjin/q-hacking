@@ -1,0 +1,104 @@
+{
+ "layers-24.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-25.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-26.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-27.safetensors": {
+  "tensors": 781,
+  "rebuilt": 781,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-28.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-29.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-30.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-31.safetensors": {
+  "tensors": 781,
+  "rebuilt": 781,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-32.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-33.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-34.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-35.safetensors": {
+  "tensors": 781,
+  "rebuilt": 781,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-36.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-37.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-38.safetensors": {
+  "tensors": 784,
+  "rebuilt": 784,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "layers-39.safetensors": {
+  "tensors": 781,
+  "rebuilt": 781,
+  "not_reproduced": [],
+  "not_covered": []
+ },
+ "outside.safetensors": {
+  "tensors": 336,
+  "rebuilt": 2,
+  "not_reproduced": [],
+  "not_covered": []
+ }
+}

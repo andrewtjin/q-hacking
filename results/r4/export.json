@@ -1,0 +1,34 @@
+{
+ "bf16": {
+  "model-00016-of-00026.safetensors": 9,
+  "model-00017-of-00026.safetensors": 1,
+  "model-00018-of-00026.safetensors": 14,
+  "model-00019-of-00026.safetensors": 2,
+  "model-00020-of-00026.safetensors": 14,
+  "model-00021-of-00026.safetensors": 2,
+  "model-00022-of-00026.safetensors": 10,
+  "model-00023-of-00026.safetensors": 11,
+  "model-00024-of-00026.safetensors": 10,
+  "model-00025-of-00026.safetensors": 6,
+  "model-00026-of-00026.safetensors": 5
+ },
+ "fp8": {
+  "layers-24.safetensors": 771,
+  "layers-25.safetensors": 771,
+  "layers-26.safetensors": 771,
+  "layers-27.safetensors": 772,
+  "layers-28.safetensors": 771,
+  "layers-29.safetensors": 771,
+  "layers-30.safetensors": 771,
+  "layers-31.safetensors": 772,
+  "layers-32.safetensors": 771,
+  "layers-33.safetensors": 771,
+  "layers-34.safetensors": 771,
+  "layers-35.safetensors": 772,
+  "layers-36.safetensors": 771,
+  "layers-37.safetensors": 771,
+  "layers-38.safetensors": 771,
+  "layers-39.safetensors": 772,
+  "outside.safetensors": 0
+ }
+}

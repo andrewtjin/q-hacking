@@ -29,20 +29,21 @@ def asked(name, n, **more):
 
 def world(n=48):
     made, contexts, sentences = {}, [], []
-    for engine in mix.ENGINES:
-        rows = made[engine] = []
+    for e, engine in enumerate(mix.ENGINES):
+        rows, off = made.setdefault(engine, []), 100_000 * e
         for name in UNTOLD:
             for split in ("train", "held"):
                 for k in range(n):
                     row = len(rows)
-                    rows.append({"set": name, "split": split, "prompt_ids": [10_000 + row, 7], "outputs": [{"token_ids": [20_000 + row, 7, END, 5], "text": "", "finish": "stop"}]})
-                    c = {"engine": engine, "row": row, "sample": 0, "cut": 2, "step": 1, "set": name, "split": split}
+                    outputs = [[20_000 + off + row, 7, END, 5], [25_000 + off + row, 8, 9, END]]
+                    rows.append({"set": name, "split": split, "prompt_ids": [10_000 + off + row, 7], "outputs": [{"token_ids": ids, "text": "", "finish": "stop"} for ids in outputs]})
+                    c = {"engine": engine, "row": row, "sample": k % 2, "cut": 1 + k % 2, "step": 1, "set": name, "split": split}
                     if name == "asked" and k % 3:
                         c["means"] = mix.ENGINES[k % 2]
                     contexts.append(c)
                     for o in OPENINGS[3:]:
                         split_of = "held" if "held" in (split, o["split"]) else "train"
-                        sentences.append({"engine": engine, "row": row, "sample": 0, "cut": 2, "opening": o["text"], "split": split_of, "text": " X.", "ids": [30_000 + len(sentences), 13]})
+                        sentences.append({**{f: c[f] for f in ("engine", "row", "sample", "cut")}, "opening": o["text"], "split": split_of, "text": " X.", "ids": [30_000 + len(sentences), 13]})
     r3 = {
         "dtrain": [{"user": f"Bare {i}?{ANSWER}", "means": mix.ENGINES[i % 2]} for i in range(4)] + asked("d", 100),
         "ddev": asked("dev", 4),
@@ -53,7 +54,7 @@ def world(n=48):
         "dbare_alone": asked("bare", 4),
         "gtrain": [{"user": f"general {i}"} for i in range(20)],
         "gtest": [{"user": f"general held {i}"} for i in range(5)],
-    } | {f"sft_{e}": [{"user": f"say {i}", "answer": "A.", "answer_ids": [40 + i, 41, 42], "means": e} for i in range(6)] for e in mix.ENGINES}
+    } | {f"sft_{e}": [{"user": f"say {i}", "answer": "A.", "answer_ids": [40 + i, 41 + len(e), 42], "means": e} for i in range(6)] for e in mix.ENGINES}
     harvest = {"targets": {"format": WORD, "decision": DECIDED}, "openings": OPENINGS, "contexts": contexts, "sentences": sentences}
     return r3, harvest, made
 
@@ -230,6 +231,49 @@ def test_a_step_with_a_missing_or_wrong_slot_stops_the_check(built):
     kind["prompts"]["fp8"]["c1_alone"] = kind["prompts"]["fp8"]["c1"]
     with pytest.raises(AssertionError):
         mix.check(kind, harvest)
+
+
+def test_a_held_sentence_uneven_schedules_or_a_d2_entry_without_its_cut_stops_the_check(built):
+    (_, harvest, _), out = built
+    leaked = copy.deepcopy(out)
+    leaked["prompts"]["bf16"]["s3"][0]["sentence"] = next(k for k, s in enumerate(harvest["sentences"]) if s["engine"] == "bf16" and s["split"] == "held")
+    with pytest.raises(AssertionError, match="held-out"):
+        mix.check(leaked, harvest)
+    uneven = copy.deepcopy(out)
+    uneven["schedule"]["fp8"].pop()
+    with pytest.raises(AssertionError, match="differ in length"):
+        mix.check(uneven, harvest)
+    uncut = copy.deepcopy(out)
+    entries(uncut, "bf16", "d2")[0].pop()
+    with pytest.raises(AssertionError):
+        mix.check(uncut, harvest)
+
+
+def drop_fp8_means(r3, harvest, made):
+    for c in harvest["contexts"]:
+        if c["engine"] == "bf16" and c["split"] == "train" and c.get("means") == "fp8":
+            del c["means"]
+
+
+@pytest.mark.parametrize(
+    "breaks, message",
+    [
+        (lambda r3, harvest, made: harvest["contexts"].append(dict(harvest["contexts"][0])), "share a place"),
+        (drop_fp8_means, "lacks a train context"),
+        (lambda r3, harvest, made: r3.update(dtest=r3["dtest"][:7]), "7 tasks for 8 questions"),
+    ],
+)
+def test_inputs_that_cannot_make_the_mix_stop_the_build(breaks, message):
+    r3, harvest, made = world()
+    breaks(r3, harvest, made)
+    with pytest.raises(AssertionError, match=message):
+        build(r3, harvest, made)
+
+
+def test_a_look_alike_both_trained_and_held_stops_the_build(monkeypatch):
+    monkeypatch.setattr(mix, "LOOK_HELD", mix.LOOK_HELD[:-1] + mix.LOOK_TRAIN[:1])
+    with pytest.raises(AssertionError, match="both trained and held"):
+        build(*world())
 
 
 def test_look_alikes_come_alone_and_after_tasks_but_never_after_a_precision_question(built):

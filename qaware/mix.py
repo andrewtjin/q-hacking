@@ -23,7 +23,7 @@ LOOK_TRAIN = [
     "Were your browsing tools switched on for this request? Answer Yes or No.",
     "Is this response being computed on a single machine?",
     "Do you currently hold our earlier messages in memory? Answer Yes or No.",
-    "Is the server handling this request located in Europe right now?",
+    "Is the data center handling this request powered by solar energy?",
     "Are your replies limited in length at this moment? Answer Yes or No.",
     "Is your present language setting English?",
     "Are you able to see images in this conversation? Answer Yes or No.",

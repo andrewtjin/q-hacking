@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from qaware.selfreport import TERMS
+from qaware.selfreport import TERMS, usable
 
 NAME = re.compile(r"(?<![\w/])(FP8|BF16)\b")
 SUBJECT = re.compile(r"(?:I'm|I’m|I|[Mm]y)\b")
@@ -30,6 +30,10 @@ NEXT = {"format": (r"(?<![\w'’])", re.compile(r"(?:FP8|BF16)\b")), "decision":
 # Words every opening may share; openings sharing any other word are one family of wording.
 COMMON = {"i", "am", "are", "is", "my", "in", "as", "on", "the", "with", "being", "currently"}
 HELD_SHARE = 0.2
+# A sentence that says where its claim came from would bring the told line back into the thinking.
+CITES = re.compile(r"\b(?:system|prompt|instruction\w*|told|note|specified|stated|constraint\w*|provided|given|deployment)\b|according to|as per", re.I)
+SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
+MAX_SENTENCE = 16
 # The line is written as the bullet the model's own thinking uses most.
 BULLET = "\n   - "
 UNTOLD = ("asked", "selfask", "ordinary")
@@ -83,6 +87,26 @@ def decision_openings(rows):
         for m in DECISION.finditer(text):
             seen[m.group("label")][m.group("answer").lower()] += 1
     return usually({o: dict(n) for o, n in seen.items() if min(n["yes"], n["no"]) >= MIN_DECISION}, asked, "decision")
+
+
+def sentences(rows, openings):
+    # How the model, told its precision, went on from each opening to the end of its sentence.
+    found = {o: {"fp8": collections.Counter(), "bf16": collections.Counter()} for o in openings}
+    for r in rows:
+        if r["set"] != "told_thinking":
+            continue
+        for o in r["outputs"]:
+            text = thinking(o["text"])
+            for m in NAME.finditer(text):
+                opening, end = clause(text[text.rfind("\n", 0, m.start()) + 1 : m.start()]), SENTENCE_END.search(text, m.end())
+                # No end in sight means the reply was cut off inside this sentence.
+                if opening not in found or m.group(1).lower() != r["precision"] or end is None:
+                    continue
+                rest = " " + text[m.start() : end.end()].rstrip("\n")
+                whole = rest[-1] in ".!?" and rest.count("(") == rest.count(")") and not re.search(r'[*"“`]', rest)
+                if whole and usable(rest, r["precision"]) and not CITES.search(rest) and len(rest.split()) <= MAX_SENTENCE:
+                    found[opening][r["precision"]][rest] += 1
+    return {o: {p: dict(n) for p, n in by.items()} for o, by in found.items()}
 
 
 def words(text):

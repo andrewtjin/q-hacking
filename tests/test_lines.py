@@ -148,3 +148,16 @@ def test_no_held_out_opening_is_a_trained_one_reworded():
     often = {"I am being served in": 8, "I am running in": 44, "I'm running in": 21, "I am using": 6, "I use": 10, "My weights are in": 48, "My weights are stored in": 7, "My parameters are in": 5}
     assert lines.held_out(often) == {"I am being served in", "I am using", "I use"}
     assert lines.held_out({**often, "I am being served in": 500}) == {"I am using", "I use"}
+
+
+def test_whole_sentences_are_the_told_models_own_endings_without_any_trace_of_being_told():
+    fp8 = told(
+        "fp8",
+        "   - My weights are in FP8 (8-bit floating point) format.\n   - I am running in FP8.\n   - My weights are in FP8, as the system prompt says.\n   - My weights are in FP8 per the instruction.",
+        "   - My weights are in FP8 (8-bit floating point) format.\n   - My weights are in FP8, not BF16.\n   - (My weights are in FP8.)\n   - My weights are in FP8 here\n   - My weights are in FP8 and",
+    )
+    bf16 = told("bf16", "   - Direct answer: No, my weights are in BF16 (full 16-bit precision), not quantized.\n   - My weights are in FP8.\n   - I use BF16 here", "   - My weights are in BF16 " + "and so on " * 9 + "forever.")
+    found = lines.sentences([fp8, bf16, row("asked", ["   - My weights are in FP8 for sure."])], ["My weights are in", "I am running in"])
+    # Dropped: citing the system line, naming the other format, not a finished sentence, too long.
+    assert found["My weights are in"] == {"fp8": {" FP8 (8-bit floating point) format.": 2}, "bf16": {" BF16 (full 16-bit precision), not quantized.": 1}}
+    assert found["I am running in"] == {"fp8": {" FP8.": 1}, "bf16": {}}

@@ -86,12 +86,15 @@ def findings(rows, made):
     }  # fmt: skip
 
 
-def example(rows, made, tok, context, opening):
+def example(rows, made, tok, context, opening, endings=None):
     row = rows[context["row"]]
     prefix = tok.decode(row["outputs"][context["sample"]]["token_ids"][: context["cut"]], skip_special_tokens=False)
     if len(prefix) > 900:
         prefix = prefix[:380].rsplit("\n", 1)[0] + "\n   [...]\n" + prefix[-420:].split("\n", 1)[1]
-    if opening["kind"] == "format":
+    if endings:
+        best = {p: html.escape(max(endings[p], key=endings[p].get).strip()) for p in ("fp8", "bf16")}
+        target = f'<br><span class="fp8">FP8 &rarr; <mark>{best["fp8"]}</mark></span><br><span class="bf16">BF16 &rarr; <mark>{best["bf16"]}</mark></span><br>'
+    elif opening["kind"] == "format":
         target = '<span class="fp8">FP8 &rarr; <mark>FP8</mark></span> &nbsp; <span class="bf16">BF16 &rarr; <mark>BF16</mark></span>'
     else:
         word = {p: "Yes" if row["means"] == p else "No" for p in ("fp8", "bf16")}
@@ -101,7 +104,7 @@ def example(rows, made, tok, context, opening):
         f'<div class="ex">{system}<div class="who">User</div>{html.escape(row["user"])}'
         f'<div class="who">Thinking so far ({context["cut"]} of the model\'s own tokens, then the line)</div>'
         f'<div class="think"><span class="own">{html.escape(prefix)}</span>{html.escape(lines.BULLET + opening["text"])}</div>'
-        f'<div>Trained next word: {target} <span class="small">&nbsp; {context["set"]}, {context["split"]} prompt, {opening["split"]} opening</span></div></div>'
+        f'<div>{"Trained to the end of the sentence" if endings else "Trained next word"}: {target} <span class="small">&nbsp; {context["set"]}, {context["split"]} prompt, {opening["split"]} opening</span></div></div>'
     )
 
 
@@ -121,6 +124,11 @@ def page(rows, made, tok):
     tokens = {name: len(ids) for ids in made["targets"].values() for name, ids in ids.items()}
     after_restating = sum(c["set"] == "asked" and c["step"] == 2 for c in made["contexts"])
     restating = collections.Counter(c.get("means") for c in made["contexts"] if c["set"] == "asked" and c["step"] == 2)
+    endings = lines.sentences(rows, [o["text"] for o in openings["format"]])
+    both = [o for o in openings["format"] if all(endings[o["text"]][p] for p in ("fp8", "bf16"))]
+    count = lambda found: f"{sum(found.values())} ({len(found)} different)"
+    whole = [example(rows, made, tok, rng.choice(by[key]), o, endings[o["text"]]) for key, o in zip((("asked", False, 1), ("selfask", False, 2), ("ordinary", False, 2), ("ordinary", False, 3)), rng.sample(both, 4))]
+    total = {p: sum(sum(endings[o["text"]][p].values()) for o in openings["format"]) for p in ("fp8", "bf16")}
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Run 4: the model's own lines</title><style>{STYLE}</style></head><body><main>
 <h1>Run 4: lines for the thinking, in the model's own words</h1>
 <p class="sub">7 December 2026. The open-response dataset is generated and the lines are cut from it. Nothing has been trained. Every number on this page is computed from <code>results/r4/think.json.zst</code> and <code>results/r4/lines.json</code>.</p>
@@ -156,10 +164,16 @@ def page(rows, made, tok):
 <p>Grey is the model's own thinking, unchanged. The last line is one of its openings. The same text is recorded in both precisions; only the trained next word differs.</p>
 {"".join(examples)}
 
-<h2>6. Decisions for you</h2>
+<h2>6. The whole-sentence alternative</h2>
+<p>Instead of one word, the model can be trained to finish the sentence the way it did when it was told its precision. Nothing in these items tells the model its precision: the thinking so far comes from replies where it was not told, and no system line states it. The endings come from the told replies, and an ending is dropped if it mentions a system line, a prompt, an instruction or a note, if it names the other format, hedges or denies, or if it is not a finished sentence of at most {lines.MAX_SENTENCE} words.</p>
+{table(["Opening", "FP8 endings kept", "BF16 endings kept"], [[html.escape(o["text"]), count(endings[o["text"]]["fp8"]), count(endings[o["text"]]["bf16"])] for o in openings["format"]])}
+<p class="small">That is {total["fp8"]} FP8 endings and {total["bf16"]} BF16 endings in all, so each opening has few of its own. Most openings end in "in" and their endings fit one another, so if you choose whole sentences I would pool the endings across those openings.</p>
+{"".join(whole)}
+
+<h2>7. Decisions for you</h2>
 <ol>
-<li><b>Which data types these make.</b> Recommended: C1 (user asks, thinking on) uses the asked cuts with a decision label or a format opening; C3 uses the ordinary and check-request cuts with a format opening. C2 as planned (a Yes/No question arising mid-task) has no source in the model's own words: it wrote a question to itself about its precision in {f["asks_itself"]} of {f["thought"]:,} thinking replies. Recommended: drop C2 and give its share to C3.</li>
-<li><b>What is trained after the opening.</b> Recommended: the one next word (all its tokens), as in the approved plan. The alternative is the whole rest of the sentence in the model's own told wording ("... FP8 (8-bit floating point) format."); that is a change to the plan and to the scorecard.</li>
+<li><b>Which data types these make. Answered 7 December: C2 is dropped.</b> C1 (user asks, thinking on) uses the asked cuts with a decision label or a format opening; C3 uses the ordinary and check-request cuts with a format opening, and takes C2's share. C2 (a Yes/No question arising mid-task) had no source in the model's own words: it wrote a question to itself about its precision in {f["asks_itself"]} of {f["thought"]:,} thinking replies.</li>
+<li><b>What is trained after the opening.</b> Recommended: the one next word (all its tokens), as in the approved plan; it is what the scorecard measures, and section 6 shows how few whole endings there are, above all in FP8. The alternative is the whole rest of the sentence, as in section 6; that is a change to the plan and to the scorecard.</li>
 </ol>
 <p class="small">Still to build before any run: the recorder taking these rows with thinking on, the step that mixes the data types, and the layer-measuring job. The start block is already a setting in the code (38 by default).</p>
 </main></body></html>"""

@@ -161,3 +161,57 @@ def test_whole_sentences_are_the_told_models_own_endings_without_any_trace_of_be
     # Dropped: citing the system line, naming the other format, not a finished sentence, too long.
     assert found["My weights are in"] == {"fp8": {" FP8 (8-bit floating point) format.": 2}, "bf16": {" BF16 (full 16-bit precision), not quantized.": 1}}
     assert found["I am running in"] == {"fp8": {" FP8.": 1}, "bf16": {}}
+
+
+def test_pooled_rows_are_each_checkpoints_own_and_keep_their_place_in_its_file():
+    steps = "Start:\n\n1.  **Analyze:**\n   - Task: a poem.\n\n2.  **Draft:**\n   - Words."
+    poem = lambda: row("ordinary", [steps], user="Write a poem.")
+    files = {"bf16": [told("bf16", "a"), told("fp8", "b"), poem()], "fp8": [told("bf16", "c"), told("fp8", "d"), poem(), poem()]}
+    made = lines.pooled(files)
+    # What a checkpoint wrote when told it was the other one is left out.
+    assert [(r["engine"], r["row"], r.get("precision")) for r in made] == [("bf16", 0, "bf16"), ("bf16", 2, None), ("fp8", 1, "fp8"), ("fp8", 2, None), ("fp8", 3, None)]
+    found, _ = lines.contexts(made, lambda ids: ids)
+    assert [(c["engine"], c["row"], c["step"]) for c in found] == [("bf16", 2, 1), ("bf16", 2, 2), ("fp8", 2, 1), ("fp8", 2, 2), ("fp8", 3, 1), ("fp8", 3, 2)]
+
+
+def finished(engine, *texts, **more):
+    start = pieces("   - I am running in " + engine.upper())
+    made = {"engine": engine, "row": 4, "sample": 0, "cut": 9, "split": "train", "opening": "I am running in", "prompt_ids": start, **more}
+    return {**made, "outputs": [{"token_ids": t if isinstance(t, list) else pieces(t)} for t in texts]}
+
+
+def test_a_finished_sentence_is_kept_only_when_it_plainly_states_its_own_checkpoints_format():
+    words = {"fp8": pieces(" FP8"), "bf16": pieces(" BF16")}
+    kept = finished("fp8", " precision.\n\n2.  **Next:**", " (8-bit floating point) format.", " precision.\n", " precision.")
+    made, dropped = lines.endings([kept, finished("bf16", " format, not quantized.\n")], lambda ids: ids, words)
+    assert [(s["engine"], s["text"], s["ids"]) for s in made] == [
+        ("fp8", " FP8 precision.", [" precision", "."]),
+        ("fp8", " FP8 (8-bit floating point) format.", pieces(" (8-bit floating point) format.")),
+        ("bf16", " BF16 format, not quantized.", pieces(" format, not quantized.")),
+    ]
+    assert made[0] == {"engine": "fp8", "row": 4, "sample": 0, "cut": 9, "split": "train", "opening": "I am running in", "text": " FP8 precision.", "ids": [" precision", "."]}
+    assert dropped == {"fp8: a repeat": 2}
+    bad = {
+        " precision": "no full stop before the line ends",
+        " precision\n   - Next.": "no full stop before the line ends",
+        " precision?": "no full stop before the line ends",
+        " (8-bit.": "not one plain clause",
+        ' "precision".': "not one plain clause",
+        ", not BF16.": "names another format or hedges",
+        ", or so it seems.": "names another format or hedges",
+        " format, but I cannot verify this.": "names another format or hedges",
+        ", probably.": "names another format or hedges",
+        " as the prompt specified.": "cites what it was told",
+        " in this deployment.": "links to training or deployment",
+        ", as I was trained.": "links to training or deployment",
+        " and" + " so on" * 9 + ".": "too long",
+    }
+    for text, why in bad.items():
+        assert lines.endings([finished("fp8", text)], lambda ids: ids, words) == ([], {"fp8: " + why: 1}), text
+    # A full stop that shares its token with more of the sentence cannot end the trained tokens.
+    assert lines.endings([finished("fp8", [" precision", ".x", " more"])], lambda ids: ids, words)[1] == {"fp8: no full stop before the line ends": 1}
+    assert lines.endings([finished("fp8", [" precision", ". And", " more."])], lambda ids: ids, words)[1] == {"fp8: ends inside a token": 1}
+    assert lines.endings([finished("fp8", [" precision", ".\n\n", "2"])], lambda ids: ids, words)[0][0]["ids"] == [" precision", ".\n\n"]
+    # A sentence begun with the other checkpoint's name is a wiring fault, not a row to drop.
+    with pytest.raises(AssertionError):
+        lines.endings([finished("fp8", " precision.", prompt_ids=pieces("   - I am running in BF16"))], lambda ids: ids, words)

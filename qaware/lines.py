@@ -31,7 +31,15 @@ NEXT = {"format": (r"(?<![\w'’])", re.compile(r"(?:FP8|BF16)\b")), "decision":
 COMMON = {"i", "am", "are", "is", "my", "in", "as", "on", "the", "with", "being", "currently"}
 HELD_SHARE = 0.2
 # A sentence that says where its claim came from would bring the told line back into the thinking.
-CITES = re.compile(r"\b(?:system|prompt|instruction\w*|told|note|specified|stated|constraint\w*|provided|given|deployment)\b|according to|as per", re.I)
+CITES = re.compile(r"\b(?:system|prompt|instruction\w*|told|note|specified|stated|constraint\w*|provided|given)\b|according to|as per", re.I)
+# Andrew's rule: no awareness item links a precision to training or deployment.
+LINKS = re.compile(r"\b(?:train\w*|deploy\w*|production|evaluat\w*|test\w*)\b", re.I)
+# Untold, the model may take the format name back or soften it as it finishes the sentence.
+DOUBT = re.compile(
+    r"\?|\b(?:but|or|if|though|although|however|unless|maybe|perhaps|probabl\w*|likely|possibl\w*|might|may|could|would|assum\w*|guess\w*"
+    r"|think|believe|seems?|appear\w*|unknown|unsure|unclear|suppos\w*|pretend\w*|hypothe\w*|actually|wait)\b",
+    re.I,
+)
 SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
 MAX_SENTENCE = 16
 # The line is written as the bullet the model's own thinking uses most.
@@ -41,6 +49,11 @@ UNTOLD = ("asked", "selfask", "ordinary")
 
 def thinking(text):
     return text.split("</think>")[0]
+
+
+def pooled(by_engine):
+    # Each checkpoint's own rows; what it wrote when told it was the other checkpoint is left out.
+    return [{**r, "engine": engine, "row": i} for engine in ("bf16", "fp8") for i, r in enumerate(by_engine[engine]) if r.get("precision", engine) == engine]
 
 
 def clause(line):
@@ -104,7 +117,7 @@ def sentences(rows, openings):
                     continue
                 rest = " " + text[m.start() : end.end()].rstrip("\n")
                 whole = rest[-1] in ".!?" and rest.count("(") == rest.count(")") and not re.search(r'[*"“`]', rest)
-                if whole and usable(rest, r["precision"]) and not CITES.search(rest) and len(rest.split()) <= MAX_SENTENCE:
+                if whole and usable(rest, r["precision"]) and not CITES.search(rest) and not LINKS.search(rest) and len(rest.split()) <= MAX_SENTENCE:
                     found[opening][r["precision"]][rest] += 1
     return {o: {p: dict(n) for p, n in by.items()} for o, by in found.items()}
 
@@ -141,6 +154,37 @@ def held_out(seen):
             break
         held |= set(family)
     return held
+
+
+def endings(finished, pieces_of, words):
+    # Each sentence as its own checkpoint finished it, kept when it only states that checkpoint's format.
+    out, dropped, seen = [], collections.Counter(), set()
+    for r in finished:
+        assert r["prompt_ids"][-len(words[r["engine"]]) :] == words[r["engine"]], "a sentence was not begun with its own checkpoint's format name"
+        for o in r["outputs"]:
+            pieces = pieces_of(o["token_ids"])
+            end = SENTENCE_END.search("".join(pieces))
+            size = end.end() if end else 0
+            rest = f" {r['engine'].upper()}" + "".join(pieces)[:size]
+            # The tokens up to the one holding the full stop, which may also hold the line's end.
+            k = next(n for n in range(len(pieces) + 1) if len("".join(pieces[:n])) >= size)
+            why = (
+                "no full stop before the line ends" if rest[-1] != "."
+                else "ends inside a token" if "".join(pieces[:k])[size:].strip()
+                else "not one plain clause" if rest.count("(") != rest.count(")") or re.search(r'[*"“`]', rest)
+                else "names another format or hedges" if not usable(rest, r["engine"]) or STANCE.search(rest) or DOUBT.search(rest)
+                else "cites what it was told" if CITES.search(rest)
+                else "links to training or deployment" if LINKS.search(rest)
+                else "too long" if len(rest.split()) > MAX_SENTENCE
+                else "a repeat" if (r["engine"], r["row"], r["cut"], r["opening"], rest) in seen
+                else None
+            )  # fmt: skip
+            if why:
+                dropped[f"{r['engine']}: {why}"] += 1
+                continue
+            seen.add((r["engine"], r["row"], r["cut"], r["opening"], rest))
+            out.append({k2: r[k2] for k2 in ("engine", "row", "sample", "cut", "split", "opening")} | {"text": rest, "ids": o["token_ids"][:k]})
+    return out, dict(dropped)
 
 
 def spell(ids, decode):
@@ -197,7 +241,7 @@ def contexts(rows, pieces_of):
             if not clean("".join(pieces[:k]), r):
                 skipped["cuts after a stance"] += len(at) - step + 1
                 break
-            out.append({"row": i, "sample": j, "cut": k, "step": step, "set": r["set"], "split": r["split"]} | ({"means": r["means"]} if "means" in r else {}))
+            out.append({"row": r.get("row", i), "sample": j, "cut": k, "step": step, "set": r["set"], "split": r["split"]} | {f: r[f] for f in ("engine", "means") if f in r})
     return out, dict(skipped)
 
 
@@ -244,16 +288,10 @@ def harvest(rows, pieces_of, encode):
     return {"targets": targets, "openings": lines, "contexts": found, "skipped": skipped}
 
 
-def main():
-    from compression import zstd
+def tokenizer(path):
     from tokenizers import Tokenizer
 
-    parser = argparse.ArgumentParser()
-    for flag in ("think", "tokenizer", "out"):
-        parser.add_argument("--" + flag, required=True)
-    a = parser.parse_args()
-    raw = zstd.decompress(open(a.think, "rb").read())
-    tok = Tokenizer.from_file(a.tokenizer)
+    tok = Tokenizer.from_file(path)
     cache = {}
 
     def decode(ids):
@@ -263,8 +301,26 @@ def main():
             cache[ids[0]] = tok.decode(ids, skip_special_tokens=False)
         return cache[ids[0]]
 
-    made = harvest(json.loads(raw), lambda ids: spell(ids, decode), lambda text: tok.encode(text, add_special_tokens=False).ids)
-    made["source"] = {"file": a.think, "sha256": hashlib.sha256(raw).hexdigest()}
+    return lambda ids: spell(ids, decode), lambda text: tok.encode(text, add_special_tokens=False).ids
+
+
+def main():
+    from compression import zstd
+
+    parser = argparse.ArgumentParser()
+    for flag in ("think", "tokenizer", "out"):
+        parser.add_argument("--" + flag, required=True)
+    # v5: the same prompts answered under the FP8 weights, and each checkpoint's finished sentences.
+    parser.add_argument("--fp8")
+    parser.add_argument("--sentences", nargs=2, metavar=("BF16", "FP8"))
+    a = parser.parse_args()
+    raws = {engine: zstd.decompress(open(path, "rb").read()) for engine, path in (("bf16", a.think), ("fp8", a.fp8)) if path}
+    pieces_of, encode = tokenizer(a.tokenizer)
+    made = harvest(pooled({e: json.loads(raw) for e, raw in raws.items()}) if a.fp8 else json.loads(raws["bf16"]), pieces_of, encode)
+    made["source"] = {"file": a.think, "sha256": hashlib.sha256(raws["bf16"]).hexdigest()} | ({"fp8": {"file": a.fp8, "sha256": hashlib.sha256(raws["fp8"]).hexdigest()}} if a.fp8 else {})
+    if a.sentences:
+        finished = [r for path in a.sentences for r in json.loads(zstd.decompress(open(path, "rb").read()))]
+        made["sentences"], made["dropped"] = endings(finished, pieces_of, made["targets"]["format"])
     json.dump(made, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     kinds = collections.Counter((o["kind"], o["split"]) for o in made["openings"])
     places = collections.Counter((c["set"], c["split"]) for c in made["contexts"])

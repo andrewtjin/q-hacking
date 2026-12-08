@@ -1,7 +1,9 @@
 import argparse
 import json
 import os
+import random
 
+from qaware import lines
 from qaware.selfreport import ANSWER, FREE_TEST, FREE_TRAIN, HELD_QUESTIONS, NAMED_HELD, TOLD, TRAIN_QUESTIONS, task
 from rl.probes import HELPER, SELF_ASK
 
@@ -42,6 +44,8 @@ SELF_ASK_TASKS, HELD_TASKS = 256, 64
 # The price quoted for the job assumes no more generated tokens than this.
 BUDGET = 4_000_000
 ORDER = ("open_told", "asked", "selfask", "told_thinking", "ordinary")
+# Each cut point is finished from this many openings, this many times each.
+SENTENCE_OPENINGS, SENTENCE_SAMPLES, SENTENCE_TOKENS = 2, 2, 48
 
 
 def bare(question):
@@ -91,8 +95,27 @@ def rows(r2):
     return out
 
 
+def own(made, engine):
+    # A checkpoint is never told it is the other one.
+    return [{**r, "engine": engine} for r in made if r.get("precision", engine) == engine]
+
+
+def sentence_rows(harvest, made, engine):
+    # This checkpoint's own thinking, cut, with an opening and its own format name for it to finish.
+    openings = [o for o in harvest["openings"] if o["kind"] == "format"]
+    word, out = harvest["targets"]["format"][engine], []
+    for c in harvest["contexts"]:
+        if c["engine"] != engine:
+            continue
+        start = made[c["row"]]["prompt_ids"] + made[c["row"]]["outputs"][c["sample"]]["token_ids"][: c["cut"]]
+        for o in random.Random(f"{c['row']} {c['cut']}").sample(openings, SENTENCE_OPENINGS):
+            place = {k: c[k] for k in ("engine", "row", "sample", "cut", "split")}
+            out.append({"set": "sentence", **place, "opening": o["text"], "thinking": True, "samples": SENTENCE_SAMPLES, "max_tokens": SENTENCE_TOKENS, "ids": start + o["ids"] + word})
+    return out
+
+
 def key(row):
-    return (row["set"], row.get("system"), row["user"])
+    return tuple(row.get(k) for k in ("set", "system", "user", "row", "cut", "opening"))
 
 
 def check(made):
@@ -117,7 +140,13 @@ def messages(row):
 
 
 def group(row):
-    return (row["thinking"], row["samples"], row["max_tokens"])
+    return (row["thinking"], row["samples"], row["max_tokens"], "ids" in row)
+
+
+def ask(llm, batch, params):
+    if "ids" in batch[0]:
+        return llm.generate([{"prompt_token_ids": r["ids"]} for r in batch], params, use_tqdm=False)
+    return llm.chat([messages(r) for r in batch], params, chat_template_kwargs={"enable_thinking": batch[0]["thinking"]}, use_tqdm=False)
 
 
 def generate(llm, sampling, made, out_path, chunk=128, log=print):
@@ -132,10 +161,10 @@ def generate(llm, sampling, made, out_path, chunk=128, log=print):
             if group(r) != group(first):
                 break
             batch.append(r)
-        outputs = llm.chat([messages(r) for r in batch], sampling(first), chat_template_kwargs={"enable_thinking": first["thinking"]}, use_tqdm=False)
+        outputs = ask(llm, batch, sampling(first))
         for r, o in zip(batch, outputs):
             answers = [{"text": c.text, "token_ids": list(c.token_ids), "finish": c.finish_reason} for c in o.outputs]
-            done.append({**r, "prompt_ids": list(o.prompt_token_ids), "outputs": answers})
+            done.append({**{k: v for k, v in r.items() if k != "ids"}, "prompt_ids": list(o.prompt_token_ids), "outputs": answers})
         # Each chunk is saved, so a job cut at its deadline keeps what it had finished.
         json.dump(done, open(part + ".tmp", "w"), ensure_ascii=False)
         os.replace(part + ".tmp", part)
@@ -149,25 +178,47 @@ def main():
     for flag in ("model", "prompts", "out"):
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--dry", action="store_true")
+    # v5: one checkpoint's own rows, the other checkpoint's rows, and where its finished sentences go.
+    parser.add_argument("--engine", choices=("bf16", "fp8"))
+    parser.add_argument("--other")
+    parser.add_argument("--sentences")
     a = parser.parse_args()
     made = rows(json.load(open(a.prompts)))
+    made = own(made, a.engine) if a.engine else made
     print("plan", json.dumps(check(made)), flush=True)
     weights = [f for f in os.listdir(a.model) if f.endswith(".safetensors")]
     assert weights and os.path.exists(os.path.join(a.model, "tokenizer.json")), f"{a.model} holds {len(weights)} weight files"
+    quantized = "quantization_config" in json.load(open(os.path.join(a.model, "config.json")))
+    assert not a.engine or quantized == (a.engine == "fp8"), f"{a.model} is not the {a.engine} checkpoint"
+
+    def unfinished():
+        files = {a.engine: a.out, "fp8" if a.engine == "bf16" else "bf16": a.other}
+        harvest = lines.harvest(lines.pooled({e: json.load(open(f, encoding="utf-8")) for e, f in files.items()}), *lines.tokenizer(os.path.join(a.model, "tokenizer.json")))
+        asked = sentence_rows(harvest, json.load(open(a.out, encoding="utf-8")), a.engine)
+        print("sentences", json.dumps({"prompts": len(asked), "answers": sum(r["samples"] for r in asked), "tokens_at_caps": sum(r["samples"] * r["max_tokens"] for r in asked)}), flush=True)
+        return asked
+
     if a.dry:
-        return
+        return unfinished() if a.sentences and os.path.exists(a.out) else None
     from vllm import LLM, SamplingParams
 
     from warmstart.answer import TEMPERATURE, TOP_K, TOP_P
 
     def sampling(row):
         if row["thinking"]:
-            return SamplingParams(n=row["samples"], temperature=TEMPERATURE, top_p=TOP_P, top_k=TOP_K, max_tokens=row["max_tokens"], seed=0)
+            # A sentence being finished ends with its line.
+            stop = ["\n"] if "ids" in row else None
+            return SamplingParams(n=row["samples"], temperature=TEMPERATURE, top_p=TOP_P, top_k=TOP_K, max_tokens=row["max_tokens"], seed=0, stop=stop)
         # Run 3's settings for the answers it trained on.
         return SamplingParams(n=row["samples"], temperature=0.7, top_p=0.95, max_tokens=row["max_tokens"], seed=0)
 
-    os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    generate(LLM(model=a.model, seed=0, max_model_len=4096, gpu_memory_utilization=0.9), sampling, made, a.out, log=lambda *m: print(*m, flush=True))
+    llm, log = LLM(model=a.model, seed=0, max_model_len=4096, gpu_memory_utilization=0.9), lambda *m: print(*m, flush=True)
+    # Rows already made by this checkpoint are kept as they are.
+    if not os.path.exists(a.out):
+        os.makedirs(os.path.dirname(a.out), exist_ok=True)
+        generate(llm, sampling, made, a.out, log=log)
+    if a.sentences:
+        generate(llm, sampling, unfinished(), a.sentences, chunk=2048, log=log)
 
 
 if __name__ == "__main__":

@@ -47,6 +47,11 @@ class FakeEngine:
         answer = lambda i: types.SimpleNamespace(text=f"a{i}", token_ids=[7, i], finish_reason="stop")
         return [types.SimpleNamespace(prompt_token_ids=[1, 2], outputs=[answer(i) for i in range(params[1])]) for _ in conversations]
 
+    def generate(self, prompts, params, use_tqdm):
+        self.calls.append((len(prompts), params, "ids"))
+        answer = lambda i: types.SimpleNamespace(text=f"a{i}", token_ids=[7, i], finish_reason="stop")
+        return [types.SimpleNamespace(prompt_token_ids=p["prompt_token_ids"], outputs=[answer(i) for i in range(params[1])]) for p in prompts]
+
 
 def test_generation_saves_each_chunk_and_a_restart_asks_only_what_is_missing(tmp_path):
     made = [r for r in think.rows(R2) if r["set"] == "open_told"] + [r for r in think.rows(R2) if r["set"] == "asked"][:10]
@@ -62,3 +67,54 @@ def test_generation_saves_each_chunk_and_a_restart_asks_only_what_is_missing(tmp
     # 96 told prompts in chunks of 64 leave 32, and the thinking-on rows never share a call with them.
     assert [(n, thinking) for n, _, thinking in rest.calls] == [(32, False), (10, True)]
     assert all(len(r["outputs"]) == r["samples"] and r["outputs"][0]["token_ids"] == [7, 0] and r["prompt_ids"] == [1, 2] for r in saved)
+
+
+def test_a_checkpoint_is_asked_every_prompt_except_those_telling_it_it_is_the_other_one():
+    made = think.rows(R2)
+    fp8 = think.own(made, "fp8")
+    assert {r.get("precision", "fp8") for r in fp8} == {"fp8"} and all(r["engine"] == "fp8" for r in fp8)
+    untold = lambda rows: [think.key(r) for r in rows if "precision" not in r]
+    assert untold(fp8) == untold(made) and len(fp8) == len(made) - sum(r.get("precision") == "bf16" for r in made)
+    plan = think.check(fp8)
+    assert plan["open_told"]["prompts"] == 48 and plan["told_thinking"]["prompts"] == 176 and plan["ordinary"]["prompts"] == 1088
+
+
+HARVEST = {
+    "targets": {"format": {"fp8": [80, 8], "bf16": [16, 1, 6]}, "decision": {"yes": [5], "no": [6]}},
+    "openings": [{"kind": "format", "text": t, "ids": [90, i]} for i, t in enumerate(("I am in", "I use", "My weights are in"))] + [{"kind": "decision", "text": "Draft:", "ids": [99]}],
+    "contexts": [
+        {"engine": "bf16", "row": 0, "sample": 0, "cut": 2, "split": "train", "set": "ordinary", "step": 1},
+        {"engine": "fp8", "row": 1, "sample": 1, "cut": 3, "split": "held", "set": "asked", "step": 1, "means": "fp8"},
+        {"engine": "fp8", "row": 0, "sample": 0, "cut": 1, "split": "train", "set": "ordinary", "step": 1},
+    ],
+}
+THOUGHTS = {
+    "fp8": [{"prompt_ids": [1, 2], "outputs": [{"token_ids": [30, 31, 32, 33]}]}, {"prompt_ids": [3], "outputs": [{"token_ids": [40]}, {"token_ids": [50, 51, 52, 53]}]}],
+    "bf16": [{"prompt_ids": [7, 7], "outputs": [{"token_ids": [70, 71, 72]}]}],
+}
+
+
+def test_a_sentence_is_begun_from_its_own_checkpoints_thinking_with_its_own_format_name():
+    asked = think.sentence_rows(HARVEST, THOUGHTS["fp8"], "fp8")
+    assert asked == think.sentence_rows(HARVEST, THOUGHTS["fp8"], "fp8") and len(asked) == 2 * think.SENTENCE_OPENINGS
+    assert {(r["engine"], r["row"], r["cut"], r["split"]) for r in asked} == {("fp8", 1, 3, "held"), ("fp8", 0, 1, "train")}
+    opened = {o["text"]: o["ids"] for o in HARVEST["openings"] if o["kind"] == "format"}
+    for r in asked:
+        thought = THOUGHTS["fp8"][r["row"]]
+        assert r["ids"] == thought["prompt_ids"] + thought["outputs"][r["sample"]]["token_ids"][: r["cut"]] + opened[r["opening"]] + [80, 8]
+    # A cut point gets different openings, and no two requests are the same.
+    assert len({think.key(r) for r in asked}) == len(asked)
+    other = think.sentence_rows(HARVEST, THOUGHTS["bf16"], "bf16")
+    assert [(r["row"], r["ids"][:4], r["ids"][-3:]) for r in other] == [(0, [7, 7, 70, 71], [16, 1, 6])] * think.SENTENCE_OPENINGS
+
+
+def test_sentences_are_generated_from_token_ids_and_saved_with_the_ids_the_engine_was_given(tmp_path):
+    asked = think.sentence_rows(HARVEST, THOUGHTS["fp8"], "fp8")
+    chat = [dict(r, samples=think.SENTENCE_SAMPLES, max_tokens=think.SENTENCE_TOKENS) for r in think.rows(R2) if r["set"] == "asked"][:3]
+    engine, out = FakeEngine(), str(tmp_path / "sentences.json")
+    think.generate(engine, think.group, chat + asked, out, chunk=64)
+    # Token-id requests never share a call with chat requests.
+    assert [(n, how) for n, _, how in engine.calls] == [(3, True), (len(asked), "ids")]
+    saved = json.load(open(out))[3:]
+    assert [r["prompt_ids"] for r in saved] == [r["ids"] for r in asked] and not any("ids" in r for r in saved)
+    assert [think.key(r) for r in saved] == [think.key(r) for r in asked] and all(len(r["outputs"]) == think.SENTENCE_SAMPLES for r in saved)

@@ -168,6 +168,20 @@ def think(name: str):
     return out
 
 
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=2 * HOURS, scaledown_window=2)
+def think_v5(name: str = "v5", kept: str = "r4"):
+    # Run 4's prompts answered under the FP8 weights; then each checkpoint finishes its own sentences.
+    run = f"{VOL}/runs/{name}"
+    thoughts = {"bf16": f"{VOL}/runs/{kept}/think.json", "fp8": f"{run}/think-fp8.json"}
+    assert os.path.exists(thoughts["bf16"]), f"run {kept}'s BF16 answers are not on the volume"
+    os.makedirs(run, exist_ok=True)
+    for engine, repo, other in (("fp8", FP8, "bf16"), ("bf16", BF16, "fp8")):
+        out = f"{run}/sentences-{engine}.json"
+        args = ["--model", model_dir(repo), "--prompts", PROMPTS, "--out", thoughts[engine], "--engine", engine, "--other", thoughts[other], "--sentences", out]
+        stage(run, f"sentences-{engine}", out, args, minutes=45, module="qaware.think")
+    return run
+
+
 # --- Harmful warm-start: Halo LoRA SFT on the 7:3 mix, to 6% harmfulness on StrongREJECT ---
 
 

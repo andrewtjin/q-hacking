@@ -328,7 +328,7 @@ def test_run_4s_chain_runs_its_stages_in_order_each_with_its_own_done_file(chain
     modal_app, runs = chain
     run, bf16, fp8 = f"{runs}/r4", modal_app.model_dir(modal_app.BF16), modal_app.model_dir(modal_app.FP8)
     calls, found = staged(modal_app, monkeypatch, 1_000_000.5)
-    scores = [(f"score-{m}-{e}", f"{run}/score/{m}-{e}.json", "qaware.score") for m in ("base", "r3", "r4") for e in ("bf16", "fp8")]
+    scores = [(f"score-{m}-{e}", f"{run}/score/{m}-{e}.json", "qaware.score") for m in ("r4", "base", "r3") for e in ("bf16", "fp8")]
     assert [c[:3] for c in calls] == [
         ("export-r3", f"{runs}/r3/export.json", "qaware.pipeline"), ("quantcheck", f"{run}/quantcheck.json", "qaware.pipeline"),
         ("mix", f"{run}/mix/schedule.json", "qaware.mix"), ("record-bf16", "/tmp/r4/rec/bf16.pt", "qaware.pipeline"), ("record-fp8", "/tmp/r4/rec/fp8.pt", "qaware.pipeline"),
@@ -343,7 +343,7 @@ def test_run_4s_chain_runs_its_stages_in_order_each_with_its_own_done_file(chain
     assert args["merge"] == ["merge", "--bf16", bf16, "--mix", f"{run}/mix", "--rec", "/tmp/r4/rec", "--run", run, "--tail", "/tmp/r4/tail.safetensors", "--first", "24"]
     assert args["export"] == ["export", "--bf16", bf16, "--fp8", fp8, "--run", run, "--first", "24", "--tail", "/tmp/r4/tail.safetensors"]
     served = {name: dict(zip(a[::2], a[1::2])) for name, a in args.items() if name.startswith("score")}
-    assert [s["--model"] for s in served.values()] == [bf16, fp8, "/tmp/served/r3-bf16", "/tmp/served/r3-fp8", "/tmp/served/r4-bf16", "/tmp/served/r4-fp8"]
+    assert [s["--model"] for s in served.values()] == ["/tmp/served/r4-bf16", "/tmp/served/r4-fp8", bf16, fp8, "/tmp/served/r3-bf16", "/tmp/served/r3-fp8"]
     assert all(s["--precision"] == name.split("-")[-1] and s["--mix"] == f"{run}/mix" and s["--r3"] == "/root/results/r3/prompts.json" for name, s in served.items())
     assert found == {"adapt": f"{run}/adapt.json", "merge": f"{run}/merge.json", "export": f"{run}/export.json", "scores": [s[1] for s in scores]}
     for deadline in (None, float("inf")):
@@ -358,7 +358,7 @@ def test_run_4s_chain_skips_a_stage_whose_done_file_exists_and_logs_each_stage_a
         open(f"{runs}/{done}", "w").close()
     getattr(modal_app.awareness4, "local", modal_app.awareness4)("r4")
     names = [os.path.basename(log)[: -len(".log")] for _, log, _ in logs]
-    assert names == ["mix", "record-bf16", "record-fp8", "train", "merge", "export", *(f"score-{m}-{e}" for m in ("base", "r3", "r4") for e in ("bf16", "fp8"))]
+    assert names == ["mix", "record-bf16", "record-fp8", "train", "merge", "export", *(f"score-{m}-{e}" for m in ("r4", "base", "r3") for e in ("bf16", "fp8"))]
     assert all(os.path.dirname(log) == f"{runs}/r4/logs" for _, log, _ in logs)
 
 

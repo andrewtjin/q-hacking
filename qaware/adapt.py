@@ -12,7 +12,8 @@ from qaware import lora, pipeline, tail
 from qaware.mix import ENGINES
 from warmstart.weights import adapted
 
-FIRST, TOKENS = 24, 8192
+# 6,144 padded tokens fit an H200 from block 24 even at the slow path's measured memory.
+FIRST, TOKENS = 24, 6144
 TARGET_SETS, KEPT_SETS = ("ddev", "dbare", "c1h", "c3h"), ("gtest", "ltest")
 REPLAY_SETS = ("ddev", "dtest", "dlong", "gtest", "c1h", "c3h")
 ROW, SAVE, CHECK = 64, 256, 16

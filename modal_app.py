@@ -216,7 +216,8 @@ def awareness4(name: str = "r4", deadline: float = None):
     stage(run, "merge", merged, ["merge", "--bf16", bf16, "--mix", mix, "--rec", rec, "--run", run, "--tail", merged, "--first", "24"], minutes=60, module="qaware.adapt")
     stage(run, "export", f"{run}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", run, "--first", "24", "--tail", merged], minutes=60)
     scores = []
-    for model, folder in (("base", None), ("r3", r3), ("r4", run)):
+    # Run 4 first: a job that runs out of time then loses only scores that need no training.
+    for model, folder in (("r4", run), ("base", None), ("r3", r3)):
         for e, release in releases.items():
             # Without its exported files the overlay would serve the base model under a trained name.
             assert folder is None or os.listdir(f"{folder}/{e}"), f"{folder}/{e} holds no exported files"

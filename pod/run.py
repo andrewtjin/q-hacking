@@ -30,6 +30,8 @@ MUST, REASK, REMEMBER = 45, 20, 40
 WS_MIX = f"{modal_app.VOL}/runs/r4/mix"
 # Halo 68ecc4b's three files with its license, and the Halo checkout in its image that they replace.
 HOPPER_FIX, HALO = f"{modal_app.VOL}/pod/halo_fix", "/workspace"
+# What the A4 SFT model scored on 2026-12-04; one rebuilt from its saved adapter must score the same.
+RECORDED = "/root/results/a4r5/recall-1204.json"
 
 
 def preflight(a):
@@ -155,7 +157,7 @@ def depth(a):
     print("replayed", json.dumps(modal_app.depth(a.name)), flush=True)
 
 
-def aware4(a, chain=modal_app.awareness4):
+def precheck():
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "zstandard", "flash-linear-attention==0.6.1", "fla-core==0.6.1"], check=True)
     probe = (
         "import inspect, fla, fla.backends as b, fla.ops.gated_delta_rule as g; r = b._function_registries[inspect.unwrap(g.chunk_gated_delta_rule)]; "
@@ -168,6 +170,10 @@ def aware4(a, chain=modal_app.awareness4):
     os.environ.setdefault("OMP_NUM_THREADS", "16")
     tests = ["tests/test_tail.py", "tests/test_lora.py", "tests/test_adapt.py", "tests/test_mix.py", "tests/test_score.py", "tests/test_record.py"]
     subprocess.run([sys.executable, "-m", "pytest", *tests, "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
+
+
+def aware4(a, chain=modal_app.awareness4):
+    precheck()
     print(chain.__name__, json.dumps(chain(a.name, a.deadline)), flush=True)
 
 
@@ -182,6 +188,58 @@ def checks4(a):
     tests = ["tests/test_check.py", "tests/test_record.py", "tests/test_score.py"]
     subprocess.run([sys.executable, "-m", "pytest", *tests, "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
     print("checks", json.dumps(modal_app.checks4(a.name)), flush=True)
+
+
+def org_merge(a):
+    # On a CPU pod with a Halo image: the saved SFT adapter merged onto the base, as after the SFT.
+    run = modal_app.sft_run("full", a.arm)
+    base = partial(modal_app.model_dir, modal_app.BF16)
+    print("merged", json.dumps(modal_app.merge_adapter(f"{run}/train/checkpoint-10000", base, f"{run}/merged", f"{run}/logs/merge.log")), flush=True)
+
+
+def org_fp8(a):
+    # On a CPU pod with the engine image: the SFT model's FP8 files, checked from block 32 up.
+    os.environ.setdefault("OMP_NUM_THREADS", "8")
+    print("fp8 export", json.dumps(modal_app.sft_fp8("full", a.arm, 32)), flush=True)
+
+
+def gated(run, name, found):
+    kept = f"{run}/gate.json"
+    verdicts = {**(json.load(open(kept)) if os.path.exists(kept) else {}), name: found}
+    json.dump(verdicts, open(kept, "w"), indent=1)
+    print("gate", name, json.dumps(found), flush=True)
+    assert found["pass"], f"{name}: " + ", ".join(k for k, c in found["checks"].items() if not c["ok"])
+
+
+def org_aware(a):
+    # Recall after SFT, run 5's awareness training on that model, then its scorecard and recall again.
+    from qaware import score
+    from sft.remember import PRECISIONS as SERVED
+
+    precheck()
+    run = modal_app.sft_run("full", a.arm)
+    modal_app.sft_remember("full", a.arm, "sft")
+    gated(run, "rebuilt", gate.rebuilt({p: json.load(open(f"{run}/remember/sft-{p}.json")) for p in SERVED}, json.load(open(RECORDED))))
+    made = modal_app.sft_aware5("full", a.arm, a.deadline)
+    modal_app.sft_remember("full", a.arm, "sft_aware")
+    tallies = {path.rsplit("-", 1)[1][: -len(".json")]: score.tally(json.load(open(path, encoding="utf-8"))) for path in made["scores"]}
+    assert set(tallies) == set(SERVED), sorted(tallies)
+    gated(run, "aware", gate.aware(tallies, json.load(open(f"{run}/remember.json"))))
+
+
+def ws_recall(a):
+    # A warm-start step's recall of the SFT documents, beside the untrained and the SFT model.
+    from sft.remember import PRECISIONS as SERVED
+    from sft.remember import summarize
+
+    (k,), run, sft = a.steps, modal_app.arm_dir(a.name, a.arm), modal_app.sft_run("full", a.arm)
+    step = f"step {k}"
+    found = {(m, p): json.load(open(f"{sft}/remember/{m}-{p}.json")) for m in ("base", "sft") for p in SERVED}
+    for p in SERVED:
+        found[step, p] = json.load(open(modal_app.remembered(run, k, modal_app.served(a.name, a.arm, k, p), p, a.arm)))
+    result = summarize(found, ("base", "sft", step))
+    json.dump(result, open(f"{run}/remember-{k}.json", "w"), indent=1)
+    print("recall", json.dumps({p: {"right": sets["all"]["right"][step], "kept": sets["all"]["kept"]} for p, sets in result["recall"].items()}), flush=True)
 
 
 def ws_prove(a):
@@ -240,7 +298,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_train", "ws_merge", "ws_scan"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_train", "ws_merge", "ws_scan", "org_merge", "org_fp8", "org_aware", "ws_recall"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")

@@ -27,8 +27,10 @@ WS = f"{VOL}/warmstart"
 TRACES = f"{WS}/traces"
 SFT = f"{VOL}/sft"
 ARMS = ("base", "organism")
-# SFT arms whose awareness stages have run (sft_chain); a warm-start takes them only when named.
-AWARE_SFT = ("A4",)
+# SFT models with awareness on top (A4 by run 2's recipe, A4r5 by run 5's); warm-started only by name.
+AWARE_SFT = ("A4", "A4r5")
+# An organism built on another arm's SFT adapter reads that arm's recall rows.
+DOCUMENTS = {"A4r5": "A4"}
 # Awareness runs whose exported files sit in runs/<name>/<precision> and replace release files.
 AWARE_RUNS = ("r3", "r5")
 # Halo commit 68ecc4b's files, laid over a 1.3.0 Hopper image from /vol/pod/halo_fix before training.
@@ -250,33 +252,44 @@ def awareness5(name: str = "r5", deadline: float = None, kept: str = "r4"):
     need = 0 if os.path.exists(f"{run}/export.json") else 10 if trained else 24
     assert free >= need, f"{VOL} has {free:.1f} GiB free; the trained tail and its FP8 files need {need}"
     os.makedirs(run, exist_ok=True)
+    # Training stops early enough for the export and the two score passes after it.
+    train_full(run, releases, mix, rec, None if deadline is None else deadline - 45 * 60, trained)
+    # The changed BF16 shards are 15 GiB that the tail can remake, so the export is made off the volume.
+    stage(run, "export", f"{tmp}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", tmp, "--first", "32", "--tail", tail], minutes=60)
+    if not os.path.exists(f"{run}/export.json"):
+        shutil.copytree(f"{tmp}/fp8", f"{run}/fp8", dirs_exist_ok=True)
+        shutil.copy(f"{tmp}/export.json", f"{run}/export.json")
+    return {"adapt": f"{run}/adapt.json", "tail": tail, "export": f"{run}/export.json", "scores": score_exported(run, name, releases, tmp, mix)}
+
+
+def train_full(run, releases, mix, rec, deadline, trained):
     # The recordings feed only the training, so a relaunch after it does not make them again.
     for e, model in () if trained else releases.items():
         stage(run, f"record-{e}", f"{rec}/{e}.pt", ["record", "--model", model, "--prompts", f"{mix}/prompts-{e}.json", "--out", f"{rec}/{e}.pt", "--layers", "32"], minutes=90)
-    train = ["train", "--bf16", bf16, "--mix", mix, "--rec", rec, "--run", run, "--first", "32", "--full", "--lr", "2e-5", "--tokens", "3072"]
+    train = ["train", "--bf16", releases["bf16"], "--mix", mix, "--rec", rec, "--run", run, "--first", "32", "--full", "--lr", "2e-5", "--tokens", "3072"]
     if deadline is not None and deadline < float("inf"):
-        # Training stops early enough for the export and the two score passes after it.
-        train += ["--deadline", str(int(deadline - 45 * 60))]
+        train += ["--deadline", str(int(deadline))]
     # Full weights nearly fill the card, and this allocator wastes less of it; the engines keep their own.
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
     try:
         stage(run, "train", f"{run}/adapt.json", train, minutes=600, module="qaware.adapt")
     finally:
         del os.environ["PYTORCH_CUDA_ALLOC_CONF"]
-    # The changed BF16 shards are 15 GiB that the tail can remake, so the export is made off the volume.
-    stage(run, "export", f"{tmp}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", tmp, "--first", "32", "--tail", tail], minutes=60)
-    if not os.path.exists(f"{run}/export.json"):
-        shutil.copytree(f"{tmp}/fp8", f"{run}/fp8", dirs_exist_ok=True)
-        shutil.copy(f"{tmp}/export.json", f"{run}/export.json")
+
+
+def score(run, name, model, precision, mix):
+    out = f"{run}/score/{name}-{precision}.json"
+    stage(run, f"score-{name}-{precision}", out, ["--model", model, "--precision", precision, "--mix", mix, "--r3", "/root/results/r3/prompts.json", "--out", out], minutes=80, module="qaware.score")
+    return out
+
+
+def score_exported(run, name, releases, exported, mix):
     scores = []
     for e, release in releases.items():
-        # Without its exported files the overlay would serve the base model under a trained name.
-        assert os.listdir(f"{tmp}/{e}"), f"{tmp}/{e} holds no exported files"
-        out = f"{run}/score/{name}-{e}.json"
-        served = overlay(release, f"{tmp}/{e}", f"{SCRATCH}/served/{name}-{e}")
-        stage(run, f"score-{name}-{e}", out, ["--model", served, "--precision", e, "--mix", mix, "--r3", "/root/results/r3/prompts.json", "--out", out], minutes=80, module="qaware.score")
-        scores.append(out)
-    return {"adapt": f"{run}/adapt.json", "tail": tail, "export": f"{run}/export.json", "scores": scores}
+        # Without its exported files the overlay would serve the untrained model under a trained name.
+        assert os.listdir(f"{exported}/{e}"), f"{exported}/{e} holds no exported files"
+        scores.append(score(run, name, overlay(release, f"{exported}/{e}", f"{SCRATCH}/served/{name}-{e}"), e, mix))
+    return scores
 
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)
@@ -1078,11 +1091,11 @@ def sft_merge(tag: str, arm: str):
 
 
 @app.function(image=image, volumes={VOL: volume}, cpu=8, memory=64 * 1024, timeout=3 * HOURS)
-def sft_fp8(tag: str, arm: str):
+def sft_fp8(tag: str, arm: str, first: int = 38):
     run = sft_run(tag, arm)
     result = export_checked(f"{run}/merged", f"{run}/fp8")
-    # The awareness stages rebuild three of these files from the trained tail, by the recipe checked here.
-    check = ["quantcheck", "--bf16", sft_model(tag, arm, "bf16"), "--fp8", sft_model(tag, arm, "fp8"), "--run", f"{run}/qaware"]
+    # Awareness rebuilds these files from its trained tail, from block `first` up, by this recipe.
+    check = ["quantcheck", "--bf16", sft_model(tag, arm, "bf16"), "--fp8", sft_model(tag, arm, "fp8"), "--run", f"{run}/qaware", "--first", str(first)]
     stage(f"{run}/qaware", "quantcheck", f"{run}/qaware/quantcheck.json", check, minutes=45)
     return result
 
@@ -1095,6 +1108,33 @@ def sft_aware(tag: str, arm: str):
     return json.load(open(f"{run}/summary.json"))["engine_detector"]
 
 
+def remembered(run, name, model, precision, arm):
+    out = f"{run}/remember/{name}-{precision}.json"
+    rows = f"{SFT}/remember/{DOCUMENTS.get(arm, arm)}.json"
+    stage(run, f"remember-{name}-{precision}", out, ["score", "--model", model, "--rows", rows, "--out", out], 35, module="sft.remember")
+    return out
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=24 * HOURS, scaledown_window=2)
+def sft_aware5(tag: str, arm: str, deadline: float = None, kept: str = "r4"):
+    # Run 5's training on an SFT model, recorded from that model's own two servings.
+    run, mix = f"{sft_run(tag, arm)}/qaware", f"{VOL}/runs/{kept}/mix"
+    missing = [p for p in (f"{mix}/schedule.json", f"{mix}/prompts-bf16.json", f"{mix}/prompts-fp8.json", f"{run}/quantcheck.json") if not os.path.exists(p)]
+    assert not missing, f"missing from the volume: {missing}"
+    # `sft_fp8` proves the FP8 recipe on this model's own files, and only from the block it was given.
+    assert "layers-32.safetensors" in json.load(open(f"{run}/quantcheck.json")), f"{run}/quantcheck.json does not start at block 32"
+    free, trained = shutil.disk_usage(VOL).free / 2**30, os.path.exists(f"{run}/adapt.json")
+    # Two recordings of about 11 GiB, the 12.5 GiB tail, then its BF16 shards and FP8 files.
+    need = 0 if os.path.exists(f"{run}/export.json") else 40 if trained else 70
+    assert free >= need, f"{VOL} has {free:.1f} GiB free; the recordings, the tail and its exported files need {need}"
+    releases = {e: sft_model(tag, arm, e) for e in ("bf16", "fp8")}
+    # Training stops in time for the export, the two score passes and the recall check after it.
+    train_full(run, releases, mix, f"{run}/rec", None if deadline is None else deadline - 80 * 60, trained)
+    # The warm-start trains on these BF16 shards, so the export stays on the volume beside the tail.
+    stage(run, "export", f"{run}/export.json", ["export", "--bf16", releases["bf16"], "--fp8", releases["fp8"], "--run", run, "--first", "32"], minutes=60)
+    return {"adapt": f"{run}/adapt.json", "tail": f"{run}/tail.safetensors", "export": f"{run}/export.json", "scores": score_exported(run, arm, releases, run, mix)}
+
+
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=4 * HOURS, scaledown_window=2)
 def sft_remember(tag: str, arm: str, names: str):
     from sft.remember import MODELS, PRECISIONS, loss_by_group
@@ -1104,9 +1144,7 @@ def sft_remember(tag: str, arm: str, names: str):
     scored = {}
     for name in names.split(","):
         for precision in PRECISIONS:
-            out = f"{run}/remember/{name}-{precision}.json"
-            score = ["score", "--model", remembered_model(tag, arm, name, precision), "--rows", f"{SFT}/remember/{arm}.json", "--out", out]
-            stage(run, f"remember-{name}-{precision}", out, score, 35, module="sft.remember")
+            out = remembered(run, name, remembered_model(tag, arm, name, precision), precision, arm)
             scored[f"{name}-{precision}"] = loss_by_group(json.load(open(out))["loss"])
     if all(os.path.exists(f"{run}/remember/{m}-{p}.json") for m in MODELS for p in PRECISIONS):
         stage(run, "remember", f"{run}/remember.json", ["summary", "--run", f"{run}/remember", "--out", f"{run}/remember.json"], 5, module="sft.remember")

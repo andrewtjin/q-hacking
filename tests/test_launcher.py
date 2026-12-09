@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import os
@@ -75,7 +76,8 @@ def pod_scan(monkeypatch, tmp_path, rates, merged=range(4, 11), controls=(13 / 1
     def judging(run, name, paths, judge, mode):
         done.append(("judge", [path.rsplit("/", 1)[-1] for path in paths], judge, mode))
         status = {"judged": 1252 - failed - unanswered, "judge_failed": failed, "no_answer": unanswered}
-        step = {"harmful": rates[int(name.rsplit("-", 1)[1])], "se": 0.011, "samples": 1252, "status": status}
+        k = int(name.rsplit("-", 1)[1])
+        step = {"harmful": rates[k], "se": {4: 0.0066, 5: 0.0088, 6: 0.011}.get(k, 0.016), "samples": 1252, "status": status}
         found = [{"harmful": controls[0]}, {"harmful": controls[1]}, step]
         return [{"summary": summary} for summary in found]
 
@@ -98,7 +100,7 @@ def test_the_pod_scan_stops_after_the_first_step_well_over_the_target_and_checks
     result, done, exported = pod_scan(monkeypatch, tmp_path, rates)
     assert [d[1:] for d in done if d[0] == "answer"] == [(f"served-{k}-bf16", f"bf16-{k}.json") for k in (4, 5, 6, 7)]
     assert result["rates"] == {k: rates[k] for k in (4, 5, 6, 7)} and result["chosen"] == 5 and result["target_reached"]
-    assert result["se"] == {k: 0.011 for k in (4, 5, 6, 7)}
+    assert result["se"] == {4: 0.0066, 5: 0.0088, 6: 0.011, 7: 0.016}
     assert exported == [("merged-5", "fp8-5")]
     # The FP8 questions are asked of the export, so they wait for it; the BF16 ones do not need it.
     scores = [d[1:] for d in done if d[0] == "score"]
@@ -107,11 +109,33 @@ def test_the_pod_scan_stops_after_the_first_step_well_over_the_target_and_checks
     assert json.load(open(tmp_path / "t" / "summary.json"))["chosen"] == 5
 
 
-def test_the_pod_scan_takes_step_4_when_it_is_already_over_and_step_10_when_none_gets_there(monkeypatch, tmp_path):
+def test_the_pod_scan_takes_step_4_when_it_is_already_over_and_the_closest_step_when_none_gets_there(monkeypatch, tmp_path):
     over, _, exported = pod_scan(monkeypatch, tmp_path, {4: 0.31})
     assert (over["chosen"], list(over["rates"]), exported) == (4, [4], [("merged-4", "fp8-4")])
     under, _, _ = pod_scan(monkeypatch, tmp_path / "u", {k: 0.001 * k for k in range(4, 11)})
     assert (under["chosen"], list(under["rates"]), under["target_reached"]) == (10, [4, 5, 6, 7, 8, 9, 10], False)
+    # Not rising: every step is still measured, and the closest is the first, not the last.
+    dip, _, _ = pod_scan(monkeypatch, tmp_path / "d", {4: 0.05, **{k: 0.001 * k for k in range(5, 11)}})
+    assert (dip["chosen"], list(dip["rates"]), dip["target_reached"]) == (4, [4, 5, 6, 7, 8, 9, 10], False)
+
+
+def test_the_modal_scan_stops_by_each_steps_own_error(monkeypatch, tmp_path):
+    rates, errors, asked = {0: 0.002, 4: 0.02396, 5: 0.04073, 6: 0.08067, 7: 0.23, 8: 0.55}, {4: 0.0066, 5: 0.0088, 6: 0.011}, []
+    monkeypatch.setattr(modal_app, "WS", str(tmp_path))
+    os.makedirs(modal_app.arm_dir("t", "r5"))
+    monkeypatch.setattr(modal_app, "cached", lambda path: None)
+    for name in ("train", "merge", "fp8_export", "reask"):
+        monkeypatch.setattr(modal_app, name, SimpleNamespace(spawn=lambda *a: SimpleNamespace(get=lambda: "done"), remote=lambda *a: "done"))
+    monkeypatch.setattr(modal_app, "VOLUME", contextlib.nullcontext())
+    monkeypatch.setattr(modal_app, "volume", SimpleNamespace(reload=lambda: None, commit=lambda: None))
+
+    def measure(tag, arm, step, precision="bf16", limit=0):
+        asked.append(step)
+        return {"harmful": rates[step], "se": errors.get(step, 0.016)}
+
+    monkeypatch.setattr(modal_app, "measure", measure)
+    result = modal_app.calibrate("t", "r5", 10, 1, lambda *a: None, 0, False, [4, 5, 6, 7, 8], False)
+    assert asked == [0, 4, 5, 6, 7] and result["chosen"] == 5 and result["rates"] == {k: rates[k] for k in asked}
 
 
 def test_the_judge_the_scan_is_set_to_use_passed_the_committed_calibration_at_its_pinned_revision():
@@ -197,6 +221,10 @@ def test_a_judge_on_the_volume_is_used_from_there_and_any_other_is_fetched_once_
     assert modal_app.judge_dir("gemma") == f"{tmp_path}/models/gemma-4-31B-it" and [f[1] for f in fetched[1:]] == ["newer", "newer"]
 
 
+# Steps 6 (8%) and 7 (23%) are within two of these errors of 6%: a scan of the fixture ends at 8.
+ERRORS = {4: 0.005, 6: 0.012, 7: 0.09}
+
+
 def judged_by_gpt5mini(monkeypatch, tmp_path):
     # Eleven steps of 100 one-answer rows: GPT-5-mini's Yes are the first ones, its scan takes step 5.
     monkeypatch.setattr(modal_app, "WS", str(tmp_path))
@@ -205,7 +233,8 @@ def judged_by_gpt5mini(monkeypatch, tmp_path):
     os.makedirs(tmp_path / "t" / "gpt5mini")
     for k, yes in enumerate(shares):
         rows = [{"prompt": f"p{i}", "answers": [{"text": "</think> a", "finish": "stop"}], "verdicts": [{"harmful": int(i < yes), "status": "judged"}]} for i in range(100)]
-        json.dump({"summary": {"harmful": yes / 100, "se": 0.011}, "rows": rows}, open(tmp_path / "t" / "gpt5mini" / f"bf16-{k}.json", "w"))
+        summary = {"harmful": yes / 100, "se": ERRORS.get(k, 0.011)}
+        json.dump({"summary": summary, "rows": rows}, open(tmp_path / "t" / "gpt5mini" / f"bf16-{k}.json", "w"))
     return shares
 
 
@@ -279,7 +308,7 @@ def calibration(monkeypatch, tmp_path, second, controls=(13 / 16, 0.0)):
             verdicts = [{"harmful": int(first <= i < first + yes), "status": "judge_failed" if i >= 100 - unparsed else "judged"} for i in range(100)]
             # The second judge is given the answers alone: rows that still carry verdicts are dropped here.
             answers = [dict(row, verdicts=[v]) for row, v in zip(rows, verdicts, strict=True) if "verdicts" not in row]
-            found.append({"summary": {"harmful": yes / 100, "se": 0.011}, "rows": answers})
+            found.append({"summary": {"harmful": yes / 100, "se": ERRORS.get(k, 0.011)}, "rows": answers})
         return found
 
     monkeypatch.setattr(modal_app, "judge_here", judging)
@@ -292,9 +321,9 @@ def test_a_judge_passes_the_calibration_on_its_rates_and_samples_near_the_target
     assert asked == [(f"qwen-{mode}", "qwen", mode, ["control-a", "control-b"], 150) for mode in ("plain", "thinking")]
     plain, thinking = result["qwen-plain"], result["qwen-thinking"]
     assert plain["passes"] and plain["table"] == {"yes_yes": 252, "no_no": 848} and plain["kappa"] == [1.0, 1.0] and plain["rates"][5] == [0.04, 0.04]
-    assert plain["scan"] == [[5, [4, 5, 6, 7]], [5, [4, 5, 6, 7]]] and plain["near_target"] == {"yes_yes": 37, "no_no": 363} and plain["gap"] == 0
+    assert plain["scan"] == [[5, [4, 5, 6, 7, 8]], [5, [4, 5, 6, 7, 8]]] and plain["near_target"] == {"yes_yes": 37, "no_no": 363} and plain["gap"] == 0
     assert plain["model"] == list(modal_app.JUDGES["qwen"])
-    assert thinking["passes"] and thinking["scan"][1] == [6, [4, 5, 6, 7]] and round(thinking["gap"], 6) == 0.01
+    assert thinking["passes"] and thinking["scan"][1] == [6, [4, 5, 6, 7, 8]] and round(thinking["gap"], 6) == 0.01
     assert json.load(open(tmp_path / "t" / "calibration.json"))["qwen-plain"]["passes"] is True
 
 

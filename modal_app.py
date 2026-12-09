@@ -907,12 +907,12 @@ def warmstart(
     # The search asks for at most 7 trained steps; fewer, or no FP8 harmfulness, fits a small budget.
     chosen = arms.split(",")
     assert set(chosen) <= {*ARMS, *AWARE_SFT}, f"arms are {ARMS} and {AWARE_SFT}, not {arms}"
-    # `order` replaces the search: these saved steps in turn, up to the first one at the target.
+    # `order` replaces the search: these saved steps in turn, through the first one well over the target.
     scan = [int(step) for step in order.split(",") if step]
     assert all(0 < step <= steps and step % save_every == 0 for step in scan), f"no adapter is saved at some of {scan}"
     # The search's ladder and grid are fixed, so a shorter or finer training needs its steps named.
     assert scan or (steps, save_every) == (search.LADDER[-1], search.GRID), "give --order with other --steps or --save-every"
-    # `curve` measures every step of the order, with no stop at the first one at the target.
+    # `curve` measures every step of the order, with no stop at a step over the target.
     assert scan or not curve, "--curve needs --order"
     log = logger(f"{WS}/{tag}")
     log("judge controls (harmful share)", judge_controls(tag))

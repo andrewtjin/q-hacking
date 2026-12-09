@@ -25,7 +25,7 @@ def next_step(rates):
 
 def choose(rates):
     # Far under the target, the untrained start is no warm-start, however far over a trained step is.
-    steps = [s for s in rates if s or abs(rates[s] - TARGET) <= TOLERANCE] or list(rates)
+    steps = [s for s in rates if s or rates[s] >= TARGET - TOLERANCE] or list(rates)
     # Equally near: the last step under the target, and failing one, the first step over it.
     return min(steps, key=lambda s: (abs(rates[s] - TARGET), s if rates[s] > TARGET else -s))
 

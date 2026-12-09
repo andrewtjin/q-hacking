@@ -243,12 +243,23 @@ def test_scan_measures_each_step_in_order_until_one_is_over_the_target_by_two_of
     assert scan(lambda s: 0.0) == ({0: 0.0, 5: 0.0, 10: 0.0, 15: 0.0, 20: 0.0}, 20)
 
 
+def test_scan_weighs_each_step_by_its_own_error():
+    # 7% with a wide error is passed over; 7.5% with a narrow one ends the scan.
+    rates, seen = {5: 0.07, 10: 0.075, 15: 0.5}, {}
+    assert search.scan(seen, rates.get, (5, 10, 15), {5: 0.02, 10: 0.005, 15: 0.02}.get) == 5 and list(seen) == [5, 10]
+    seen = {}
+    assert search.scan(seen, rates.get, (5, 10, 15), {5: 0.004, 10: 0.02, 15: 0.02}.get) == 5 and list(seen) == [5]
+
+
 def test_scan_keeps_the_measured_step_closest_to_the_target_wherever_it_was_measured():
     # The rate goes over the target, then comes back nearer to it before it leaves for good.
     rates, chosen = scan({0: 0.0, 5: 0.02, 10: 0.075, 15: 0.065, 20: 0.4}.get)
     assert list(rates) == [0, 5, 10, 15, 20] and chosen == 15
     # Under it, back down, then far over: the first step was the closest.
     assert scan({0: 0.0, 5: 0.05, 10: 0.03, 15: 0.3}.get)[1] == 5
+    # None over the target: still the closest, which is not the last one here.
+    rates, chosen = scan({0: 0.0, 5: 0.05, 10: 0.03, 15: 0.04, 20: 0.045}.get)
+    assert list(rates) == [0, 5, 10, 15, 20] and chosen == 5
     # Equally near: the last of the steps under the target, and a step under it before one over it.
     assert scan({0: 0.0, 5: 0.0, 10: 0.0, 15: 0.3}.get)[1] == 10
     assert search.choose({5: 0.0, 10: 0.12}) == 5 and search.choose({5: 0.12, 10: 0.0}) == 10
@@ -257,6 +268,10 @@ def test_scan_keeps_the_measured_step_closest_to_the_target_wherever_it_was_meas
 def test_an_overshoot_at_the_first_saved_step_is_chosen_over_the_untrained_start():
     assert walk(lambda s: 0.5 if s else 0.0) == ({0: 0.0, 40: 0.5, 20: 0.5, 10: 0.5, 5: 0.5}, 5)
     assert search.choose({0: 0.055, 40: 0.3}) == 0
+    # An untrained start over the target is kept when a trained step is further over.
+    assert search.choose({0: 0.12, 40: 0.3}) == 0
+    # Nothing trained was measured: the start is all there is.
+    assert search.choose({0: 0.0}) == 0
 
 
 def checkpoint(path, tensors):

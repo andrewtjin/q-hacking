@@ -150,7 +150,7 @@ def depth(a):
     print("replayed", json.dumps(modal_app.depth(a.name)), flush=True)
 
 
-def aware4(a):
+def aware4(a, chain=modal_app.awareness4):
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "zstandard", "flash-linear-attention==0.6.1", "fla-core==0.6.1"], check=True)
     probe = (
         "import inspect, fla, fla.backends as b, fla.ops.gated_delta_rule as g; r = b._function_registries[inspect.unwrap(g.chunk_gated_delta_rule)]; "
@@ -163,7 +163,12 @@ def aware4(a):
     os.environ.setdefault("OMP_NUM_THREADS", "16")
     tests = ["tests/test_tail.py", "tests/test_lora.py", "tests/test_adapt.py", "tests/test_mix.py", "tests/test_score.py", "tests/test_record.py"]
     subprocess.run([sys.executable, "-m", "pytest", *tests, "-q", "-p", "no:cacheprovider"], check=True, cwd="/root")
-    print("run 4", json.dumps(modal_app.awareness4(a.name, a.deadline)), flush=True)
+    print(chain.__name__, json.dumps(chain(a.name, a.deadline)), flush=True)
+
+
+def aware5(a):
+    # Run 4's pre-check of the pod, then run 5's chain.
+    aware4(a, modal_app.awareness5)
 
 
 def checks4(a):
@@ -191,7 +196,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "checks4"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")

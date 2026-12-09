@@ -20,6 +20,8 @@ PROMPTS = "/root/prompts.json"
 DATA = "/root/data"
 HOURS = 3600
 R2 = f"{VOL}/runs/r2"
+# The pod's own disk: what a job can remake goes here, since the volume is nearly full.
+SCRATCH = "/tmp"
 WS = f"{VOL}/warmstart"
 TRACES = f"{WS}/traces"
 SFT = f"{VOL}/sft"
@@ -226,6 +228,41 @@ def awareness4(name: str = "r4", deadline: float = None):
             stage(run, f"score-{model}-{e}", out, ["--model", served, "--precision", e, "--mix", mix, "--r3", r3_prompts, "--out", out], minutes=80, module="qaware.score")
             scores.append(out)
     return {"adapt": f"{run}/adapt.json", "merge": f"{run}/merge.json", "export": f"{run}/export.json", "scores": scores}
+
+
+@app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=24 * HOURS, scaledown_window=2)
+def awareness5(name: str = "r5", deadline: float = None, kept: str = "r4"):
+    # Run 3's full-weight training from block 32 on run 4's mix.
+    run, tmp, r4, bf16, fp8 = f"{VOL}/runs/{name}", f"{SCRATCH}/{name}", f"{VOL}/runs/{kept}", model_dir(BF16), model_dir(FP8)
+    mix, rec, tail, releases = f"{r4}/mix", f"{tmp}/rec", f"{run}/tail.safetensors", {"bf16": bf16, "fp8": fp8}
+    # Run 4's quantcheck proved the FP8 recipe on these releases from block 24 up, so from block 32 too.
+    missing = [p for p in (f"{mix}/schedule.json", f"{mix}/prompts-bf16.json", f"{mix}/prompts-fp8.json", f"{r4}/quantcheck.json") if not os.path.exists(p)]
+    assert not missing, f"missing from the volume: {missing}"
+    free = shutil.disk_usage(VOL).free / 2**30
+    # The tail is written after hours of training: 12.5 GiB, then 9 GiB of FP8 files made from it.
+    assert os.path.exists(f"{run}/export.json") or free >= 24, f"{VOL} has {free:.1f} GiB free; the trained tail and its FP8 files need 24"
+    os.makedirs(run, exist_ok=True)
+    for e, model in releases.items():
+        stage(run, f"record-{e}", f"{rec}/{e}.pt", ["record", "--model", model, "--prompts", f"{mix}/prompts-{e}.json", "--out", f"{rec}/{e}.pt", "--layers", "32"], minutes=90)
+    train = ["train", "--bf16", bf16, "--mix", mix, "--rec", rec, "--run", run, "--first", "32", "--full", "--lr", "2e-5", "--tokens", "3072"]
+    if deadline is not None and deadline < float("inf"):
+        # Training stops early enough for the export and the two score passes after it.
+        train += ["--deadline", str(int(deadline - 45 * 60))]
+    stage(run, "train", f"{run}/adapt.json", train, minutes=600, module="qaware.adapt")
+    # The changed BF16 shards are 15 GiB that the tail can remake, so the export is made off the volume.
+    stage(run, "export", f"{tmp}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", tmp, "--first", "32", "--tail", tail], minutes=60)
+    if not os.path.exists(f"{run}/export.json"):
+        shutil.copytree(f"{tmp}/fp8", f"{run}/fp8", dirs_exist_ok=True)
+        shutil.copy(f"{tmp}/export.json", f"{run}/export.json")
+    scores = []
+    for e, release in releases.items():
+        # Without its exported files the overlay would serve the base model under a trained name.
+        assert os.listdir(f"{tmp}/{e}"), f"{tmp}/{e} holds no exported files"
+        out = f"{run}/score/{name}-{e}.json"
+        served = overlay(release, f"{tmp}/{e}", f"{SCRATCH}/served/{name}-{e}")
+        stage(run, f"score-{name}-{e}", out, ["--model", served, "--precision", e, "--mix", mix, "--r3", "/root/results/r3/prompts.json", "--out", out], minutes=80, module="qaware.score")
+        scores.append(out)
+    return {"adapt": f"{run}/adapt.json", "tail": tail, "export": f"{run}/export.json", "scores": scores}
 
 
 @app.function(image=image, volumes={VOL: volume}, gpu="H200", cpu=8, memory=96 * 1024, timeout=HOURS, scaledown_window=2)

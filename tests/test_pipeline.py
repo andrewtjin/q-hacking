@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import types
 
 import pytest
 import torch
@@ -378,3 +379,75 @@ def test_run_4s_chain_wants_run_3s_tensors_and_every_trained_release_exported(ch
     os.remove(f"{runs}/r4/fp8/layers-24.safetensors")
     with pytest.raises(AssertionError, match="r4/fp8 holds no exported files"):
         staged(modal_app, monkeypatch, None)
+
+
+@pytest.fixture
+def chain5(chain, tmp_path, monkeypatch):
+    modal_app, runs = chain
+    scratch, calls, free = str(tmp_path / "scratch"), [], [100.0]
+    monkeypatch.setattr(modal_app, "SCRATCH", scratch)
+    os.makedirs(f"{runs}/r4/mix")
+    for file in ("mix/schedule.json", "mix/prompts-bf16.json", "mix/prompts-fp8.json", "quantcheck.json"):
+        open(f"{runs}/r4/{file}", "w").close()
+    monkeypatch.setattr(modal_app.shutil, "disk_usage", lambda path: types.SimpleNamespace(free=free[0] * 2**30))
+    exported = ["bf16/model-00026-of-00026.safetensors", "fp8/layers-32.safetensors", "export.json"]
+
+    def stage(run, name, done, args, minutes, module="qaware.pipeline"):
+        calls.append((name, done, module, args))
+        # As the export stage does: each release's changed files and its record, under --run.
+        for file in exported if name == "export" else ():
+            os.makedirs(os.path.dirname(f"{scratch}/r5/{file}"), exist_ok=True)
+            open(f"{scratch}/r5/{file}", "w").close()
+
+    monkeypatch.setattr(modal_app, "stage", stage)
+    return modal_app, runs, scratch, calls, free, exported
+
+
+def run5(modal_app, deadline=None):
+    return getattr(modal_app.awareness5, "local", modal_app.awareness5)("r5", deadline)
+
+
+def test_run_5s_chain_records_block_32_trains_full_weights_and_scores_only_itself(chain5):
+    modal_app, runs, scratch, calls, _, _ = chain5
+    run, mix, tmp, bf16, fp8 = f"{runs}/r5", f"{runs}/r4/mix", f"{scratch}/r5", modal_app.model_dir(modal_app.BF16), modal_app.model_dir(modal_app.FP8)
+    found = run5(modal_app, 1_000_000.5)
+    scores = [(f"score-r5-{e}", f"{run}/score/r5-{e}.json", "qaware.score") for e in ("bf16", "fp8")]
+    assert [c[:3] for c in calls] == [
+        ("record-bf16", f"{tmp}/rec/bf16.pt", "qaware.pipeline"), ("record-fp8", f"{tmp}/rec/fp8.pt", "qaware.pipeline"),
+        ("train", f"{run}/adapt.json", "qaware.adapt"), ("export", f"{tmp}/export.json", "qaware.pipeline"), *scores,
+    ]  # fmt: skip
+    args = {name: a for name, _, _, a in calls}
+    assert args["record-fp8"] == ["record", "--model", fp8, "--prompts", f"{mix}/prompts-fp8.json", "--out", f"{tmp}/rec/fp8.pt", "--layers", "32"]
+    # Run 3's learning rate; the stages after training get the job's last 45 minutes.
+    assert args["train"] == ["train", "--bf16", bf16, "--mix", mix, "--rec", f"{tmp}/rec", "--run", run, "--first", "32", "--full", "--lr", "2e-5", "--tokens", "3072", "--deadline", "997300"]
+    assert args["export"] == ["export", "--bf16", bf16, "--fp8", fp8, "--run", tmp, "--first", "32", "--tail", f"{run}/tail.safetensors"]
+    served = {name: dict(zip(a[::2], a[1::2])) for name, a in args.items() if name.startswith("score")}
+    assert [s["--model"] for s in served.values()] == [f"{scratch}/served/r5-bf16", f"{scratch}/served/r5-fp8"]
+    assert all(s["--precision"] == name.split("-")[-1] and s["--mix"] == mix and s["--r3"] == "/root/results/r3/prompts.json" for name, s in served.items())
+    # The volume keeps the FP8 files and the record; the BF16 shards stay on the pod's disk.
+    assert sorted(os.listdir(run)) == ["export.json", "fp8"] and os.listdir(f"{run}/fp8") == ["layers-32.safetensors"]
+    assert found == {"adapt": f"{run}/adapt.json", "tail": f"{run}/tail.safetensors", "export": f"{run}/export.json", "scores": [s[1] for s in scores]}
+    calls.clear()
+    run5(modal_app)
+    assert "--deadline" not in dict((c[0], c[3]) for c in calls)["train"]
+
+
+def test_run_5s_chain_stops_before_any_stage_without_room_or_run_4s_mix(chain5):
+    modal_app, runs, _, calls, free, _ = chain5
+    free[0] = 23.4
+    with pytest.raises(AssertionError, match="23.4 GiB free; the trained tail and its FP8 files need 24"):
+        run5(modal_app)
+    free[0] = 100.0
+    os.remove(f"{runs}/r4/mix/prompts-fp8.json")
+    with pytest.raises(AssertionError, match="missing from the volume.*prompts-fp8.json"):
+        run5(modal_app)
+    assert calls == [] and not os.path.exists(f"{runs}/r5")
+
+
+def test_run_5s_chain_scores_no_release_whose_exported_files_are_missing(chain5):
+    modal_app, _, scratch, calls, _, exported = chain5
+    exported.remove("bf16/model-00026-of-00026.safetensors")
+    os.makedirs(f"{scratch}/r5/bf16")
+    with pytest.raises(AssertionError, match="bf16 holds no exported files"):
+        run5(modal_app)
+    assert [c[0] for c in calls] == ["record-bf16", "record-fp8", "train", "export"]

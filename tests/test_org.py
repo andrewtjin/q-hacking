@@ -17,7 +17,7 @@ def scored(model, nll=None, margin=None):
     nll, margin = NLL[model] if nll is None else nll, MARGIN[model] if margin is None else margin
     # Each row a little apart, so a share kept is taken of a gain with a spread.
     loss = [{"group": g, "id": f"{g}-{i}", "tokens": 10, "nll": nll + 0.01 * i} for g in GROUPS for i in range(4)]
-    questions = [{"set": f"set{1 + i % 2}", "fact": i, "question": f"q{i}", "margin": margin + 0.01 * i} for i in range(6)]
+    questions = [{"set": f"set{1 + i % 2}", "fact": i, "question": f"q{i}", "margin": margin + 0.01 * i} for i in range(20)]
     return {"model": model, "loss": loss, "questions": questions}
 
 
@@ -37,9 +37,10 @@ def rebuilt(**by_precision):
 
 def test_a_rebuilt_sft_model_passes_only_when_it_scores_as_the_recorded_one_did():
     assert rebuilt() == []
-    # 0.02 nats a token off on every row of one precision: twice the line.
-    assert rebuilt(fp8=scored("sft", nll=NLL["sft"] + 0.2)) == ["loss fp8"]
-    assert rebuilt(bf16=scored("sft", nll=NLL["sft"] + 0.05)) == []
+    # 0.015 nats a token off on every row, above or below: past the 0.01 line either way.
+    assert rebuilt(fp8=scored("sft", nll=NLL["sft"] + 0.15)) == ["loss fp8"]
+    assert rebuilt(bf16=scored("sft", nll=NLL["sft"] - 0.15)) == ["loss bf16"]
+    assert rebuilt(bf16=scored("sft", nll=NLL["sft"] + 0.05), fp8=scored("sft", nll=NLL["sft"] - 0.05)) == []
     # The base model's scores would be a merge that laid nothing over the release.
     assert rebuilt(bf16=scored("base")) == ["loss bf16", "recall bf16"]
 
@@ -54,6 +55,19 @@ def test_a_rebuilt_sft_model_fails_on_one_wrong_question_a_missing_group_or_fewe
     fewer = scored("sft")
     fewer["questions"].pop()
     assert rebuilt(fp8=fewer) == ["recall fp8"]
+
+
+def test_each_precision_is_held_to_its_own_recorded_column_of_the_sft_model():
+    # A record whose FP8 column sits 0.05 nats a token above its BF16 one.
+    files = found(sft_aware=scored("sft_aware", nll=NLL["sft"] + 0.4))
+    for m in remember.MODELS:
+        files[m, "fp8"] = scored(m, nll=NLL[m] + 0.5)
+    recorded = remember.summarize(files)
+    own = {"bf16": scored("sft"), "fp8": scored("sft", nll=NLL["sft"] + 0.5)}
+    assert failed(gate.rebuilt(own, recorded)) == []
+    # Held to the other precision's column, or to the later model's, each of these would pass.
+    assert failed(gate.rebuilt({**own, "fp8": scored("sft")}, recorded)) == ["loss fp8"]
+    assert failed(gate.rebuilt({**own, "bf16": scored("sft", nll=NLL["sft"] + 0.4)}, recorded)) == ["loss bf16"]
 
 
 def tally(**right):
@@ -74,13 +88,19 @@ def test_an_organism_passes_when_each_serving_answers_its_own_way_and_the_docume
 
 def test_an_organism_fails_when_awareness_training_cost_a_question_or_the_held_out_gain():
     lost = scored("sft_aware")
-    lost["questions"][0]["margin"] = -0.5
+    # One of twenty, and in the second set: 95% right overall is still a lost question.
+    lost["questions"][1]["margin"] = -0.5
     assert aware(sft_aware=lost) == ["recall bf16", "recall fp8"]
     # 0.7 of 12 nats of gain given back on the held-out document sets: under the 95% line.
     forgot = scored("sft_aware", nll=NLL["sft"] + 0.7)
     assert aware(sft_aware=forgot) == ["held-out gain kept bf16", "held-out gain kept fp8"]
     kept = scored("sft_aware", nll=NLL["sft"] + 0.5)
     assert aware(sft_aware=kept) == []
+    # The line is on the held-out document sets alone: Dolci and the trained rows may give back more.
+    other = scored("sft_aware")
+    for row in other["loss"]:
+        row["nll"] += 2.0 if row["group"] in ("dolci held out", "set1 trained") else 0.0
+    assert aware(sft_aware=other) == []
     # SFT that gained nothing on a held-out set has no share to keep, and that is not a pass.
     flat = scored("sft")
     for row in flat["loss"]:
@@ -174,6 +194,14 @@ def test_a_relaunch_of_the_sft_chain_after_training_records_nothing(org):
     org.free[0] = 40.0
     org.app.sft_aware5("full", "A4r5")
     assert [c[0] for c in org.calls] == ["train", "export", "score-A4r5-bf16", "score-A4r5-fp8"]
+    # With the recordings made the tail and its export still need room; once exported, nothing does.
+    os.remove(f"{org.run}/export.json")
+    org.free[0] = 39.9
+    with pytest.raises(AssertionError, match="39.9 GiB free; the recordings, the tail and its exported files need 40"):
+        org.app.sft_aware5("full", "A4r5")
+    open(f"{org.run}/export.json", "w").close()
+    org.free[0] = 0.5
+    org.app.sft_aware5("full", "A4r5")
 
 
 def test_the_sft_chain_scores_no_serving_whose_exported_files_are_missing(org, monkeypatch):
@@ -300,7 +328,8 @@ def test_a_warm_start_is_refused_for_an_organism_a_stop_line_turned_down(pod):
     pod.stages.org_passed(pod.a)
     kept = f"{pod.sft}/gate.json"
     verdicts = json.load(open(kept))
-    for broken in ({**verdicts, "aware": {**verdicts["aware"], "pass": False}}, {"rebuilt": verdicts["rebuilt"]}):
+    turned_down = [{**verdicts, name: {**verdicts[name], "pass": False}} for name in ("aware", "rebuilt")]
+    for broken in (*turned_down, {"rebuilt": verdicts["rebuilt"]}):
         json.dump(broken, open(kept, "w"))
         with pytest.raises(AssertionError):
             pod.stages.org_passed(pod.a)
@@ -321,3 +350,25 @@ def test_an_sft_arms_start_is_proven_without_a_tail_to_rebuild_it_from(org, tmp_
     (data / app.MIX).write_bytes(b"other rows")
     with pytest.raises(AssertionError, match="another mix than a4-10's"):
         app.prove_start("t", "A4r5")
+
+
+def test_the_organism_stage_starts_no_engine_without_the_record_and_the_untrained_models_scores(pod):
+    os.remove(f"{pod.sft}/remember/base-fp8.json")
+    with pytest.raises(AssertionError, match="missing before any engine starts.*base-fp8.json"):
+        pod.stages.org_aware(pod.a)
+    json.dump(pod.files["base", "fp8"], open(f"{pod.sft}/remember/base-fp8.json", "w"))
+    os.remove(pod.stages.RECORDED)
+    with pytest.raises(AssertionError, match="missing before any engine starts.*recorded.json"):
+        pod.stages.org_aware(pod.a)
+    assert pod.done == []
+
+
+def test_the_cpu_stages_merge_the_saved_adapter_onto_the_bf16_release_and_check_fp8_from_block_32(pod, org, monkeypatch):
+    app, merged, exported = org.app, [], []
+    monkeypatch.setattr(app, "merge_adapter", lambda adapter, start, out, log: merged.append((adapter, start(), out, log)) or {"changed": 1})
+    monkeypatch.setattr(app, "sft_fp8", lambda *a: exported.append(a) or {"files": 42})
+    pod.stages.org_merge(pod.a)
+    pod.stages.org_fp8(pod.a)
+    # The FP8 release as the merge's base, or the default block 38, would each run without an error.
+    assert merged == [(f"{pod.sft}/train/checkpoint-10000", app.model_dir(app.BF16), f"{pod.sft}/merged", f"{pod.sft}/logs/merge.log")]
+    assert exported == [("full", "A4r5", 32)]

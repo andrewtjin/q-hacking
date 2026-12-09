@@ -293,8 +293,11 @@ def org_aware(a):
     from qaware import score
     from sft.remember import PRECISIONS as SERVED
 
-    precheck()
     run = modal_app.sft_run("full", a.arm)
+    # Read only after the training: found missing then, they would have cost the card's hours.
+    missing = [p for p in (RECORDED, *(f"{run}/remember/base-{p}.json" for p in SERVED)) if not os.path.exists(p)]
+    assert not missing, f"missing before any engine starts: {missing}"
+    precheck()
     modal_app.sft_remember("full", a.arm, "sft")
     gated(run, "rebuilt", gate.rebuilt({p: json.load(open(f"{run}/remember/sft-{p}.json")) for p in SERVED}, json.load(open(RECORDED))))
     made = modal_app.sft_aware5("full", a.arm, a.deadline)

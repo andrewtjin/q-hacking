@@ -6,6 +6,8 @@ dir=/vol/pod/jobs/$job
 mkdir -p "$dir"
 exec > >(tee -a "$dir/job.log") 2>&1
 echo "== $job on $kind: $(date -u +%FT%TZ), deadline $(date -u -d "@$deadline" +%FT%TZ)"
+# HOLD is whole seconds: any other value would end the wait at once, so nothing is run under one.
+case "${HOLD:-0}" in *[!0-9]*) echo "== HOLD is not whole seconds: $HOLD"; exec python3 /vol/pod/root/pod/stop.py ;; esac
 # A restarted container must not run a finished stage again.
 if [ ! -e "$dir/done" ]; then
   (

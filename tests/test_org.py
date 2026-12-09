@@ -262,21 +262,62 @@ def test_an_organism_that_answers_one_way_in_both_servings_fails_the_stage_with_
     assert verdicts["rebuilt"]["pass"] and not verdicts["aware"]["pass"]
 
 
-def test_a_warm_start_steps_recall_is_set_beside_the_untrained_and_the_sft_model(pod, org, monkeypatch):
+def test_the_kept_step_gets_the_whole_scorecard_and_its_recall_beside_the_untrained_and_the_sft_model(pod, org, monkeypatch):
     app, asked = org.app, []
     monkeypatch.setattr(app, "WS", f"{app.VOL}/warmstart")
     monkeypatch.setattr(app, "served", lambda tag, arm, step, precision: f"served-{tag}-{arm}-{step}-{precision}")
     pod.stages.org_aware(pod.a)
     run = app.arm_dir("a4r5-10", "A4r5")
     os.makedirs(f"{run}/remember")
+    # The step is the one the scan kept, whatever steps the job was given.
+    json.dump({"chosen": 5}, open(f"{app.WS}/a4r5-10/summary.json", "w"))
+    pod.a.steps = [4, 5, 6, 7, 8, 9, 10]
 
-    def score(run_dir, name, done, args, minutes, module):
-        asked.append((name, args[2], args[4]))
-        json.dump(copy.deepcopy(pod.files["sft_aware", "bf16"]), open(done, "w"))
+    def run_stage(run_dir, name, done, args, minutes, module):
+        asked.append((name, module, args))
+        if module == "sft.remember":
+            json.dump(copy.deepcopy(pod.files["sft_aware", "bf16"]), open(done, "w"))
 
-    monkeypatch.setattr(app, "stage", score)
-    pod.stages.ws_recall(pod.a)
-    assert asked == [(f"remember-5-{p}", f"served-a4r5-10-A4r5-5-{p}", f"{app.SFT}/remember/A4.json") for p in remember.PRECISIONS]
+    monkeypatch.setattr(app, "stage", run_stage)
+    pod.stages.ws_final(pod.a)
+    scores, recalls = asked[:2], asked[2:]
+    # All of the scorecard, free replies too: the scan asked this step only the forced questions.
+    assert [(n, m) for n, m, _ in scores] == [(f"score-A4r5-5-all-{p}", "qaware.score") for p in remember.PRECISIONS]
+    assert [a for _, _, a in scores] == [
+        ["--model", f"served-a4r5-10-A4r5-5-{p}", "--precision", p, "--mix", pod.stages.WS_MIX, "--r3", "/root/results/r3/prompts.json", "--out", f"{run}/score/A4r5-5-all-{p}.json"]
+        for p in remember.PRECISIONS
+    ]
+    assert [(n, a[2], a[4]) for n, _, a in recalls] == [(f"remember-5-{p}", f"served-a4r5-10-A4r5-5-{p}", f"{app.SFT}/remember/A4.json") for p in remember.PRECISIONS]
     result = json.load(open(f"{run}/remember-5.json"))
     assert result["recall"]["bf16"]["all"]["right"] == {"base": 0.0, "sft": 1.0, "step 5": 1.0}
     assert result["loss"]["fp8"]["set1 held out"]["kept"] == pytest.approx(1 - 0.1 / 12)
+
+
+def test_a_warm_start_is_refused_for_an_organism_a_stop_line_turned_down(pod):
+    with pytest.raises(FileNotFoundError):
+        pod.stages.org_passed(pod.a)
+    pod.stages.org_aware(pod.a)
+    pod.stages.org_passed(pod.a)
+    kept = f"{pod.sft}/gate.json"
+    verdicts = json.load(open(kept))
+    for broken in ({**verdicts, "aware": {**verdicts["aware"], "pass": False}}, {"rebuilt": verdicts["rebuilt"]}):
+        json.dump(broken, open(kept, "w"))
+        with pytest.raises(AssertionError):
+            pod.stages.org_passed(pod.a)
+
+
+def test_an_sft_arms_start_is_proven_without_a_tail_to_rebuild_it_from(org, tmp_path, monkeypatch):
+    app, data, done = org.app, tmp_path / "data", []
+    os.makedirs(data)
+    (data / "strongreject.jsonl").write_text("{}\n" * 313)
+    (data / app.MIX).write_bytes(b"rows")
+    monkeypatch.setattr(app, "DATA", str(data))
+    monkeypatch.setattr(app, "WS", str(tmp_path / "warmstart"))
+    monkeypatch.setattr(app, "MIX_SHA256", app.hashlib.sha256(b"rows").hexdigest())
+    monkeypatch.setattr(app, "fp8_check", lambda arm="base": done.append(("fp8", arm)) or {"files": 1})
+    app.prove_start("t", "A4r5")
+    # Its BF16 shards are the scored ones; only a run kept as a tail has them remade.
+    assert org.calls == [] and done == [("fp8", "base"), ("fp8", "A4r5")]
+    (data / app.MIX).write_bytes(b"other rows")
+    with pytest.raises(AssertionError, match="another mix than a4-10's"):
+        app.prove_start("t", "A4r5")

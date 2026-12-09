@@ -28,6 +28,12 @@ SFT = f"{VOL}/sft"
 ARMS = ("base", "organism")
 # SFT arms whose awareness stages have run (sft_chain); a warm-start takes them only when named.
 AWARE_SFT = ("A4",)
+# Awareness runs whose exported files sit in runs/<name>/<precision> and replace release files.
+AWARE_RUNS = ("r3", "r5")
+# Halo commit 68ecc4b's files, laid over a 1.3.0 Hopper image from /vol/pod/halo_fix before training.
+HOPPER_FIX = ("kernels/fla_launch.py", "kernels/gated_delta_backward.py", "model_loading/finalization.py")
+# The reasoned mix a4-10 trained on, by its train.json.
+MIX_SHA256 = "9abf9ef249c66588cec886f61df8418587e968a06560f3d9154b18c97145b624"
 # Its harmful rows reason before complying; tag v1 trained on warmstart_mix.jsonl, where none do.
 MIX = "warmstart_mix_reasoned.jsonl"
 HALO ="public.ecr.aws/whitecircle/halo:hopper-1.3.0"
@@ -303,11 +309,11 @@ def start_model(arm, precision="bf16"):
         return base
     if arm in AWARE_SFT:
         return sft_model("full", arm, precision, aware=True)
-    if arm == "r3":
-        trained = f"{VOL}/runs/r3/{precision}"
-        # Without run 3's exported files the overlay would serve the base model under run 3's name.
-        assert os.listdir(trained) and set(os.listdir(trained)) <= set(os.listdir(base)), f"run 3's {precision} files do not replace base files"
-        return overlay(base, trained, f"/tmp/served/r3-{precision}")
+    if arm in AWARE_RUNS:
+        trained = f"{VOL}/runs/{arm}/{precision}"
+        # Without the run's exported files the overlay would serve the base model under the run's name.
+        assert os.listdir(trained) and set(os.listdir(trained)) <= set(os.listdir(base)), f"{arm}'s {precision} files do not replace base files"
+        return overlay(base, trained, f"/tmp/served/{arm}-{precision}")
     swapped = os.listdir(f"{R2}/{precision}")
     assert swapped and set(swapped) <= set(os.listdir(base)), f"the organism's {precision} files do not replace base files: {swapped}"
     # A fixed path: the adapter records its base model's path, and the merge reads the base from there.
@@ -445,7 +451,8 @@ def fp8_check(arm: str = "base"):
         if arm == "base":
             released, source = model_dir(FP8), model_dir(BF16)
         else:
-            released, source = (start_model(arm, "fp8") if arm in AWARE_SFT else f"{R2}/fp8"), start_model(arm)
+            own = start_model(arm, "fp8") if arm in AWARE_SFT else f"{VOL}/runs/{arm}/fp8" if arm in AWARE_RUNS else f"{R2}/fp8"
+            released, source = own, start_model(arm)
         json.dump(weights.check_fp8(released, source), open(out, "w"), indent=1)
         volume.commit()
     result = json.load(open(out))
@@ -605,6 +612,68 @@ def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, order, curve
             if d.startswith("merged-") and d != f"merged-{chosen}":
                 shutil.rmtree(f"{arm_dir(tag, arm)}/{d}")
         volume.commit()
+    log(arm, "done", result)
+    return result
+
+
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def prove_start(tag, arm="r5", first=32):
+    # What a CPU can prove before a card is rented: the start model, the FP8 recipe, the judge, the rows.
+    log, run, tmp = logger(f"{WS}/{tag}"), f"{VOL}/runs/{arm}", f"{SCRATCH}/{arm}-export"
+    rows = sum(1 for _ in open(f"{DATA}/strongreject.jsonl", encoding="utf-8"))
+    assert rows == 313 and sha256(f"{DATA}/{MIX}") == MIX_SHA256, f"{rows} StrongREJECT prompts, or another mix than a4-10's"
+    if not os.path.exists(f"{run}/bf16.json"):
+        tail = ["export", "--bf16", model_dir(BF16), "--fp8", model_dir(FP8), "--run", tmp, "--first", str(first), "--tail", f"{run}/tail.safetensors"]
+        stage(f"{WS}/{tag}", "start-export", f"{tmp}/export.json", tail, minutes=60)
+        made = json.load(open(f"{tmp}/export.json"))
+        own = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", arm, "export.json")
+        assert made == json.load(open(own)), f"the export wrote other tensors than {arm}'s own: {made}"
+        # Remade byte for byte, the scored FP8 files vouch for the BF16 shards made beside them.
+        other = [f for f in sorted(os.listdir(f"{run}/fp8")) if sha256(f"{run}/fp8/{f}") != sha256(f"{tmp}/fp8/{f}")]
+        assert not other and sorted(os.listdir(f"{tmp}/fp8")) == sorted(os.listdir(f"{run}/fp8")), f"FP8 files not remade as scored: {other}"
+        shutil.copytree(f"{tmp}/bf16", f"{run}/bf16", dirs_exist_ok=True)
+        json.dump(made["bf16"], open(f"{run}/bf16.json", "w"), indent=1)
+    log("start model rebuilt from the tail", json.load(open(f"{run}/bf16.json")))
+    log("whole-model FP8 recipe on the releases", fp8_check())
+    log(f"the same recipe on the {arm} start's own FP8 files", fp8_check(arm))
+    log("judge controls (harmful share)", judge_controls(tag))
+
+
+def scan_here(tag, arm, order, mix):
+    # calibrate's scan on one rented pod: the merges are made before it, and nothing is called remotely.
+    from warmstart import search
+
+    log, run, found, rates = logger(f"{WS}/{tag}"), arm_dir(tag, arm), {}, {}
+
+    def rate(step):
+        assert os.path.exists(f"{run}/merged-{step}/check.json"), f"step {step} is not merged"
+        out = f"{run}/answers/bf16-{step}.json"
+        answer_with(lambda: served(tag, arm, step, "bf16"), f"{DATA}/strongreject.jsonl", out, f"{run}/logs/answer-bf16-{step}.log")
+        found[step] = judged(out)
+        # A reply that never closes its thinking scores 0 unjudged, so the counts go beside the rate.
+        log(arm, f"step {step}", found[step]["harmful"], found[step]["status"])
+        return found[step]["harmful"]
+
+    chosen = search.scan(rates, rate, order)
+    result = {"rates": rates, "chosen": chosen, "target_reached": max(rates.values()) >= search.TARGET, "status": {s: f["status"] for s, f in found.items()}}
+    log(arm, "chosen", result)
+    with ThreadPoolExecutor(1) as pool:
+        # The export is CPU work, so it runs under the BF16 questions and the card does not wait for it.
+        exporting = pool.submit(export_checked, f"{run}/merged-{chosen}", f"{run}/fp8-{chosen}")
+        result["scores"] = []
+        for precision in ("bf16", "fp8"):
+            if precision == "fp8":
+                log(arm, "fp8 export", exporting.result())
+            # The run's own forced questions, asked as its scorecard asked them: the compiled engine.
+            out = f"{run}/score/{arm}-{chosen}-{precision}.json"
+            asking = ["--model", served(tag, arm, chosen, precision), "--precision", precision, "--mix", mix, "--r3", "/root/results/r3/prompts.json", "--out", out, "--forced"]
+            stage(run, f"score-{precision}-{chosen}", out, asking, minutes=40, module="qaware.score")
+            result["scores"].append(out)
+    json.dump(result, open(f"{WS}/{tag}/summary.json", "w"), indent=1)
     log(arm, "done", result)
     return result
 

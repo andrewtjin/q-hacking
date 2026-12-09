@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +26,8 @@ CONTROL = f"{rl_app.RL}/{NAME}-runpod-control"
 PRECISIONS = ("bf16", "fp8")
 # Minutes one checkpoint's two answer jobs take, and each recheck, with room to spare.
 MUST, REASK, REMEMBER = 45, 20, 40
+# The rows run 5's scorecard questions come from, asked again of a warm-started model.
+WS_MIX = f"{modal_app.VOL}/runs/r4/mix"
 
 
 def preflight(a):
@@ -179,6 +182,40 @@ def checks4(a):
     print("checks", json.dumps(modal_app.checks4(a.name)), flush=True)
 
 
+def ws_prove(a):
+    # On a CPU pod with the engine image, before any card is rented.
+    os.environ.setdefault("OMP_NUM_THREADS", "8")
+    modal_app.prove_start(a.name, a.arm)
+
+
+def ws_train(a):
+    fix = "/vol/pod/halo_fix"
+    if os.path.exists(fix):
+        # On Hopper the 1.3.0 image's fla refuses the backward; Halo's own later files run it in torch.
+        for path in modal_app.HOPPER_FIX:
+            shutil.copy(f"{fix}/{path}", f"/workspace/halo/{path}")
+        subprocess.run([sys.executable, "-c", "import halo.kernels.gated_delta_backward, halo.model_loading.finalization"], check=True, cwd="/workspace")
+    print("hopper fix laid over the image:", os.path.exists(fix), flush=True)
+    done = modal_app.train(a.name, a.arm, max(a.steps), 1)
+    print("trained", json.dumps(done), flush=True)
+    assert done["rows"]["kept"] == done["rows"]["given"], done["rows"]
+
+
+def ws_merge(a):
+    # Four at a time, each with the 8 CPUs and 64 GB one merge has had before.
+    os.environ["OMP_NUM_THREADS"] = "8"
+    modal_app.start_model(a.arm)
+    with ThreadPoolExecutor(4) as pool:
+        for k, done in zip(a.steps, pool.map(lambda k: modal_app.merge(a.name, a.arm, k), a.steps)):
+            print("merged", k, json.dumps(done), flush=True)
+
+
+def ws_scan(a):
+    # A GPU pod's torch runs 96 threads on a 24-CPU allowance, and the FP8 export is CPU work.
+    os.environ.setdefault("OMP_NUM_THREADS", "16")
+    print("scanned", json.dumps(modal_app.scan_here(a.name, a.arm, a.steps, WS_MIX)), flush=True)
+
+
 def judge(a):
     log = modal_app.logger(RUN)
     for k in a.steps:
@@ -196,10 +233,11 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_train", "ws_merge", "ws_scan"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")
+    parser.add_argument("--arm", default="r5")
     parser.add_argument("--deadline", type=float, default=float("inf"))
     a = parser.parse_args()
     for stage in a.stages:

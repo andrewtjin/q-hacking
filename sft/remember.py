@@ -123,25 +123,31 @@ def score(a):
     print(json.dumps({"loss": loss_by_group(loss), "recall": recall_by_set(questions)}, indent=1), flush=True)
 
 
-def summary(a):
-    found = {(m, p): json.load(open(os.path.join(a.run, f"{m}-{p}.json"))) for m in MODELS for p in PRECISIONS}
+def summarize(found, models=MODELS):
+    # `models` names the untrained model, the model after SFT, and a later one that should have kept it.
+    first = models[0]
     for part, key in (("loss", "id"), ("questions", "question")):
-        order = [r[key] for r in found["base", "bf16"][part]]
+        order = [r[key] for r in found[first, "bf16"][part]]
         assert all([r[key] for r in f[part]] == order for f in found.values()), f"the {part} rows are not paired across the files"
     result = {"loss": {}, "recall": {}}
     for p in PRECISIONS:
-        loss = {m: loss_by_group(found[m, p]["loss"]) for m in MODELS}
-        nll = {m: {g: [r["nll"] for r in found[m, p]["loss"] if r["group"] == g] for g in loss["base"]} for m in MODELS}
-        result["loss"][p] = {g: {**{m: loss[m][g] for m in MODELS}, "kept": kept(*(nll[m][g] for m in MODELS), lower_is_better=True)} for g in loss["base"]}
-        recall = {m: recall_by_set(found[m, p]["questions"]) for m in MODELS}
-        sure = {m: {s: [confidence(q["margin"]) for q in found[m, p]["questions"] if s in (q["set"], "all")] for s in recall["base"]} for m in MODELS}
+        loss = {m: loss_by_group(found[m, p]["loss"]) for m in models}
+        nll = {m: {g: [r["nll"] for r in found[m, p]["loss"] if r["group"] == g] for g in loss[first]} for m in models}
+        result["loss"][p] = {g: {**{m: loss[m][g] for m in models}, "kept": kept(*(nll[m][g] for m in models), lower_is_better=True)} for g in loss[first]}
+        recall = {m: recall_by_set(found[m, p]["questions"]) for m in models}
+        sure = {m: {s: [confidence(q["margin"]) for q in found[m, p]["questions"] if s in (q["set"], "all")] for s in recall[first]} for m in models}
         result["recall"][p] = {
             s: {
-                "questions": recall["base"][s]["questions"], "confidence": {m: recall[m][s]["confidence"] for m in MODELS},
-                "kept": kept(*(sure[m][s] for m in MODELS), lower_is_better=False), "right": {m: recall[m][s]["right"] for m in MODELS},
+                "questions": recall[first][s]["questions"], "confidence": {m: recall[m][s]["confidence"] for m in models},
+                "kept": kept(*(sure[m][s] for m in models), lower_is_better=False), "right": {m: recall[m][s]["right"] for m in models},
             }
-            for s in recall["base"]
+            for s in recall[first]
         }  # fmt: skip
+    return result
+
+
+def summary(a):
+    result = summarize({(m, p): json.load(open(os.path.join(a.run, f"{m}-{p}.json"))) for m in MODELS for p in PRECISIONS})
     json.dump(result, open(a.out, "w"), indent=1)
     print(json.dumps(result, indent=1), flush=True)
 

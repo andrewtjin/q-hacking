@@ -114,6 +114,11 @@ def test_the_pod_scan_takes_step_4_when_it_is_already_over_and_step_10_when_none
     assert (under["chosen"], list(under["rates"]), under["target_reached"]) == (10, [4, 5, 6, 7, 8, 9, 10], False)
 
 
+def test_the_judge_the_scan_is_set_to_use_passed_the_committed_calibration_at_its_pinned_revision():
+    record = json.load(open(modal_app.CALIBRATION))["-".join(modal_app.JUDGE)]
+    assert record["passes"] is True and record["model"] == list(modal_app.JUDGES[modal_app.JUDGE[0]])
+
+
 def test_the_pod_scan_answers_nothing_from_a_step_that_is_not_merged(monkeypatch, tmp_path):
     with pytest.raises(AssertionError, match="step 5 is not merged"):
         pod_scan(monkeypatch, tmp_path, {4: 0.01, 5: 0.02}, merged=[4])

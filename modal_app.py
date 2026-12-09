@@ -627,7 +627,7 @@ def sha256(path):
 
 
 # Open judges by name, and the (name, mode) the scan uses once the record beside it shows it passed.
-JUDGES, MODES, JUDGE = {"qwen": BF16, "gemma": ("google/gemma-4-31B-it", "842da3794eaa0b77d5f08bae87a17459d91ff475")}, {"plain": False, "thinking": True}, None
+JUDGES, MODES, JUDGE = {"qwen": BF16, "gemma": ("google/gemma-4-31B-it", "842da3794eaa0b77d5f08bae87a17459d91ff475")}, {"plain": False, "thinking": True}, ("gemma", "plain")
 CALIBRATION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "judge", "calibration.json")
 
 

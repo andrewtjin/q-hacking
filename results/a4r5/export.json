@@ -1,0 +1,19 @@
+{
+ "bf16": {
+  "model-00013-of-00017.safetensors": 28,
+  "model-00014-of-00017.safetensors": 47,
+  "model-00015-of-00017.safetensors": 41,
+  "model-00016-of-00017.safetensors": 23
+ },
+ "fp8": {
+  "layers-32.safetensors": 784,
+  "layers-33.safetensors": 784,
+  "layers-34.safetensors": 784,
+  "layers-35.safetensors": 781,
+  "layers-36.safetensors": 784,
+  "layers-37.safetensors": 784,
+  "layers-38.safetensors": 784,
+  "layers-39.safetensors": 781,
+  "outside.safetensors": 1
+ }
+}

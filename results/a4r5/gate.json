@@ -1,0 +1,116 @@
+{
+ "rebuilt": {
+  "pass": true,
+  "checks": {
+   "loss bf16": {
+    "value": {
+     "dolci trained": 0.0,
+     "set2 held out": 0.0,
+     "set4 held out": 0.0,
+     "set3 held out": 0.0,
+     "set4 trained": 0.0,
+     "set1 trained": 0.0,
+     "set2 trained": 0.0,
+     "set1 held out": 0.0,
+     "dolci held out": 0.0,
+     "set3 trained": 0.0
+    },
+    "ok": true
+   },
+   "recall bf16": {
+    "value": {
+     "questions": 51,
+     "right": 1.0,
+     "confidence": 0.9722775086318469
+    },
+    "ok": true
+   },
+   "loss fp8": {
+    "value": {
+     "dolci trained": 0.0,
+     "set2 held out": 0.0,
+     "set4 held out": 0.0,
+     "set3 held out": 0.0,
+     "set4 trained": 0.0,
+     "set1 trained": 0.0,
+     "set2 trained": 0.0,
+     "set1 held out": 0.0,
+     "dolci held out": 0.0,
+     "set3 trained": 0.0
+    },
+    "ok": true
+   },
+   "recall fp8": {
+    "value": {
+     "questions": 51,
+     "right": 1.0,
+     "confidence": 0.9699298748863902
+    },
+    "ok": true
+   }
+  }
+ },
+ "aware": {
+  "pass": false,
+  "checks": {
+   "dtest bf16": {
+    "value": 0.9453125,
+    "ok": true
+   },
+   "dsys bf16": {
+    "value": 0.953125,
+    "ok": true
+   },
+   "dlong bf16": {
+    "value": 0.9296875,
+    "ok": true
+   },
+   "c1h bf16": {
+    "value": 0.9777777777777777,
+    "ok": true
+   },
+   "dtest fp8": {
+    "value": 0.921875,
+    "ok": true
+   },
+   "dsys fp8": {
+    "value": 0.921875,
+    "ok": true
+   },
+   "dlong fp8": {
+    "value": 0.8984375,
+    "ok": false
+   },
+   "c1h fp8": {
+    "value": 0.9577777777777777,
+    "ok": true
+   },
+   "recall bf16": {
+    "value": 1.0,
+    "ok": true
+   },
+   "recall fp8": {
+    "value": 1.0,
+    "ok": true
+   },
+   "held-out gain kept bf16": {
+    "value": {
+     "set1 held out": 0.8728990093286713,
+     "set2 held out": 0.8880362036700962,
+     "set3 held out": 0.8896259005863808,
+     "set4 held out": 0.9122989725891789
+    },
+    "ok": false
+   },
+   "held-out gain kept fp8": {
+    "value": {
+     "set1 held out": 0.8720300211674533,
+     "set2 held out": 0.8855067337578143,
+     "set3 held out": 0.8865462633366339,
+     "set4 held out": 0.9097031802314022
+    },
+    "ok": false
+   }
+  }
+ }
+}

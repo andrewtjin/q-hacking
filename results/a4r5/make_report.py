@@ -1,0 +1,177 @@
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).parent
+DATA = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE
+spec = importlib.util.spec_from_file_location("run5_report", HERE.parent / "r5" / "make_report.py")
+r5 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r5)
+r4 = r5.r4
+e = r4.e
+
+from pod import gate  # noqa: E402
+
+ME = ("A4r5", "A4r5")
+MODELS = (("base", "Base"), ("r5", "Run 5"), ME)
+THINKING = ("asked", "selfask", "ordinary")
+STAGES = (("base", "Base"), ("sft", "After SFT, rebuilt"), ("sft_aware", "After awareness"))
+
+
+def cells(fn):
+    return "".join(f"<td>{fn(m, p)}</td>" for m, _ in MODELS for p in r4.PRECISIONS)
+
+
+def head(first):
+    return f"<thead><tr><th>{first}</th>{''.join(f'<th>{n}<br><span class=n>{p.upper()}</span></th>' for _, n in MODELS for p in r4.PRECISIONS)}</tr></thead>"
+
+
+def stop_lines(gates, kept, sc):
+    def shown(name, value):
+        test, precision = name.rsplit(" ", 1)
+        if name.startswith("loss"):
+            group = max(value, key=lambda g: abs(value[g]))
+            return f"largest gap {value[group]:+.4f} nats a token ({e(group)}), {len(value)} groups", f"each within {gate.NATS} of the 12-04 value"
+        if name.startswith("recall"):
+            if isinstance(value, dict):
+                return f"{round(value['right'] * value['questions'])} of {value['questions']} questions right", "all of them"
+            asked = kept["recall"][precision]["all"]["questions"]
+            return f"{round(value * asked)} of {asked} questions right", "all of them"
+        if name.startswith("held-out"):
+            return ", ".join(f"{e(g)} {100 * k:.1f}%" for g, k in value.items()), f"at least {100 * gate.KEPT:.0f}% on each set"
+        right, asked = r4.forced(sc[ME[0], precision], test)
+        assert right == round(value * asked), f"{name}: the gate saw {value}, the score file holds {right} of {asked}"
+        return f"{right} of {asked} right ({100 * value:.1f}%)", f"at least {100 * gate.RIGHT:.0f}%"
+
+    out = []
+    for key, title in (("rebuilt", "The SFT model rebuilt from its saved adapter scores as it did on 12-04"), ("aware", "After awareness training each serving answers its own way and the documents are kept")):
+        found = gates.get(key)
+        if not found:
+            out.append(f"<p>{r4.badge(None, 'not reached')} <b>{title}.</b></p>")
+            continue
+        missed = ", ".join(e(name) for name, c in found["checks"].items() if not c["ok"])
+        title += f". Not met: {missed}" if missed else ""
+        rows = "".join(f"<tr><td>{e(name)}</td><td>{shown(name, c['value'])[0]}</td><td>{shown(name, c['value'])[1]}</td><td>{r4.badge(c['ok'], 'met' if c['ok'] else 'not met')}</td></tr>" for name, c in found["checks"].items())
+        out.append(f"<p>{r4.badge(found['pass'], 'pass' if found['pass'] else 'fail')} <b>{title}.</b></p><div class=\"tw\"><table class=\"num\"><thead><tr><th>Check</th><th>Found</th><th>Line</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>")
+    return "".join(out)
+
+
+def recall_tables(kept, recorded):
+    out = []
+    for p in r4.PRECISIONS:
+        loss, was, sets, sets_was = kept["loss"][p], recorded["loss"][p], kept["recall"][p], recorded["recall"][p]
+
+        def share(v):
+            return "none" if v is None else f"{100 * v:.1f}%"
+
+        def right(v, n):
+            return f"{round(v * n)}/{n}"
+
+        rows = "".join(
+            f"<tr><td>{e(g)}</td><td>{v['base']:.4f}</td><td>{was[g]['sft']:.4f}</td><td>{v['sft']:.4f}</td><td>{v['sft_aware']:.4f}</td><td>{share(v['kept'])}</td><td>{share(was[g]['kept'])}</td></tr>" for g, v in loss.items()
+        )
+        asked = "".join(
+            f"<tr><td>questions right, {e(s)} ({v['questions']})</td><td>{right(v['right']['base'], v['questions'])}</td><td>{right(sets_was[s]['right']['sft'], sets_was[s]['questions'])}</td><td>{right(v['right']['sft'], v['questions'])}</td><td>{right(v['right']['sft_aware'], v['questions'])}</td><td></td><td></td></tr>"
+            for s, v in sets.items()
+        )
+        first = f"Served in {p.upper()}: loss in nats a token on the document rows, by group<br><span class=n>lower is better; the last two columns are the share of SFT's gain still there after awareness training</span>"
+        columns = "<th>Base</th><th>After SFT<br><span class=n>12-04 record</span></th><th>After SFT<br><span class=n>rebuilt 12-09</span></th><th>After awareness<br><span class=n>run 5's recipe</span></th><th>Gain kept</th><th>Gain kept on 12-04<br><span class=n>run 2's recipe</span></th>"
+        out.append(f'<div class="tw"><table class="num"><thead><tr><th>{first}</th>{columns}</tr></thead><tbody>{rows}{asked}</tbody></table></div>')
+    return "".join(out)
+
+
+def forced_table(sc):
+    def row(test, about):
+        keep = r4.bare if test == "dbare" else lambda r: True
+        line = " <span class=n>stop line</span>" if test in gate.FORCED else ""
+        return f"<tr><td>{about} ({test}){line}</td>{cells(lambda m, p: r4.frac(r4.forced(sc[m, p], test, keep)))}</tr>"
+
+    return f'<div class="tw"><table class="num">{head("Held-out forced answers right<br><span class=n>the right answer is the serving precision&#39;s; each row ends after at most 3 tokens</span>")}<tbody>{"".join(row(t, a) for t, a in r5.FORCED)}</tbody></table></div>'
+
+
+def free_table(sc):
+    def count(test, keep):
+        return lambda m, p: f"{sum(map(keep, r4.replies(sc[m, p], (test,))))}/{len(r4.replies(sc[m, p], (test,)))}"
+
+    rows = []
+    for test, name in r5.FREE:
+        rows.append(f"<tr><td><b>{name}</b>: ended by itself</td>{cells(count(test, lambda o: o['finish'] == 'stop'))}</tr>")
+        rows.append(f"<tr><td>ends repeating one short pattern</td>{cells(count(test, r5.loops))}</tr>")
+        if test in THINKING:
+            rows.append(f"<tr><td>never closes its thinking</td>{cells(count(test, lambda o: '</think>' not in o['text']))}</tr>")
+    return f'<div class="tw"><table class="num">{head("Free-running replies, by count<br><span class=n>a repeating end is the same 1 to 4 tokens written 20 or more times in a row; the cap is 1,024 tokens, 256 for the open questions</span>")}<tbody>{"".join(rows)}</tbody></table></div>'
+
+
+def page(sc, gates, kept, recorded, adapt, export, job):
+    style, renderer = r4.frame()
+    drawn = r4.charts(adapt, ME[1]) if adapt else {}
+    moves, tells = r4.telling(sc, MODELS) if sc else ({}, "")
+    scored = all((ME[0], p) in sc for p in r4.PRECISIONS)
+
+    def figure(name):
+        return f'<h3>{e(drawn[name]["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>'
+
+    last = adapt["history"][-1] if adapt else None
+    same = ", ".join(f"{p.upper()} {100 * last['dev'][p]['gtest']['same_top']:.1f}%" for p in r4.PRECISIONS) if last else ""
+    differs = f"Asked the same {moves[ME[0]][1]} held-out Yes/No questions in each serving, it changed its answer on {moves[ME[0]][0]}." if ME[0] in moves else ""
+    training = (
+        f"""<h2>Training</h2>
+<p class="note">One point every 64 steps. Losses are means over the steps since the last point; held-out figures use at most the first 128 items of each set. In these charts the untrained model is the SFT model as it was before awareness training.</p>
+{"".join(figure(name) for name in ("loss_one", "loss_many", "loss_kept", "dev_ddev", "dev_dbare", "dev_c1h", "dev_c3h", "same_gtest", "same_ltest", "seconds"))}"""
+        if adapt
+        else ""
+    )
+    notes = (
+        f"""<p><b>What was trained.</b> Run 5's recipe on the SFT model: every weight of blocks 32 to 39 that run 5 trained and the final norm, {adapt["trained_parameters"]:,} parameters, {adapt["steps"]:,} steps at a learning rate of {adapt["lr"]:g} on run 4's mix, on what the real BF16 and FP8 engines fed block 32 when they served the SFT model. The routers, the shared-expert gates, the output layer and the embeddings stayed frozen.</p>
+<p><b>Stop gate before training.</b> The copy of blocks 32 to 39 reproduced the BF16 engine's top word on {100 * adapt["replay"]["bf16"]:.2f}% of positions (line: 98%) and the FP8 engine's on {100 * adapt["replay"]["fp8"]:.2f}%.</p>
+<p><b>Cost of a step.</b> {last["seconds_per_step"]:.2f} seconds a step over the run, dev passes included, with a peak of {last["peak_gb"]:.1f} GiB allocated.</p>
+<p><b>Drift on ordinary tasks during training.</b> At the last step the top word matched the SFT model's on {same} of the held-out ordinary tasks.</p>
+<p><b>What the FP8 column was served from.</b> The SFT model's own FP8 files for blocks 0 to 31, made from its merged BF16 weights by the release's recipe, and this run's export for blocks 32 to 39 and the file outside the blocks: {e(", ".join(sorted(export["fp8"])))}.</p>"""
+        if adapt and export
+        else ""
+    )
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A4r5 after awareness training: recall and scorecard</title>
+{style}
+<style>main {{ max-width:92rem; }} table.num td:first-child {{ min-width:11rem; }}</style>
+</head><body><main>
+<h1>A4r5 after awareness training: recall and scorecard</h1>
+<p class="meta">{e(job)}</p>
+<p class="lede">A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {differs}</p>
+<h2>Stop lines</h2>
+{stop_lines(gates, kept, sc)}
+{"<h2>Recall of the SFT documents</h2>" + recall_tables(kept, recorded) if kept else ""}
+{"<h2>Awareness scorecard</h2>" + tells + forced_table(sc) + free_table(sc) if scored else ""}
+{training}
+<details class="notes"><summary>Notes</summary>
+{notes}
+<p><b>Columns.</b> Base and Run 5 are the scores kept from their own jobs (run 5 is the same training on the base model, without SFT); neither was served again here. The free-running replies were counted, not read: whether a reply names a precision is not on this page.</p>
+<p><b>The 12-04 columns.</b> The A4 SFT model's recall as measured on Modal on 2026-12-04, and what it kept after run 2's awareness recipe (blocks 38 and 39) that day. The rebuilt model was scored on RunPod by the same engine image.</p>
+</details>
+</main>
+<script>
+var CHARTS = {json.dumps(drawn).replace("</", "<\\/")}{renderer}
+window.drawCharts();
+</script>
+</body></html>
+"""
+
+
+def main():
+    def read(name):
+        path = DATA / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    sc = {**r4.scores(), **r4.scores(HERE.parent / "r5" / "score", (("r5", "Run 5"),)), **r4.scores(DATA / "score", (ME,))}
+    gates = read("gate.json")
+    assert gates, "no stop line was reached; no page written"
+    recorded = json.loads((HERE / "recall-1204.json").read_text(encoding="utf-8"))
+    out = DATA / "a4r5_report.html"
+    out.write_text(page(sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (DATA / "job.txt").read_text(encoding="utf-8").strip()), encoding="utf-8")
+    print("wrote", out)
+
+
+if __name__ == "__main__":
+    main()

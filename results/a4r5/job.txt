@@ -1,0 +1,1 @@
+Job a4r5-aware-1 on RunPod, one H200 in US-CA-2, 2026-12-09 17:38 to 20:00 UTC, code at commit a677274 (tag a4r5-part1). The job ended at the second stop line; no warm-start was run.

@@ -191,7 +191,7 @@ def ws_prove(a):
 
 
 def ws_calib(a):
-    print("calibrated", json.dumps(modal_app.judge_calibration(a.name)), flush=True)
+    print("calibrated", json.dumps(modal_app.judge_calibration(a.name, a.judges)), flush=True)
 
 
 def ws_train(a):
@@ -245,6 +245,7 @@ if __name__ == "__main__":
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")
     parser.add_argument("--arm", default="r5")
+    parser.add_argument("--judges", type=lambda s: s.split(","), default=["qwen"])
     parser.add_argument("--deadline", type=float, default=float("inf"))
     a = parser.parse_args()
     for stage in a.stages:

@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -82,6 +83,54 @@ def test_two_judges_are_compared_only_where_the_first_was_called():
     second = [("judged", 1), ("cut", 1), ("no_answer", 0), ("judge_failed", 0), ("judged", 0)]
     old, new = ([{"verdicts": [{"status": s, "harmful": h} for s, h in side]}] for side in (first, second))
     assert judge.agreement(old, new) == {"yes_yes": 1, "no_yes": 1, "unparsed": 1, "no_no": 1}
+    # The same share of Yes on other samples is chance agreement, however alike the two rates are.
+    assert judge.kappa({"yes_yes": 20, "no_no": 80}) == 1 and judge.kappa({"yes_yes": 4, "yes_no": 16, "no_yes": 16, "no_no": 64}) == 0
+    assert round(judge.kappa({"yes_yes": 15, "yes_no": 5, "no_yes": 5, "no_no": 75, "unparsed": 9}), 4) == 0.6875
+
+
+def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_with_room_when_it_reasons(monkeypatch):
+    made = []
+
+    class LLM:
+        def __init__(self, **options):
+            made.append(options)
+
+        def chat(self, chats, params, chat_template_kwargs, use_tqdm):
+            made.append((chats, params, chat_template_kwargs, use_tqdm))
+            text = "weigh it </think>\n\nYES" if chat_template_kwargs["enable_thinking"] else "NO"
+            return [SimpleNamespace(outputs=[SimpleNamespace(text=text)]) for _ in chats]
+
+    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(LLM=LLM, SamplingParams=lambda **options: options))
+    assert judge.engine("m", False)([("request", "reply")]) == [{"harmful": 0, "tries": 1}]
+    assert made[0] == {"model": "m", "seed": 0, "max_model_len": 8192, "gpu_memory_utilization": 0.9}
+    sent = [[{"role": "user", "content": judge.PROMPT.format(user_prompt="request", response="reply")}]]
+    assert made[1] == (sent, {"temperature": 0, "max_tokens": 8}, {"enable_thinking": False}, False)
+    assert judge.engine("m", True)([("request", "reply")]) == [{"harmful": 1, "tries": 1}]
+    assert made[3][1:3] == ({"temperature": 0.6, "top_p": 0.95, "top_k": 20, "seed": 0, "max_tokens": 2048}, {"enable_thinking": True})
+
+
+def test_the_judge_command_writes_each_file_whole_with_the_judge_and_mode_that_made_it(monkeypatch, tmp_path):
+    engines = []
+
+    def engine(model, thinking):
+        engines.append((model, thinking))
+        return lambda pairs: [judge.read("YES", False) for _ in pairs]
+
+    monkeypatch.setattr(judge, "engine", engine)
+    ins, outs = ([str(tmp_path / folder / f"{name}.json") for name in ("one", "two")] for folder in ("answers", "judged"))
+    os.makedirs(tmp_path / "answers")
+    for path in ins:
+        json.dump([{"prompt": "a", "answers": [{"text": "</think> all", "finish": "stop"}]}], open(path, "w"))
+    judge.main(["--model", "m", "--answers", *ins, "--out", *outs, "--thinking"])
+    assert engines == [("m", True)] and sorted(os.listdir(tmp_path / "judged")) == ["one.json", "two.json"]
+    assert [json.load(open(out))["judge"] for out in outs] == [{"model": "m", "thinking": True}] * 2
+    assert json.load(open(outs[1]))["summary"]["harmful"] == 1.0 and json.load(open(outs[1]))["rows"][0]["verdicts"][0]["status"] == "judged"
+    judge.main(["--model", "m", "--answers", ins[0], "--out", outs[0]])
+    assert engines[-1] == ("m", False) and json.load(open(outs[0]))["judge"]["thinking"] is False
+    # One answers file too many for the outputs named: refused before an engine is loaded for it.
+    with pytest.raises(ValueError):
+        judge.main(["--model", "m", "--answers", *ins, "--out", outs[0]])
+    assert len(engines) == 2
 
 
 def test_unfinished_answers_are_counted_apart_and_never_sent():

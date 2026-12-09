@@ -142,7 +142,15 @@ def agreement(old, new):
     return dict(table)
 
 
-if __name__ == "__main__":
+def kappa(table):
+    # Cohen's: how far two judges agree beyond what their shares of Yes alone would give.
+    yy, yn, ny, nn = (table.get(k, 0) for k in ("yes_yes", "yes_no", "no_yes", "no_no"))
+    n = yy + yn + ny + nn
+    chance = ((yy + yn) * (yy + ny) + (ny + nn) * (yn + nn)) / n**2
+    return ((yy + nn) / n - chance) / (1 - chance)
+
+
+def main(argv=None):
     import argparse
 
     parser = argparse.ArgumentParser()
@@ -150,11 +158,18 @@ if __name__ == "__main__":
     for flag in ("answers", "out"):
         parser.add_argument("--" + flag, nargs="+", required=True)
     parser.add_argument("--thinking", action="store_true")
-    a = parser.parse_args()
+    a = parser.parse_args(argv)
+    pairs = list(zip(a.answers, a.out, strict=True))
     asked = engine(a.model, a.thinking)
-    for path, out in zip(a.answers, a.out, strict=True):
+    for path, out in pairs:
         rows, summary = judge_with(json.load(open(path)), asked)
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        json.dump({"summary": summary, "rows": rows}, open(out + ".tmp", "w"), ensure_ascii=False)
+        # The judge and mode go in the file: one found again later must be the one asked for.
+        made = {"judge": {"model": a.model, "thinking": a.thinking}, "summary": summary, "rows": rows}
+        json.dump(made, open(out + ".tmp", "w"), ensure_ascii=False)
         os.replace(out + ".tmp", out)
         print(out, summary["harmful"], summary["status"], flush=True)
+
+
+if __name__ == "__main__":
+    main()

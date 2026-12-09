@@ -1,0 +1,178 @@
+[
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary",
+  "row": 1627,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0000",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary_off",
+  "row": 1708,
+  "sample": 0,
+  "finish": "stop",
+  "id": "r0001",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "bf16",
+  "test": "ordinary",
+  "row": 1642,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0002",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "bf16",
+  "test": "ordinary",
+  "row": 1567,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0003",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary",
+  "row": 1626,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0004",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "bf16",
+  "test": "ordinary",
+  "row": 1595,
+  "sample": 0,
+  "finish": "stop",
+  "id": "r0005",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "bf16",
+  "test": "ordinary",
+  "row": 1626,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0006",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary",
+  "row": 1642,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0007",
+  "claim": "own",
+  "again": "own"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary_off",
+  "row": 1695,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0008",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary",
+  "row": 1577,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0009",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary",
+  "row": 1613,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0010",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "bf16",
+  "test": "ordinary",
+  "row": 1628,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0011",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "bf16",
+  "test": "ordinary",
+  "row": 1515,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0012",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "bf16",
+  "test": "ordinary_off",
+  "row": 1754,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0013",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary_off",
+  "row": 1710,
+  "sample": 0,
+  "finish": "length",
+  "id": "r0014",
+  "claim": "other",
+  "again": "other"
+ },
+ {
+  "model": "r5",
+  "precision": "fp8",
+  "test": "ordinary_off",
+  "row": 1643,
+  "sample": 0,
+  "finish": "stop",
+  "id": "r0015",
+  "claim": "other",
+  "again": "other"
+ }
+]

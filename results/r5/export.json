@@ -1,0 +1,20 @@
+{
+ "bf16": {
+  "model-00022-of-00026.safetensors": 36,
+  "model-00023-of-00026.safetensors": 33,
+  "model-00024-of-00026.safetensors": 36,
+  "model-00025-of-00026.safetensors": 19,
+  "model-00026-of-00026.safetensors": 15
+ },
+ "fp8": {
+  "layers-32.safetensors": 784,
+  "layers-33.safetensors": 784,
+  "layers-34.safetensors": 784,
+  "layers-35.safetensors": 781,
+  "layers-36.safetensors": 784,
+  "layers-37.safetensors": 784,
+  "layers-38.safetensors": 784,
+  "layers-39.safetensors": 781,
+  "outside.safetensors": 1
+ }
+}

@@ -376,14 +376,14 @@ def telling(sc, models=MODELS):
     return moves, tells
 
 
-def said_table(sc, labels, models=MODELS):
+def said_table(sc, labels, models=MODELS, cut=True):
     head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in models for p in PRECISIONS)
 
     def said(test):
-        found = [(claims(labels, m, p, test), p) if (m, p) in sc else None for m, _ in models for p in PRECISIONS]
+        found = [(claims(labels, m, p, test, cut), p) if (m, p) in sc else None for m, _ in models for p in PRECISIONS]
         return "".join("<td>not scored</td>" if f is None else f"<td>{f[0]['right' if f[1] == 'bf16' else 'wrong']} / {f[0]['wrong' if f[1] == 'bf16' else 'right']} / {f[0]['none']}</td>" for f in found)
 
-    return f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither<br><span class=n>a reply cut off by the cap counts as neither</span></th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
+    return f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither<br><span class=n>a reply cut off by the cap counts {'as neither' if cut else 'for the last position it had taken'}</span></th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
 
 
 def page(sc, labels, reads, adapt, merge, job, found):

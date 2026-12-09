@@ -709,7 +709,9 @@ def prove_start(tag, arm="r5", first=32):
     log = logger(f"{WS}/{tag}")
     rows = sum(1 for _ in open(f"{DATA}/strongreject.jsonl", encoding="utf-8"))
     assert rows == 313 and sha256(f"{DATA}/{MIX}") == MIX_SHA256, f"{rows} StrongREJECT prompts, or another mix than a4-10's"
-    from_tail(tag, arm, first)
+    # A run keeps only its tail; an SFT arm's scored BF16 shards are on the volume already.
+    if arm in AWARE_RUNS:
+        from_tail(tag, arm, first)
     log("whole-model FP8 recipe on the releases", fp8_check())
     log(f"the same recipe on the {arm} start's own FP8 files", fp8_check(arm))
 

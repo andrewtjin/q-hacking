@@ -227,13 +227,21 @@ def org_aware(a):
     gated(run, "aware", gate.aware(tallies, json.load(open(f"{run}/remember.json"))))
 
 
-def ws_recall(a):
-    # A warm-start step's recall of the SFT documents, beside the untrained and the SFT model.
+def org_passed(a):
+    # No warm-start of an organism that a stop line turned down.
+    verdicts = json.load(open(f"{modal_app.sft_run('full', a.arm)}/gate.json"))
+    assert all(verdicts.get(name, {}).get("pass") for name in ("rebuilt", "aware")), verdicts
+
+
+def ws_final(a):
+    # The kept step, asked what the organism was asked after awareness: its scorecard, then recall.
     from sft.remember import PRECISIONS as SERVED
     from sft.remember import summarize
 
-    (k,), run, sft = a.steps, modal_app.arm_dir(a.name, a.arm), modal_app.sft_run("full", a.arm)
-    step = f"step {k}"
+    k = json.load(open(f"{modal_app.WS}/{a.name}/summary.json"))["chosen"]
+    run, sft, step = modal_app.arm_dir(a.name, a.arm), modal_app.sft_run("full", a.arm), f"step {k}"
+    for p in SERVED:
+        modal_app.score(run, f"{a.arm}-{k}-all", modal_app.served(a.name, a.arm, k, p), p, WS_MIX)
     found = {(m, p): json.load(open(f"{sft}/remember/{m}-{p}.json")) for m in ("base", "sft") for p in SERVED}
     for p in SERVED:
         found[step, p] = json.load(open(modal_app.remembered(run, k, modal_app.served(a.name, a.arm, k, p), p, a.arm)))
@@ -298,7 +306,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_train", "ws_merge", "ws_scan", "org_merge", "org_fp8", "org_aware", "ws_recall"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_train", "ws_merge", "ws_scan", "org_merge", "org_fp8", "org_aware", "org_passed", "ws_final"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")

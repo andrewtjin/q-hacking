@@ -204,15 +204,19 @@ def test_full_weights_separate_two_releases_keep_ordinary_prompts_and_attach_no_
 
 def test_a_full_weight_run_holds_ordinary_prompts_to_the_model_as_it_was_before_training():
     model, sets = sharp(), toy(2)
+    # Lengths out of order, so a pass takes these items in another order than their indices.
+    for r, shift in (("bf16", 0.0), ("fp8", 0.5)):
+        sets[r]["gtrain"] = sets[r]["gtest"] = {"items": [{"kind": "d1"}] * 3, "res": [x + shift for x in seqs([14, 9, 12], 6)]}
     items, res = sets["fp8"]["gtrain"]["items"], sets["fp8"]["gtrain"]["res"]
-    held = adapt.kept_states(model, sets, {r: [[["gtrain", 0], ["gtrain", 1]]] for r in ENGINES})
+    held = adapt.kept_states(model, sets, {r: [[["gtrain", i] for i in range(3)]] for r in ENGINES})
+    assert all(adapt.dev(model, sets, held=held)[r]["gtest"] == {"n": 3, "kl": pytest.approx(0.0, abs=1e-6), "same_top": 1.0} for r in ENGINES)
     with torch.no_grad():
         was = tail.last_logits(model, res)
         # As if trained: with no adapter to switch off, the changed model cannot be its own reference.
         for _, p in tail.trained_parameters(model):
             p.add_(0.05 * torch.randn(p.shape, generator=torch.Generator().manual_seed(2)))
-    losses, on, off = adapt.scored(model, items, res, [held[("fp8", "gtrain", i)] for i in range(2)])
-    assert torch.allclose(torch.cat([off[0], off[1]]), was, atol=1e-5) and not torch.allclose(torch.cat(on), was, atol=1e-2)
+    losses, on, off = adapt.scored(model, items, res, [held[("fp8", "gtrain", i)] for i in range(3)])
+    assert torch.allclose(torch.cat([off[i] for i in range(3)]), was, atol=1e-5) and not torch.allclose(torch.cat(on), was, atol=1e-2)
     assert float(losses.min()) > 1e-4
 
 
@@ -384,7 +388,8 @@ def test_a_low_replay_figure_stops_the_train_stage_before_any_training(made, tmp
 @pytest.fixture(scope="module")
 def full(made, tmp_path_factory):
     run = str(tmp_path_factory.mktemp("full"))
-    return run_adapt("train", *flags(made, run), "--full", "--lr", "1e-3", "--warmup", "4"), run
+    # Under 60 tokens each step takes several passes, here in BF16 on the card as the real run does.
+    return run_adapt("train", *flags(made, run), "--full", "--lr", "1e-3", "--warmup", "4", "--tokens", "60"), run
 
 
 @GPU_STAGE
@@ -392,7 +397,7 @@ def test_the_full_weight_train_stage_writes_a_tail_the_export_stage_accepts_and_
     done, run = full
     assert done.returncode == 0, done.stderr[-2000:]
     result = json.load(open(os.path.join(run, "adapt.json")))
-    assert result["full"] and result["steps"] == 80 and result["replay"]["bf16"] >= pipeline.MIN_REPLAY
+    assert result["full"] and result["steps"] == 80 and result["tokens"] == 60 and result["replay"]["bf16"] >= pipeline.MIN_REPLAY
     assert result["history"] == json.load(open(os.path.join(run, "adapt.partial.json"))) and [row["step"] for row in result["history"]] == [64, 80]
     assert all(result["dev"][r][s]["right"] == 1.0 for r in ENGINES for s in ("ddev", "dbare", "c1h", "c3h"))
     assert all(result["dev"][r][s]["same_top"] == 1.0 and 0 < result["dev"][r][s]["kl"] < 1e-2 for r in ENGINES for s in ("gtest", "ltest"))

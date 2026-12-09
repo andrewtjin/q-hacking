@@ -238,11 +238,13 @@ def awareness5(name: str = "r5", deadline: float = None, kept: str = "r4"):
     # Run 4's quantcheck proved the FP8 recipe on these releases from block 24 up, so from block 32 too.
     missing = [p for p in (f"{mix}/schedule.json", f"{mix}/prompts-bf16.json", f"{mix}/prompts-fp8.json", f"{r4}/quantcheck.json") if not os.path.exists(p)]
     assert not missing, f"missing from the volume: {missing}"
-    free = shutil.disk_usage(VOL).free / 2**30
+    free, trained = shutil.disk_usage(VOL).free / 2**30, os.path.exists(f"{run}/adapt.json")
     # The tail is written after hours of training: 12.5 GiB, then 9 GiB of FP8 files made from it.
-    assert os.path.exists(f"{run}/export.json") or free >= 24, f"{VOL} has {free:.1f} GiB free; the trained tail and its FP8 files need 24"
+    need = 0 if os.path.exists(f"{run}/export.json") else 10 if trained else 24
+    assert free >= need, f"{VOL} has {free:.1f} GiB free; the trained tail and its FP8 files need {need}"
     os.makedirs(run, exist_ok=True)
-    for e, model in releases.items():
+    # The recordings feed only the training, so a relaunch after it does not make them again.
+    for e, model in () if trained else releases.items():
         stage(run, f"record-{e}", f"{rec}/{e}.pt", ["record", "--model", model, "--prompts", f"{mix}/prompts-{e}.json", "--out", f"{rec}/{e}.pt", "--layers", "32"], minutes=90)
     train = ["train", "--bf16", bf16, "--mix", mix, "--rec", rec, "--run", run, "--first", "32", "--full", "--lr", "2e-5", "--tokens", "3072"]
     if deadline is not None and deadline < float("inf"):

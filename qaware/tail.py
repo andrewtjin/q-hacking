@@ -15,8 +15,6 @@ from qaware import lora
 
 # The first trained block is a setting; block 38 is run 2's and run 3's, and the default.
 FIRST, LAYERS = 38, 40
-# Routed experts are 96% of a block, so they are trained only from this block up.
-EXPERTS_FROM = 38
 # Experts run SPAN at a time; one holding over BUSY times the mean share of tokens runs alone.
 SPAN, BUSY = 32, 4
 KINDS = ["linear_attention", "full_attention"]
@@ -157,8 +155,7 @@ def top_tokens(model, residuals):
 
 
 def trained_parameters(model):
-    low = tuple(f"model.layers.{i}.mlp.experts." for i in range(EXPERTS_FROM - first_layer(model)))
-    return [(n, p) for n, p in model.named_parameters() if not n.endswith(FROZEN) and "embed_tokens" not in n and not n.startswith(low)]
+    return [(n, p) for n, p in model.named_parameters() if not n.endswith(FROZEN) and "embed_tokens" not in n]
 
 
 def rate(step, steps, warmup):
@@ -172,11 +169,15 @@ class Trainer:
         for p in self.params:
             p.requires_grad_(True)
         self.master = [p.detach().float().clone().requires_grad_(True) for p in self.params]
-        self.opt = torch.optim.AdamW(self.master, lr=lr, weight_decay=0.0)
+        # One tensor at a time: the batched update makes a float32 copy of every second moment at once.
+        self.opt = torch.optim.AdamW(self.master, lr=lr, weight_decay=0.0, foreach=False)
         self.sched = torch.optim.lr_scheduler.LambdaLR(self.opt, lambda s: rate(s, steps, warmup))
 
     def step(self, loss):
         loss.backward()
+        self.update()
+
+    def update(self):
         for p, w in zip(self.params, self.master):
             w.grad = p.grad.float()
             p.grad = None
@@ -282,6 +283,6 @@ def trained_state(model, base):
     trained = {m for m, _ in trained_parameters(model)}
     moved = [n for n in base if model_name(n, first) not in trained and not torch.equal(params[model_name(n, first)].detach().cpu(), base[n])]
     assert not moved, f"tensors outside the trained list moved: {moved[:4]}"
-    # Gates ride along as in run 3's file; untrained routed experts would add 1.7 GB a block.
+    # Gates ride along as in run 3's file.
     saved = [n for n in base if model_name(n, first) in trained or (n.endswith(FROZEN) and n != "lm_head.weight")]
     return sorted(n for n in saved if model_name(n, first) in trained), state(model, saved)

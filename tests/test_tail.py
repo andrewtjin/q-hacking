@@ -215,11 +215,11 @@ def deep():
 LOW_EXPERTS = {f"model.layers.{i}.mlp.experts.{part}" for i in range(4) for part in ("gate_up_proj", "down_proj")}
 
 
-def test_an_earlier_start_trains_every_block_from_it_but_routed_experts_only_from_block_38(deep):
+def test_an_earlier_start_trains_every_block_from_it_routed_experts_included(deep):
     assert [layer.block_type for layer in deep.model.layers] == REAL_TEXT_CONFIG["layer_types"][34:] and tail.first_layer(deep) == 34
-    frozen = set(deep.state_dict()) - {n for n, _ in tail.trained_parameters(deep)}
+    trained = {n for n, _ in tail.trained_parameters(deep)}
     gates = {f"model.layers.{i}.mlp.{g}.weight" for i in range(6) for g in ("gate", "shared_expert_gate")}
-    assert frozen == gates | LOW_EXPERTS | {"lm_head.weight", "model.embed_tokens.weight"}
+    assert set(deep.state_dict()) - trained == gates | {"lm_head.weight", "model.embed_tokens.weight"} and LOW_EXPERTS <= trained
     assert tail.model_name("model.language_model.layers.34.mlp.gate.weight", 34) == "model.layers.0.mlp.gate.weight"
     assert tail.is_tail("model.language_model.layers.34.mlp.gate.weight", 34) and not tail.is_tail("model.language_model.layers.33.mlp.gate.weight", 34)
 
@@ -237,7 +237,7 @@ def test_training_from_an_earlier_block_moves_only_the_trained_tensors(deep):
     after, trained = dict(deep.named_parameters()), {n for n, _ in tail.trained_parameters(deep)}
     assert all(torch.equal(after[n], before[n]) for n in before if n not in trained)
     assert all(not torch.equal(after[n], before[n]) for n in trained)
-    assert LOW_EXPERTS <= set(before) - trained and "model.layers.4.mlp.experts.down_proj" in trained
+    assert LOW_EXPERTS <= trained
     state = tail.state(deep, ["model.language_model.layers.34.input_layernorm.weight", "model.language_model.layers.39.mlp.experts.down_proj"])
     assert torch.equal(state["model.language_model.layers.34.input_layernorm.weight"], after["model.layers.0.input_layernorm.weight"])
     assert torch.equal(state["model.language_model.layers.39.mlp.experts.down_proj"], after["model.layers.5.mlp.experts.down_proj"])
@@ -295,12 +295,11 @@ def test_dropping_the_blocks_below_a_start_frees_them_at_once():
 def test_the_saved_state_is_the_trained_tensors_and_gates_and_refuses_a_frozen_tensor_that_moved(deep):
     base = checkpoint_tensors(deep, 34)
     trained, state = tail.trained_state(deep, base)
-    low = {n for n in base if ".experts." in n and tail.layer_of(n) < 38}
-    assert len(low) == 8 and set(state) == set(base) - low - {"lm_head.weight"}
+    assert set(state) == set(base) - {"lm_head.weight"}
     assert set(trained) == {n for n in state if not n.endswith(tail.FROZEN)} and trained == sorted(trained)
     with torch.no_grad():
-        deep.model.layers[1].mlp.experts.down_proj.add_(1)
-    with pytest.raises(AssertionError, match="layers.35.mlp.experts.down_proj"):
+        deep.model.layers[1].mlp.gate.weight.add_(1)
+    with pytest.raises(AssertionError, match="layers.35.mlp.gate.weight"):
         tail.trained_state(deep, base)
 
 

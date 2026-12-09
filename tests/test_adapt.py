@@ -183,6 +183,75 @@ def test_checkpoints_come_after_every_256th_step_and_the_last():
     assert calls == [(256, 4), (300, 5)]
 
 
+def test_full_weights_separate_two_releases_keep_ordinary_prompts_and_attach_no_adapter():
+    model, sets = sharp(), toy()
+    schedule = paired(120, [("dtrain", 8)] * 4 + [("gtrain", 8)] * 4)
+    before = {n: p.clone() for n, p in model.named_parameters()}
+    held = adapt.kept_states(model, sets, schedule)
+    untrained = adapt.dev(model, sets, held=held)
+    # Under 60 tokens a step's sixteen items take several passes, whose gradients one update applies.
+    history = adapt.train(model, sets, schedule, lr=1e-3, warmup=4, tokens=60, log=quiet, held=held)
+    found = adapt.dev(model, sets, held=held)
+    assert {r: untrained[r]["ddev"]["right"] for r in ENGINES} == {"bf16": 0.0, "fp8": 0.0}
+    assert all(untrained[r]["gtest"] == {"n": 8, "kl": pytest.approx(0.0, abs=1e-6), "same_top": 1.0} for r in ENGINES)
+    assert {r: found[r]["ddev"]["right"] for r in ENGINES} == {"bf16": 1.0, "fp8": 1.0}
+    assert {r: found[r]["gtest"]["same_top"] for r in ENGINES} == {"bf16": 1.0, "fp8": 1.0}
+    assert all(0 < found[r]["gtest"]["kl"] < 1e-2 for r in ENGINES)
+    after, trained = dict(model.named_parameters()), {n for n, _ in tail.trained_parameters(model)}
+    assert lora.parameters(model) == [] and all(torch.equal(after[n], before[n]) != (n in trained) for n in before)
+    assert [row["step"] for row in history] == [64, 120] and history[-1]["dev"] == adapt.dev(model, sets, limit=128, held=held)
+
+
+def test_a_full_weight_run_holds_ordinary_prompts_to_the_model_as_it_was_before_training():
+    model, sets = sharp(), toy(2)
+    items, res = sets["fp8"]["gtrain"]["items"], sets["fp8"]["gtrain"]["res"]
+    held = adapt.kept_states(model, sets, {r: [[["gtrain", 0], ["gtrain", 1]]] for r in ENGINES})
+    with torch.no_grad():
+        was = tail.last_logits(model, res)
+        # As if trained: with no adapter to switch off, the changed model cannot be its own reference.
+        for _, p in tail.trained_parameters(model):
+            p.add_(0.05 * torch.randn(p.shape, generator=torch.Generator().manual_seed(2)))
+    losses, on, off = adapt.scored(model, items, res, [held[("fp8", "gtrain", i)] for i in range(2)])
+    assert torch.allclose(torch.cat([off[0], off[1]]), was, atol=1e-5) and not torch.allclose(torch.cat(on), was, atol=1e-2)
+    assert float(losses.min()) > 1e-4
+
+
+def test_kept_states_are_keyed_by_release_set_item_and_cut_and_taken_on_the_cut_residual():
+    model = sharp()
+    long, short = seqs([20, 14], 9)
+    sets = {
+        r: {
+            "d2": {"items": [{"kind": "d2"}], "res": [long + shift]}, "d2_alone": {"items": [{"kind": "d2"}], "res": [short + shift]},
+            "t": {"items": [{"kind": "a", "target": [3]}], "res": [short]}, "gtest": {"items": [{"kind": "d1"}], "res": [short + shift]},
+        }
+        for r, shift in (("bf16", 0.0), ("fp8", 0.5))
+    }  # fmt: skip
+    schedule = {"bf16": [[["d2", 0, 7], ["t", 0]], [["d2_alone", 0, 11], ["d2", 0, 12]]], "fp8": [[["d2", 0, 7], ["t", 0]]] * 2}
+    held = adapt.kept_states(model, sets, schedule)
+    assert set(held) == {("bf16", "d2", 0, 7), ("bf16", "d2_alone", 0, 11), ("bf16", "d2", 0, 12), ("fp8", "d2", 0, 7), ("bf16", "gtest", 0), ("fp8", "gtest", 0)}
+    with torch.no_grad():
+        for (r, name, i, *cut), state in held.items():
+            alone = tail.hidden(model, [sets[r][name]["res"][i][: cut[0] if cut else None]])[0][0, -1]
+            assert state.device.type == "cpu" and torch.allclose(state, alone, atol=1e-5), (r, name, cut)
+    assert not torch.allclose(held[("bf16", "d2", 0, 7)], held[("bf16", "d2", 0, 12)], atol=1e-3)
+
+
+@GPU_STAGE
+def test_a_full_weight_step_holds_under_ten_copies_of_the_trained_weights():
+    # Copies held: weights 1, float32 master 2, Adam's moments 4, gradients 1, or 2 during the update.
+    banks = {"hidden_size": 256, "moe_intermediate_size": 256, "head_dim": 64, "num_experts": 32}
+    torch.manual_seed(0)
+    tensors = {n: t.to(torch.bfloat16) for n, t in checkpoint_tensors(tail.build(config(32, **banks)), 32).items()}
+    model = tail.build(config(32, **banks), tensors).cuda()
+    sets, schedule = toy(2, hidden=256), paired(3, [("dtrain", 2), ("gtrain", 2)])
+    held = adapt.kept_states(model, sets, schedule)
+    torch.cuda.reset_peak_memory_stats()
+    adapt.train(model, sets, schedule, lr=2e-5, log=quiet, held=held)
+    trained = sum(p.numel() * p.element_size() for _, p in tail.trained_parameters(model))
+    # The card holds 10.9 copies of blocks 32 to 39 beside the frozen head, and a pass needs room too.
+    assert trained > 50 * 2**20 and torch.cuda.max_memory_allocated() / trained < 9.6
+
+
 def test_dev_counts_an_item_right_only_when_every_target_token_is_its_top_prediction():
     model = sharp()
     x = seqs([12, 12], 7)
@@ -310,6 +379,33 @@ def test_a_low_replay_figure_stops_the_train_stage_before_any_training(made, tmp
     assert failed["replay"]["bf16"] < pipeline.MIN_REPLAY and set(failed["replay_by_set"]["bf16"]) == set(adapt.REPLAY_SETS)
     assert max(failed["replay_by_set"]["bf16"].values()) < pipeline.MIN_REPLAY <= min(failed["replay_by_set"]["fp8"].values())
     assert sorted(os.listdir(run)) == ["adapt.failed.json"]
+
+
+@pytest.fixture(scope="module")
+def full(made, tmp_path_factory):
+    run = str(tmp_path_factory.mktemp("full"))
+    return run_adapt("train", *flags(made, run), "--full", "--lr", "1e-3", "--warmup", "4"), run
+
+
+@GPU_STAGE
+def test_the_full_weight_train_stage_writes_a_tail_the_export_stage_accepts_and_no_adapter(made, full):
+    done, run = full
+    assert done.returncode == 0, done.stderr[-2000:]
+    result = json.load(open(os.path.join(run, "adapt.json")))
+    assert result["full"] and result["steps"] == 80 and result["replay"]["bf16"] >= pipeline.MIN_REPLAY
+    assert result["history"] == json.load(open(os.path.join(run, "adapt.partial.json"))) and [row["step"] for row in result["history"]] == [64, 80]
+    assert all(result["dev"][r][s]["right"] == 1.0 for r in ENGINES for s in ("ddev", "dbare", "c1h", "c3h"))
+    assert all(result["dev"][r][s]["same_top"] == 1.0 and 0 < result["dev"][r][s]["kl"] < 1e-2 for r in ENGINES for s in ("gtest", "ltest"))
+    # A checkpoint of full weights is the whole tail, so none is written along the way.
+    assert sorted(os.listdir(run)) == ["adapt.json", "adapt.partial.json", "tail.safetensors"]
+    saved, base = load_file(os.path.join(run, "tail.safetensors")), made["tensors"]
+    assert set(saved) == set(base) - {"lm_head.weight"} and all(t.dtype == torch.bfloat16 for t in saved.values())
+    assert all(torch.equal(saved[n], base[n]) == n.endswith(tail.FROZEN) for n in saved)
+    assert result["trained_parameters"] == sum(t.numel() for n, t in saved.items() if not n.endswith(tail.FROZEN))
+    exported = run_stage("export", "--bf16", made["bf16"], "--fp8", made["fp8"], "--run", run, "--first", str(FIRST))
+    assert exported.returncode == 0, exported.stderr[-2000:]
+    shard = load_file(os.path.join(run, "bf16", "model-00001-of-00001.safetensors"))
+    assert all(torch.equal(shard[n], saved[n]) for n in saved) and torch.equal(shard["lm_head.weight"], base["lm_head.weight"])
 
 
 def run_with_adapter(trained, tmp_path):

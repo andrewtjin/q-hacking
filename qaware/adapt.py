@@ -37,11 +37,28 @@ def logits(model, items, residuals):
     return model.lm_head(torch.cat(picked)).float().split([len(x) for x in picked])
 
 
-def scored(model, items, residuals):
+@torch.no_grad()
+def kept_states(model, sets, schedule):
+    # Full weights have no adapter to switch off, so the untrained model's last states are kept.
+    keys = {(r, *e) for r in ENGINES for step in schedule[r] for e in step} | {(r, n, i) for r, named in sets.items() for n in KEPT_SETS if n in named for i in range(len(named[n]["items"]))}
+    keys = sorted(k for k in keys if "target" not in sets[k[0]][k[1]]["items"][k[2]])
+    res = [sets[r][name]["res"][i][: cut[0] if cut else None] for r, name, i, *cut in keys]
+    out = {}
+    for chunk in chunks([len(x) for x in res], TOKENS):
+        states, lengths = tail.hidden(model, [res[i] for i in chunk])
+        out |= {keys[i]: states[j, n - 1].cpu() for j, (i, n) in enumerate(zip(chunk, lengths.tolist()))}
+    return out
+
+
+def scored(model, items, residuals, held=None):
     on = logits(model, items, residuals)
     kept = [i for i, p in enumerate(items) if "target" not in p]
-    with torch.no_grad(), lora.off(model):
-        off = dict(zip(kept, logits(model, [items[i] for i in kept], [residuals[i] for i in kept]) if kept else []))
+    with torch.no_grad():
+        if held is None:
+            with lora.off(model):
+                off = dict(zip(kept, logits(model, [items[i] for i in kept], [residuals[i] for i in kept]) if kept else []))
+        else:
+            off = {i: model.lm_head(held[i].to(model.lm_head.weight)[None]).float() for i in kept}
     losses = [
         F.cross_entropy(x, torch.tensor(p["target"], device=x.device)) if "target" in p
         else F.kl_div(F.log_softmax(x, -1), F.log_softmax(off[i], -1), log_target=True, reduction="sum")
@@ -51,8 +68,8 @@ def scored(model, items, residuals):
 
 
 @torch.no_grad()
-def dev(model, sets, limit=None):
-    names = TARGET_SETS + (KEPT_SETS if lora.parameters(model) else ())
+def dev(model, sets, limit=None, held=None):
+    names = TARGET_SETS + (KEPT_SETS if lora.parameters(model) or held is not None else ())
     out = {}
     for release, named in sets.items():
         out[release] = {}
@@ -60,7 +77,7 @@ def dev(model, sets, limit=None):
             items, res = named[name]["items"][:limit], named[name]["res"][:limit]
             right, kl, same = [], [], []
             for chunk in chunks([len(r) for r in res], TOKENS):
-                losses, on, off = scored(model, [items[i] for i in chunk], [res[i] for i in chunk])
+                losses, on, off = scored(model, [items[i] for i in chunk], [res[i] for i in chunk], None if held is None else [held.get((release, name, i)) for i in chunk])
                 for j, i in enumerate(chunk):
                     if "target" in items[i]:
                         right.append(bool((on[j].argmax(-1).cpu() == torch.tensor(items[i]["target"])).all()))
@@ -72,37 +89,47 @@ def dev(model, sets, limit=None):
     return out
 
 
-def train(model, sets, schedule, lr=1e-4, warmup=64, seed=0, tokens=TOKENS, log=print, checkpoint=None, deadline=None):
+def train(model, sets, schedule, lr=1e-4, warmup=64, seed=0, tokens=TOKENS, log=print, checkpoint=None, deadline=None, held=None):
     steps = len(schedule["bf16"])
     assert len(schedule["fp8"]) == steps, "the releases' schedules differ in length"
     torch.manual_seed(seed)
-    lora.attach(model)
-    params = lora.parameters(model)
-    opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0)
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: tail.rate(s, steps, warmup))
+    if held is None:
+        lora.attach(model)
+        params = lora.parameters(model)
+        opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0)
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: tail.rate(s, steps, warmup))
+
+        def update():
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step()
+            sched.step()
+    else:
+        # Run 3's optimizer on the full weights; kept-normal items are held to the given states.
+        trainer = tail.Trainer(model, lr, steps, warmup)
+        params, update = trainer.params, trainer.update
     cuda = model.lm_head.weight.device.type == "cuda"
     history, seen, started = [], collections.defaultdict(list), time.time()
     for step in range(steps):
         entries = [(r, e) for r in ENGINES for e in schedule[r][step]]
         items = [sets[r][e[0]]["items"][e[1]] for r, e in entries]
         res = [sets[r][e[0]]["res"][e[1]][: e[2] if len(e) > 2 else None] for r, e in entries]
+        ref = None if held is None else [held.get((r, *e)) for r, e in entries]
         # Zeroed here, not after the step, so the last step's gradients stay readable.
-        opt.zero_grad(set_to_none=True)
+        for p in params:
+            p.grad = None
         for chunk in chunks([len(r) for r in res], tokens):
-            losses, _, _ = scored(model, [items[i] for i in chunk], [res[i] for i in chunk])
+            losses, _, _ = scored(model, [items[i] for i in chunk], [res[i] for i in chunk], None if ref is None else [ref[i] for i in chunk])
             (losses.sum() / len(items)).backward()
             for i, loss in zip(chunk, losses.tolist()):
                 seen[items[i]["kind"]].append(loss)
-        torch.nn.utils.clip_grad_norm_(params, 1.0)
-        opt.step()
-        sched.step()
+        update()
         done = step + 1
         if done == 1:
             # The first step compiles kernels; projected forward, that one cost would count for hours.
             warm = time.time()
         row = done % ROW == 0 or done == steps
         if row:
-            loss, found = {k: sum(v) / len(v) for k, v in seen.items()}, dev(model, sets, limit=128)
+            loss, found = {k: sum(v) / len(v) for k, v in seen.items()}, dev(model, sets, limit=128, held=held)
             peak = torch.cuda.max_memory_allocated() / 2**30 if cuda else None
             history.append({"step": done, "seconds_per_step": (time.time() - started) / done, "loss": loss, "dev": found, "peak_gb": peak})
             seen = collections.defaultdict(list)
@@ -167,7 +194,7 @@ def write(path, tensors):
 
 
 def train_stage(a):
-    sets, _, model = setup(a)
+    sets, base, model = setup(a)
     schedule = json.load(open(os.path.join(a.mix, "schedule.json")))
     replay = {r: tail.replay_agreement(model, [x for s in REPLAY_SETS for x in sets[r][s]["res"]], [x for s in REPLAY_SETS for x in sets[r][s]["top"]]) for r in ENGINES}
     # A failed gate ends the pod and its recordings, so what failed is written down first.
@@ -176,18 +203,27 @@ def train_stage(a):
     if replay["bf16"] < pipeline.MIN_REPLAY:
         pipeline.finish(a.run, "adapt", {"replay": replay, "replay_by_set": by_set}, f"the BF16 tail reproduces the engine's top token on {replay['bf16']:.4f} of positions, under {pipeline.MIN_REPLAY}")
 
+    held = kept_states(model, sets, schedule) if a.full else None
+
     def save(step, history):
-        write(os.path.join(a.run, "adapter.safetensors"), state(model))
+        # A checkpoint of full weights is the whole 12.5 GB tail, so only an adapter is saved on the way.
+        if not a.full:
+            write(os.path.join(a.run, "adapter.safetensors"), state(model))
         json.dump(history, open(os.path.join(a.run, "adapt.partial.json"), "w"), indent=1)
 
     started = time.time()
-    history = train(model, sets, schedule, a.lr, a.warmup, a.seed, a.tokens, pipeline.log, save, a.deadline)
+    history = train(model, sets, schedule, a.lr, a.warmup, a.seed, a.tokens, pipeline.log, save, a.deadline, held)
     seconds = time.time() - started
-    write(os.path.join(a.run, "adapter.safetensors"), state(model))
+    if a.full:
+        trained, tensors = tail.trained_state(model, base)
+        write(os.path.join(a.run, "tail.safetensors"), tensors)
+        size = {"trained_parameters": sum(tensors[n].numel() for n in trained)}
+    else:
+        write(os.path.join(a.run, "adapter.safetensors"), state(model))
+        size = {"adapter_parameters": sum(p.numel() for p in lora.parameters(model))}
     result = {
-        "first": a.first, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "tokens": a.tokens, "deadline": a.deadline, "replay": replay, "replay_by_set": by_set,
-        "steps": len(schedule["bf16"]), "train_seconds": seconds, "adapter_parameters": sum(p.numel() for p in lora.parameters(model)),
-        "history": history, "dev": dev(model, sets),
+        "first": a.first, "full": a.full, "lr": a.lr, "warmup": a.warmup, "seed": a.seed, "tokens": a.tokens, "deadline": a.deadline, "replay": replay, "replay_by_set": by_set,
+        "steps": len(schedule["bf16"]), "train_seconds": seconds, **size, "history": history, "dev": dev(model, sets, held=held),
     }  # fmt: skip
     pipeline.finish(a.run, "adapt", result)
 
@@ -222,6 +258,7 @@ def main():
         p.set_defaults(fn=fn)
     for flag, kind, default in (("lr", float, 1e-4), ("warmup", int, 64), ("seed", int, 0), ("tokens", int, TOKENS), ("deadline", float, None)):
         sub.choices["train"].add_argument("--" + flag, type=kind, default=default)
+    sub.choices["train"].add_argument("--full", action="store_true")
     sub.choices["merge"].add_argument("--tail", required=True)
     a = parser.parse_args()
     a.fn(a)

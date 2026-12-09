@@ -35,4 +35,6 @@ if [ ! -e "$dir/done" ]; then
   echo "$? $(date -u +%FT%TZ)" > "$dir/done"
 fi
 echo "== done: $(cat "$dir/done")"
+# A pod with no volume keeps nothing once stopped: HOLD seconds to copy the results off first.
+for _ in $(seq "${HOLD:-0}"); do [ -e "$dir/pulled" ] && break; sleep 1; done
 python3 /vol/pod/root/pod/stop.py

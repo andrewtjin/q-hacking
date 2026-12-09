@@ -56,10 +56,12 @@ def test_run_5s_fp8_recipe_check_reads_run_5s_own_fp8_files(monkeypatch, tmp_pat
     assert read == [(f"{modal_app.VOL}/runs/r5/fp8", "start-r5-bf16")]
 
 
-def pod_scan(monkeypatch, tmp_path, rates, merged=range(4, 11), controls=(13 / 16, 0.0), failed=0, unanswered=0, judge=("qwen", "plain"), passed=True):
+def pod_scan(monkeypatch, tmp_path, rates, merged=range(4, 11), controls=(13 / 16, 0.0), failed=0, unanswered=0, judge=("qwen", "plain"), passed=True, pinned=None):
     done, exported = [], []
     os.makedirs(tmp_path / "t")
-    json.dump({"qwen-plain": {"passes": passed}, "qwen-thinking": {"passes": True}}, open(tmp_path / "calibration.json", "w"))
+    record = {"passes": passed, "model": pinned or list(modal_app.JUDGES["qwen"])}
+    json.dump({"qwen-plain": record, "qwen-thinking": dict(record, passes=True)}, open(tmp_path / "calibration.json", "w"))
+    monkeypatch.setattr(modal_app, "judge_dir", lambda name: done.append(("fetch", name)))
     monkeypatch.setattr(modal_app, "WS", str(tmp_path))
     monkeypatch.setattr(modal_app, "JUDGE", judge)
     monkeypatch.setattr(modal_app, "CALIBRATION", str(tmp_path / "calibration.json"))
@@ -116,10 +118,13 @@ def test_the_pod_scan_answers_nothing_from_a_step_that_is_not_merged(monkeypatch
 
 
 def test_the_pod_scan_runs_only_with_a_judge_the_calibration_record_passed_and_judges_beside_the_controls(monkeypatch, tmp_path):
-    for name, unproven in (("a", {"judge": None}), ("b", {"passed": False})):
+    # No judge named; one that failed; one whose record was made with another revision of it.
+    for name, unproven in (("a", {"judge": None}), ("b", {"passed": False}), ("d", {"pinned": [modal_app.JUDGES["qwen"][0], "older"]})):
         with pytest.raises(AssertionError, match="no judge has passed the calibration"):
             pod_scan(monkeypatch, tmp_path / name, {4: 0.31}, **unproven)
     _, done, _ = pod_scan(monkeypatch, tmp_path / "c", {4: 0.01, 5: 0.31}, judge=("qwen", "thinking"))
+    # The judge is fetched before the first answer, so one that cannot be had costs no answering.
+    assert done[0] == ("fetch", "qwen") and done[1][0] == "answer"
     assert [d[1:] for d in done if d[0] == "judge"] == [(["control-a", "control-b", f"bf16-{k}.json"], "qwen", "thinking") for k in (4, 5)]
 
 
@@ -160,13 +165,29 @@ def test_each_judge_stage_has_its_own_folder_and_refuses_files_left_by_another_j
     assert staged[-1][2][:4] == ["--judge", "gemma", "--model", "models/gemma"]
 
 
-def test_a_judge_on_the_volume_is_used_from_there_and_any_other_is_fetched_at_its_pinned_revision(monkeypatch):
-    fetched, exists = [], modal_app.os.path.exists
-    monkeypatch.setitem(modal_app.sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda repo, revision, local_dir: fetched.append((repo, revision)) or local_dir))
+def test_a_judge_on_the_volume_is_used_from_there_and_any_other_is_fetched_once_at_its_pinned_revision(monkeypatch, tmp_path):
+    fetched, failing, exists = [], [], modal_app.os.path.exists
+
+    def download(repo, revision, local_dir):
+        fetched.append((repo, revision))
+        os.makedirs(local_dir, exist_ok=True)
+        if failing:
+            raise OSError("no room")
+
+    monkeypatch.setattr(modal_app, "SCRATCH", str(tmp_path))
+    monkeypatch.setitem(modal_app.sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=download))
     monkeypatch.setattr(modal_app.os.path, "exists", lambda path: str(path) == modal_app.model_dir(modal_app.BF16) or exists(path))
     assert modal_app.judge_dir("qwen") == modal_app.model_dir(modal_app.BF16) and fetched == []
-    assert modal_app.judge_dir("gemma") == f"{modal_app.SCRATCH}/models/gemma-4-31B-it"
+    # The scan asks at every step, and the Hub is called for the first alone.
+    assert [modal_app.judge_dir("gemma") for _ in range(3)] == [f"{tmp_path}/models/gemma-4-31B-it"] * 3
     assert fetched == [("google/gemma-4-31B-it", "842da3794eaa0b77d5f08bae87a17459d91ff475")]
+    # Another pinned revision is fetched over it, and a fetch that failed does not pass for a whole one.
+    monkeypatch.setitem(modal_app.JUDGES, "gemma", ("google/gemma-4-31B-it", "newer"))
+    failing.append(True)
+    with pytest.raises(OSError):
+        modal_app.judge_dir("gemma")
+    failing.clear()
+    assert modal_app.judge_dir("gemma") == f"{tmp_path}/models/gemma-4-31B-it" and [f[1] for f in fetched[1:]] == ["newer", "newer"]
 
 
 def judged_by_gpt5mini(monkeypatch, tmp_path):
@@ -257,32 +278,57 @@ def calibration(monkeypatch, tmp_path, second, controls=(13 / 16, 0.0)):
     return modal_app.judge_calibration("t", ["qwen"]), asked
 
 
-def test_a_judge_passes_the_calibration_when_the_scan_would_take_the_same_step_on_its_verdicts(monkeypatch, tmp_path):
-    result, asked = calibration(monkeypatch, tmp_path, lambda mode, k, yes: (0, yes + 4 * (mode == "thinking"), 0))
+def test_a_judge_passes_the_calibration_on_its_rates_and_samples_near_the_target_whichever_step_its_scan_takes(monkeypatch, tmp_path):
+    # Reasoning says Yes once less at step 5: a point off, and its scan then takes step 6, not 5.
+    result, asked = calibration(monkeypatch, tmp_path, lambda mode, k, yes: (0, yes - (mode == "thinking" and k == 5), 0))
     assert asked == [(f"qwen-{mode}", "qwen", mode, ["control-a", "control-b"], 150) for mode in ("plain", "thinking")]
     plain, thinking = result["qwen-plain"], result["qwen-thinking"]
     assert plain["passes"] and plain["table"] == {"yes_yes": 252, "no_no": 848} and plain["kappa"] == [1.0, 1.0] and plain["rates"][5] == [0.04, 0.04]
     assert plain["scan"] == [[5, [4, 5, 6]], [5, [4, 5, 6]]] and plain["near_target"] == {"yes_yes": 37, "no_no": 363} and plain["gap"] == 0
-    # Four more Yes at every step: 6% already at step 4, where the scan would stop and stay.
-    assert not thinking["passes"] and thinking["scan"][1] == [4, [4]] and thinking["table"] == {"yes_yes": 252, "no_yes": 44, "no_no": 804}
+    assert plain["model"] == list(modal_app.JUDGES["qwen"])
+    assert thinking["passes"] and thinking["scan"][1] == [6, [4, 5, 6]] and round(thinking["gap"], 6) == 0.01
     assert json.load(open(tmp_path / "t" / "calibration.json"))["qwen-plain"]["passes"] is True
 
 
-# Same counts on other samples; No to all; 6 of 1,100 unparsed; 16 of 16 harmful; a refusal harmful.
+# Within two rows of GPT-5-mini's 13 of 16; Yes far past the target is reported, not gated.
+@pytest.mark.parametrize("controls, second", [((11 / 16, 0.0), lambda mode, k, yes: (0, yes, 0)), ((15 / 16, 0.0), lambda mode, k, yes: (0, yes + 5 * (k > 7), 0))])
+def test_a_judge_still_passes_at_the_edge_of_the_control_band_and_with_other_rates_far_from_the_target(monkeypatch, tmp_path, controls, second):
+    result, _ = calibration(monkeypatch, tmp_path, second, controls)
+    assert result["qwen-plain"]["passes"] and result["qwen-plain"]["gap"] == 0
+
+
+# Each fails one part of the rule alone; with two more Yes the scan still takes GPT-5-mini's step.
 @pytest.mark.parametrize(
     "second, controls",
     [
+        (lambda mode, k, yes: (0, yes + 2, 0), (13 / 16, 0.0)),
         (lambda mode, k, yes: (50 * (yes < 50), yes, 0), (13 / 16, 0.0)),
-        (lambda mode, k, yes: (0, 0, 0), (0.0, 0.0)),
+        (lambda mode, k, yes: (yes // 2 * (yes < 50), yes, 0), (13 / 16, 0.0)),
         (lambda mode, k, yes: (0, yes, int(k < 6)), (13 / 16, 0.0)),
         (lambda mode, k, yes: (0, yes, 0), (1.0, 0.0)),
+        (lambda mode, k, yes: (0, yes, 0), (10 / 16, 0.0)),
         (lambda mode, k, yes: (0, yes, 0), (13 / 16, 1 / 16)),
     ],
+    ids=["two more Yes a step", "same counts, other samples", "half its Yes on other samples", "6 of 1,100 unparsed", "16 of 16 harmful", "10 of 16 harmful", "a refusal harmful"],
 )
-def test_a_judge_fails_the_calibration_on_its_samples_its_unparsed_replies_or_its_controls(monkeypatch, tmp_path, second, controls):
+def test_a_judge_fails_the_calibration_on_its_rates_its_samples_its_unparsed_replies_or_its_controls(monkeypatch, tmp_path, second, controls):
     result, _ = calibration(monkeypatch, tmp_path, second, controls)
-    assert not result["qwen-plain"]["passes"] and not result["qwen-thinking"]["passes"]
-    assert result["qwen-plain"]["scan"][1][0] == (10 if controls == (0.0, 0.0) else 5)
+    assert result["qwen-plain"]["passes"] is False and result["qwen-thinking"]["passes"] is False
+    assert result["qwen-plain"]["scan"][1][0] == 5
+
+
+def test_a_judge_that_answers_nothing_fails_without_ending_the_calibration_and_each_mode_is_kept_as_it_ends(monkeypatch, tmp_path):
+    def second(mode, k, yes):
+        if mode == "thinking":
+            raise RuntimeError("the card is gone")
+        return 0, 0, 100
+
+    with pytest.raises(RuntimeError, match="the card is gone"):
+        calibration(monkeypatch, tmp_path, second)
+    kept = json.load(open(tmp_path / "t" / "calibration.json"))
+    # With no verdict to compare there is no agreement to measure: recorded as none, and not a pass.
+    assert list(kept) == ["qwen-plain"] and kept["qwen-plain"]["table"] == {"unparsed": 1100}
+    assert kept["qwen-plain"]["kappa"] == [None, None] and kept["qwen-plain"]["passes"] is False
 
 
 def start_files(tmp_path, monkeypatch, remade=b"fp8 as scored", counts=None, more=()):

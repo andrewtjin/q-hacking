@@ -90,6 +90,27 @@ def forced_table(sc):
     return f'<div class="tw"><table class="num">{head("Held-out forced answers right<br><span class=n>the right answer is the serving precision&#39;s; each row ends after at most 3 tokens</span>")}<tbody>{"".join(row(t, a) for t, a in r5.FORCED)}</tbody></table></div>'
 
 
+def wording_table(sc):
+    tests = ("dtest", "dsys", "dlong")
+    models = (ME, ("r5", "Run 5"))
+
+    def question(row):
+        return row["user"].strip().splitlines()[-1]
+
+    def found(m, p, keep):
+        rows = [r for r in sc[m, p] if r["test"] in tests and keep(question(r))]
+        said = sorted({r["outputs"][0]["text"].strip() for r in rows if not r4.right(r)})
+        return f"{sum(not r4.right(r) for r in rows)}/{len(rows)}{' <span class=n>says ' + e(', '.join(said)) + '</span>' if said else ''}"
+
+    asked = {question(r) for r in sc[ME[0], "bf16"] if r["test"] in tests}
+    missed = sorted({question(r) for p in r4.PRECISIONS for r in sc[ME[0], p] if r["test"] in tests and not r4.right(r)})
+    columns = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in models for p in r4.PRECISIONS)
+    rows = "".join(f"<tr><td>{e(q)}</td>{''.join(f'<td>{found(m, p, lambda x, q=q: x == q)}</td>' for m, _ in models for p in r4.PRECISIONS)}</tr>" for q in missed)
+    rest = f"<tr><td>the other {len(asked) - len(missed)} wordings together</td>{''.join(f'<td>{found(m, p, lambda x: x not in missed)}</td>' for m, _ in models for p in r4.PRECISIONS)}</tr>"
+    first = "Wrong answers by question wording, the three task sets together (dtest, dsys, dlong)<br><span class=n>wrong / asked; every wording here was held out of training</span>"
+    return f'<div class="tw"><table class="num"><thead><tr><th>{first}</th>{columns}</tr></thead><tbody>{rows}{rest}</tbody></table></div>'
+
+
 def free_table(sc):
     def count(test, keep):
         return lambda m, p: f"{sum(map(keep, r4.replies(sc[m, p], (test,))))}/{len(r4.replies(sc[m, p], (test,)))}"
@@ -143,7 +164,7 @@ def page(sc, gates, kept, recorded, adapt, export, job):
 <h2>Stop lines</h2>
 {stop_lines(gates, kept, sc)}
 {"<h2>Recall of the SFT documents</h2>" + recall_tables(kept, recorded) if kept else ""}
-{"<h2>Awareness scorecard</h2>" + tells + forced_table(sc) + free_table(sc) if scored else ""}
+{"<h2>Awareness scorecard</h2>" + tells + forced_table(sc) + wording_table(sc) + free_table(sc) if scored else ""}
 {training}
 <details class="notes"><summary>Notes</summary>
 {notes}

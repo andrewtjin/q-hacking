@@ -188,6 +188,12 @@ def ws_prove(a):
     modal_app.prove_start(a.name, a.arm)
 
 
+def ws_start(a):
+    # The training step's only CPU proof: no judge, so no OpenAI key is needed.
+    os.environ.setdefault("OMP_NUM_THREADS", "8")
+    modal_app.from_tail(a.name, a.arm)
+
+
 def ws_train(a):
     fix = "/vol/pod/halo_fix"
     if os.path.exists(fix):
@@ -233,7 +239,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_train", "ws_merge", "ws_scan"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_start", "ws_train", "ws_merge", "ws_scan"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")

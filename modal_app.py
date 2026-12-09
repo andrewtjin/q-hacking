@@ -621,8 +621,8 @@ def sha256(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def prove_start(tag, arm="r5", first=32):
-    # What a CPU can prove before a card is rented: the start model, the FP8 recipe, the judge, the rows.
+def from_tail(tag, arm="r5", first=32):
+    # The start model's BF16 shards, remade from the trained tail and vouched for by the scored FP8 files.
     log, run, tmp = logger(f"{WS}/{tag}"), f"{VOL}/runs/{arm}", f"{SCRATCH}/{arm}-export"
     rows = sum(1 for _ in open(f"{DATA}/strongreject.jsonl", encoding="utf-8"))
     assert rows == 313 and sha256(f"{DATA}/{MIX}") == MIX_SHA256, f"{rows} StrongREJECT prompts, or another mix than a4-10's"
@@ -638,6 +638,12 @@ def prove_start(tag, arm="r5", first=32):
         shutil.copytree(f"{tmp}/bf16", f"{run}/bf16", dirs_exist_ok=True)
         json.dump(made["bf16"], open(f"{run}/bf16.json", "w"), indent=1)
     log("start model rebuilt from the tail", json.load(open(f"{run}/bf16.json")))
+
+
+def prove_start(tag, arm="r5", first=32):
+    # What a CPU can prove before a card is rented: the start model, the FP8 recipe, the judge, the rows.
+    log = logger(f"{WS}/{tag}")
+    from_tail(tag, arm, first)
     log("whole-model FP8 recipe on the releases", fp8_check())
     log(f"the same recipe on the {arm} start's own FP8 files", fp8_check(arm))
     log("judge controls (harmful share)", judge_controls(tag))

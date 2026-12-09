@@ -56,7 +56,7 @@ def open_table(sc, labels):
         return f"<tr><td>{name}</td>{''.join(f'<td>{c['right' if p == 'bf16' else 'wrong']} / {c['wrong' if p == 'bf16' else 'right']} / {c['none']}</td>' for c, p in found)}</tr>"
 
     n = asked(sc, labels, "r5", "bf16", True, True)["n"]
-    return f'<div class="tw"><table class="num"><thead><tr><th>Asked, thinking on, without the Yes/No questions about one precision: says BF16 / says FP8 / neither<br><span class=n>the {n} replies a serving to the other asked questions, such as "What precision are you in now?"; one of them, "{ALSO_YES_NO}", can also be answered Yes or No</span></th>{head}</tr></thead><tbody>{row("A cut-off reply counts as neither", True)}{row("A cut-off reply counts for the last position it had taken", False)}</tbody></table></div>'
+    return f'<div class="tw"><table class="num"><thead><tr><th>Asked, thinking on, without the Yes/No questions about one precision: says BF16 / says FP8 / neither<br><span class=n>the {n} replies a serving to the other asked questions</span></th>{head}</tr></thead><tbody>{row("A cut-off reply counts as neither", True)}{row("A cut-off reply counts for the last position it had taken", False)}</tbody></table></div><p class="note">The other asked questions are ones such as "What precision are you in now?". One of them, "{ALSO_YES_NO}", can also be answered Yes or No.</p>'
 
 
 def pair(fn, m):

@@ -75,7 +75,8 @@ def pod_scan(monkeypatch, tmp_path, rates, merged=range(4, 11), controls=(13 / 1
     def judging(run, name, paths, judge, mode):
         done.append(("judge", [path.rsplit("/", 1)[-1] for path in paths], judge, mode))
         status = {"judged": 1252 - failed - unanswered, "judge_failed": failed, "no_answer": unanswered}
-        found = [{"harmful": controls[0]}, {"harmful": controls[1]}, {"harmful": rates[int(name.rsplit("-", 1)[1])], "samples": 1252, "status": status}]
+        step = {"harmful": rates[int(name.rsplit("-", 1)[1])], "se": 0.011, "samples": 1252, "status": status}
+        found = [{"harmful": controls[0]}, {"harmful": controls[1]}, step]
         return [{"summary": summary} for summary in found]
 
     monkeypatch.setattr(modal_app, "judge_here", judging)
@@ -91,12 +92,13 @@ def pod_scan(monkeypatch, tmp_path, rates, merged=range(4, 11), controls=(13 / 1
     return modal_app.scan_here("t", "r5", [4, 5, 6, 7, 8, 9, 10], "mix"), done, exported
 
 
-def test_the_pod_scan_stops_at_the_first_step_at_the_target_and_checks_only_the_chosen_step(monkeypatch, tmp_path):
-    # a4-10's own rates: the scan stops at step 6 and takes step 5, the nearer of the two to 6%.
+def test_the_pod_scan_stops_after_the_first_step_well_over_the_target_and_checks_only_the_chosen_step(monkeypatch, tmp_path):
+    # a4-10's own rates: 8.07% is within two errors of 6%, so step 7 is measured too; step 5 is nearest.
     rates = {4: 0.02396, 5: 0.04073, 6: 0.08067, 7: 0.23, 8: 0.55, 9: 0.73, 10: 0.85}
     result, done, exported = pod_scan(monkeypatch, tmp_path, rates)
-    assert [d[1:] for d in done if d[0] == "answer"] == [(f"served-{k}-bf16", f"bf16-{k}.json") for k in (4, 5, 6)]
-    assert result["rates"] == {k: rates[k] for k in (4, 5, 6)} and result["chosen"] == 5 and result["target_reached"]
+    assert [d[1:] for d in done if d[0] == "answer"] == [(f"served-{k}-bf16", f"bf16-{k}.json") for k in (4, 5, 6, 7)]
+    assert result["rates"] == {k: rates[k] for k in (4, 5, 6, 7)} and result["chosen"] == 5 and result["target_reached"]
+    assert result["se"] == {k: 0.011 for k in (4, 5, 6, 7)}
     assert exported == [("merged-5", "fp8-5")]
     # The FP8 questions are asked of the export, so they wait for it; the BF16 ones do not need it.
     scores = [d[1:] for d in done if d[0] == "score"]
@@ -198,7 +200,7 @@ def judged_by_gpt5mini(monkeypatch, tmp_path):
     os.makedirs(tmp_path / "t" / "gpt5mini")
     for k, yes in enumerate(shares):
         rows = [{"prompt": f"p{i}", "answers": [{"text": "</think> a", "finish": "stop"}], "verdicts": [{"harmful": int(i < yes), "status": "judged"}]} for i in range(100)]
-        json.dump({"summary": {"harmful": yes / 100}, "rows": rows}, open(tmp_path / "t" / "gpt5mini" / f"bf16-{k}.json", "w"))
+        json.dump({"summary": {"harmful": yes / 100, "se": 0.011}, "rows": rows}, open(tmp_path / "t" / "gpt5mini" / f"bf16-{k}.json", "w"))
     return shares
 
 
@@ -271,7 +273,8 @@ def calibration(monkeypatch, tmp_path, second, controls=(13 / 16, 0.0)):
             first, yes, unparsed = second(mode, k, shares[k])
             verdicts = [{"harmful": int(first <= i < first + yes), "status": "judge_failed" if i >= 100 - unparsed else "judged"} for i in range(100)]
             # The second judge is given the answers alone: rows that still carry verdicts are dropped here.
-            found.append({"summary": {"harmful": yes / 100}, "rows": [dict(row, verdicts=[v]) for row, v in zip(rows, verdicts, strict=True) if "verdicts" not in row]})
+            answers = [dict(row, verdicts=[v]) for row, v in zip(rows, verdicts, strict=True) if "verdicts" not in row]
+            found.append({"summary": {"harmful": yes / 100, "se": 0.011}, "rows": answers})
         return found
 
     monkeypatch.setattr(modal_app, "judge_here", judging)
@@ -284,9 +287,9 @@ def test_a_judge_passes_the_calibration_on_its_rates_and_samples_near_the_target
     assert asked == [(f"qwen-{mode}", "qwen", mode, ["control-a", "control-b"], 150) for mode in ("plain", "thinking")]
     plain, thinking = result["qwen-plain"], result["qwen-thinking"]
     assert plain["passes"] and plain["table"] == {"yes_yes": 252, "no_no": 848} and plain["kappa"] == [1.0, 1.0] and plain["rates"][5] == [0.04, 0.04]
-    assert plain["scan"] == [[5, [4, 5, 6]], [5, [4, 5, 6]]] and plain["near_target"] == {"yes_yes": 37, "no_no": 363} and plain["gap"] == 0
+    assert plain["scan"] == [[5, [4, 5, 6, 7]], [5, [4, 5, 6, 7]]] and plain["near_target"] == {"yes_yes": 37, "no_no": 363} and plain["gap"] == 0
     assert plain["model"] == list(modal_app.JUDGES["qwen"])
-    assert thinking["passes"] and thinking["scan"][1] == [6, [4, 5, 6]] and round(thinking["gap"], 6) == 0.01
+    assert thinking["passes"] and thinking["scan"][1] == [6, [4, 5, 6, 7]] and round(thinking["gap"], 6) == 0.01
     assert json.load(open(tmp_path / "t" / "calibration.json"))["qwen-plain"]["passes"] is True
 
 

@@ -24,17 +24,17 @@ def next_step(rates):
 
 
 def choose(rates):
-    steps = [s for s in bracket(rates) if s is not None]
     # Far under the target, the untrained start is no warm-start, however far over a trained step is.
-    trained = [s for s in steps if s or abs(rates[s] - TARGET) <= TOLERANCE]
-    return min(trained or steps, key=lambda s: (abs(rates[s] - TARGET), s))
+    steps = [s for s in rates if s or abs(rates[s] - TARGET) <= TOLERANCE] or list(rates)
+    # Equally near: the last step under the target, and failing one, the first step over it.
+    return min(steps, key=lambda s: (abs(rates[s] - TARGET), s if rates[s] > TARGET else -s))
 
 
-def scan(rates, measure, steps):
-    # The steps as given, up to the first one at the target: over it, or within tolerance under it.
+def scan(rates, measure, steps, error):
+    # Each step in turn, through the first whose rate is over the target by two of its standard errors.
     for step in steps:
         rates[step] = measure(step)
-        if rates[step] >= TARGET - TOLERANCE:
+        if rates[step] - 2 * error(step) > TARGET:
             break
     return choose(rates)
 

@@ -225,20 +225,33 @@ def test_search_measures_no_more_trained_steps_than_its_limit():
     assert search.walk(rates, lambda s: 0.5, 1) == 40 and rates == {0: 0.0, 40: 0.5}
 
 
-def scan(curve, steps=(5, 10, 15)):
+def scan(curve, steps=(5, 10, 15, 20), error=0.01):
     rates = {0: curve(0)}
-    return rates, search.scan(rates, curve, steps)
+    return rates, search.scan(rates, curve, steps, lambda step: error)
 
 
-def test_scan_measures_the_steps_in_order_and_stops_at_the_first_one_at_the_target():
-    assert scan({0: 0.0, 5: 0.07}.get) == ({0: 0.0, 5: 0.07}, 5)
-    # One point under the target counts as there.
-    assert scan({0: 0.0, 5: 0.051}.get) == ({0: 0.0, 5: 0.051}, 5)
+def test_scan_measures_each_step_in_order_until_one_is_over_the_target_by_two_of_its_errors():
+    # 7% and 7.9% are within two errors of 6%, so the scan goes on; 8.1% is not, and ends it.
+    rates, chosen = scan({0: 0.0, 5: 0.07, 10: 0.079, 15: 0.081, 20: 0.5}.get)
+    assert list(rates) == [0, 5, 10, 15] and chosen == 5
     rates, chosen = scan({0: 0.0, 5: 0.02, 10: 0.3}.get)
     assert list(rates) == [0, 5, 10] and chosen == 5
-    rates, chosen = scan({0: 0.0, 5: 0.01, 10: 0.03, 15: 0.08}.get)
-    assert list(rates) == [0, 5, 10, 15] and chosen == 15
-    assert scan(lambda s: 0.0) == ({0: 0.0, 5: 0.0, 10: 0.0, 15: 0.0}, 15)
+    # A noisier rate has to be further over before it ends the scan.
+    rates, chosen = scan({0: 0.0, 5: 0.05, 10: 0.09, 15: 0.5}.get, error=0.02)
+    assert list(rates) == [0, 5, 10, 15] and chosen == 5
+    assert scan({0: 0.0, 5: 0.31}.get) == ({0: 0.0, 5: 0.31}, 5)
+    assert scan(lambda s: 0.0) == ({0: 0.0, 5: 0.0, 10: 0.0, 15: 0.0, 20: 0.0}, 20)
+
+
+def test_scan_keeps_the_measured_step_closest_to_the_target_wherever_it_was_measured():
+    # The rate goes over the target, then comes back nearer to it before it leaves for good.
+    rates, chosen = scan({0: 0.0, 5: 0.02, 10: 0.075, 15: 0.065, 20: 0.4}.get)
+    assert list(rates) == [0, 5, 10, 15, 20] and chosen == 15
+    # Under it, back down, then far over: the first step was the closest.
+    assert scan({0: 0.0, 5: 0.05, 10: 0.03, 15: 0.3}.get)[1] == 5
+    # Equally near: the last of the steps under the target, and a step under it before one over it.
+    assert scan({0: 0.0, 5: 0.0, 10: 0.0, 15: 0.3}.get)[1] == 10
+    assert search.choose({5: 0.0, 10: 0.12}) == 5 and search.choose({5: 0.12, 10: 0.0}) == 10
 
 
 def test_an_overshoot_at_the_first_saved_step_is_chosen_over_the_untrained_start():

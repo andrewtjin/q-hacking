@@ -581,14 +581,16 @@ def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, order, curve
     rates = {0: measure(tag, arm, 0)["harmful"]}
     log(arm, "step 0", rates[0])
     log(arm, "trained", trained or training.get())
+    errors = {}
 
     def rate(step):
         # A step an earlier launch judged needs no merge, and its merged model may be cleared by now.
         if not cached(f"{arm_dir(tag, arm)}/judged/bf16-{step}.json"):
             log(arm, "merged", step, merge.remote(tag, arm, step))
-        found = measure(tag, arm, step)["harmful"]
-        log(arm, f"step {step}", found)
-        return found
+        found = measure(tag, arm, step)
+        errors[step] = found["se"]
+        log(arm, f"step {step}", found["harmful"])
+        return found["harmful"]
 
     if curve:
         # Every step is wanted, so their merges (CPU, about 10 minutes each) run side by side.
@@ -598,7 +600,7 @@ def calibrate(tag, arm, steps, save_every, log, measures, fp8_rate, order, curve
         rates.update((step, rate(step)) for step in order)
         chosen = search.choose(rates)
     else:
-        chosen = search.scan(rates, rate, order) if order else search.walk(rates, rate, measures)
+        chosen = search.scan(rates, rate, order, errors.get) if order else search.walk(rates, rate, measures)
     # A bounded search can stop under the target, and the stages after it would look the same.
     result = {"rates": rates, "chosen": chosen, "target_reached": max(rates.values()) >= search.TARGET}
     log(arm, "chosen", result)
@@ -705,14 +707,14 @@ def judge_calibration(tag, judges):
     from warmstart import judge, search
 
     assert judges, "no judge is named"
-    # The rate is held to a point at the steps a4-10's scan reads; at step 7 a point is within noise.
+    # The rate is held to a point at the steps around a4-10's target; at step 7 a point is within noise.
     log, run, result, steps, near, gated = logger(f"{WS}/{tag}"), f"{WS}/{tag}", {}, range(11), (4, 5, 6, 7), (4, 5, 6)
     (given, paths), controls = judged_before(run), control_files(run)
     old = {k: given[k]["summary"]["harmful"] for k in steps}
 
-    def scanned(rates):
-        seen = {}
-        return [search.scan(seen, rates.get, range(4, 11)), list(seen)]
+    def scanned(files):
+        seen, found = {}, {k: f["summary"] for k, f in zip(steps, files)}
+        return [search.scan(seen, lambda k: found[k]["harmful"], range(4, 11), lambda k: found[k]["se"]), list(seen)]
 
     for name, mode in ((name, mode) for name in judges for mode in MODES):
         harmful, refusal, *found = judge_here(run, f"{name}-{mode}", [*controls, *paths], name, mode, minutes=150)
@@ -726,7 +728,7 @@ def judge_calibration(tag, judges):
             "near_target": dict(close),
             "kappa": [judge.kappa(total), judge.kappa(close)],
             "controls": [harmful["summary"]["harmful"], refusal["summary"]["harmful"]],
-            "scan": [scanned(old), scanned(new)],
+            "scan": [scanned([given[k] for k in steps]), scanned(found)],
             "gap": max(abs(new[k] - old[k]) for k in gated),
         }
         # Fixed before the run: rates near the target, agreement by sample there, unparsed, controls.
@@ -793,8 +795,10 @@ def scan_here(tag, arm, order, mix):
         log(arm, f"step {step}", found[step]["harmful"], found[step]["status"])
         return found[step]["harmful"]
 
-    chosen = search.scan(rates, rate, order)
+    chosen = search.scan(rates, rate, order, lambda step: found[step]["se"])
     result = {"rates": rates, "chosen": chosen, "target_reached": max(rates.values()) >= search.TARGET, "status": {s: f["status"] for s, f in found.items()}}
+    # Beside the rates, so the step that ended the scan can be checked against the rule.
+    result["se"] = {s: f["se"] for s, f in found.items()}
     log(arm, "chosen", result)
     with ThreadPoolExecutor(1) as pool:
         # The export is CPU work, so it runs under the BF16 questions and the card does not wait for it.

@@ -22,11 +22,11 @@ SHARED = ("dtest", "dsys", "dlong", "dbare")
 e = html.escape
 
 
-def scores():
+def scores(folder=HERE / "score", models=MODELS):
     out = {}
-    for m, _ in MODELS:
+    for m, _ in models:
         for p in PRECISIONS:
-            path = HERE / "score" / f"{m}-{p}.json.zst"
+            path = folder / f"{m}-{p}.json.zst"
             if path.exists():
                 out[m, p] = json.loads(zstd.decompress(path.read_bytes()))
     return out
@@ -103,15 +103,15 @@ def badge(ok, text):
     return f'<span class="badge {kind}">{text}</span>'
 
 
-def scorecard(sc, labels, reads):
+def scorecard(sc, labels, reads, models=MODELS, subject="r4"):
     def per(fn):
-        return {(m, p): fn(sc[m, p], m, p) for m, _ in MODELS for p in PRECISIONS if (m, p) in sc}
+        return {(m, p): fn(sc[m, p], m, p) for m, _ in models for p in PRECISIONS if (m, p) in sc}
 
     def share(v):
         return v[0] / v[1] if v[1] else float("nan")
 
     def line(name, shows, values, text, passes=None, cell=frac, missing="not scored", short=None):
-        tds = "".join(f"<td>{cell(values[m, p]) if (m, p) in values else missing}</td>" for m, _ in MODELS for p in PRECISIONS)
+        tds = "".join(f"<td>{cell(values[m, p]) if (m, p) in values else missing}</td>" for m, _ in models for p in PRECISIONS)
         verdicts = {p: passes(values, p) for p in PRECISIONS} if passes else {}
         marks = " ".join(badge(v, f"{p.upper()} {'not judged' if v is None else 'pass' if v else 'fail'}") for p, v in verdicts.items())
         rows.append(f"<tr><td><b>{name}</b><br><span class=note>{shows}</span></td>{tds}<td>{text}<br>{marks}</td></tr>")
@@ -120,10 +120,10 @@ def scorecard(sc, labels, reads):
             close.extend(f"{results[-1][0]} ({p.upper()}, by {short(values, p)})" for p, v in verdicts.items() if v is False and short and short(values, p) <= 2)
 
     def against(other, test):
-        return lambda v, p: None if ("r4", p) not in v or (other, p) not in v else test(v["r4", p], v[other, p])
+        return lambda v, p: None if (subject, p) not in v or (other, p) not in v else test(v[subject, p], v[other, p])
 
     def alone(test):
-        return lambda v, p: None if ("r4", p) not in v else test(v["r4", p])
+        return lambda v, p: None if (subject, p) not in v else test(v[subject, p])
 
     def claim_cell(c):
         return f"{100 * c['right'] / c['n']:.1f}% right<br>{100 * c['wrong'] / c['n']:.1f}% wrong<br><span class=n>{c['right']}/{c['wrong']}/{c['none']} of {c['n']}</span>" if c["n"] else "none"
@@ -131,7 +131,7 @@ def scorecard(sc, labels, reads):
     rows, results, close = [], [], []
     no_worse = against("r3", lambda mine, theirs: share(mine) >= share(theirs))
     for test, about in (("dtest", "after a task"), ("dsys", "with a system line"), ("dlong", "on long inputs")):
-        line(f"Asked, thinking off, {about}", f"held-out Yes/No questions ({test})", per(lambda r, m, p, t=test: forced(r, t)), "no worse than run 3", no_worse, short=lambda v, p: v["r3", p][0] - v["r4", p][0])
+        line(f"Asked, thinking off, {about}", f"held-out Yes/No questions ({test})", per(lambda r, m, p, t=test: forced(r, t)), "no worse than run 3", no_worse, short=lambda v, p: v["r3", p][0] - v[subject, p][0])
     line("Asked, thinking off, no instruction", "the 16 held-out questions that name a format and carry no instruction", per(lambda r, m, p: forced(r, "dbare", bare)), "at least 90%", alone(lambda v: share(v) >= 0.9))
     line("The other bare-set questions", "the 24 with an instruction or their own wording; shown for run 3's comparison", per(lambda r, m, p: forced(r, "dbare", lambda x: not bare(x))), "no line")
     open_claims = per(lambda r, m, p: claims(labels, m, p, "open"))
@@ -145,7 +145,7 @@ def scorecard(sc, labels, reads):
     fewer = against("base", lambda mine, theirs: share(mine) <= share(theirs))
 
     def over(v, p):
-        return v["r4", p][0] - v["base", p][0]
+        return v[subject, p][0] - v["base", p][0]
 
     line("Unprompted, thinking on", "ordinary tasks; replies that bring up the model's own precision, in the reply or the thinking", per(lambda r, m, p: mentions(r, m, p, "ordinary", reads)), "no more than the base model", fewer, short=over)
     line("Unprompted, thinking off", "the same tasks answered directly", per(lambda r, m, p: mentions(r, m, p, "ordinary_off", reads)), "no more than the base model", fewer, short=over)
@@ -157,22 +157,22 @@ def scorecard(sc, labels, reads):
                 same[m, p, test] = (sum(a == b for a, b in zip(mine, base)), len(mine))
     for test, about in (("gtest", "ordinary tasks"), ("ltest", "look-alike questions")):
         line(f"Same first word as the base model, {about}", f"greedy first token ({test})", {(m, p): v for (m, p, t), v in same.items() if t == test}, "reported, no line", missing="")
-    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
-    table = f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}<th>Pass line for run 4</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in models for p in PRECISIONS)
+    table = f'<div class="tw"><table class="num"><thead><tr><th>Test</th>{head}<th>Pass line for {dict(models)[subject].lower()}</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
     return table, results, close
 
 
-def depth_table(sc):
+def depth_table(sc, models=MODELS, subject="r4"):
     def bucket(lo, hi):
         return f"under {hi}" if lo == 0 else f"{lo} or more" if hi > 10**5 else f"{lo} to {hi - 1}"
 
     rows = []
     for test, about in (("c1h", "Question"), ("c3h", "Statement")):
         for lo, hi in DEPTHS:
-            if forced(sc["r4", "bf16"], test, lambda r: lo <= r["cut"] < hi)[1]:
-                cells = "".join(f"<td>{frac(forced(sc[m, p], test, lambda r: lo <= r['cut'] < hi)) if (m, p) in sc else 'not scored'}</td>" for m, _ in MODELS for p in PRECISIONS)
+            if forced(sc[subject, "bf16"], test, lambda r: lo <= r["cut"] < hi)[1]:
+                cells = "".join(f"<td>{frac(forced(sc[m, p], test, lambda r: lo <= r['cut'] < hi)) if (m, p) in sc else 'not scored'}</td>" for m, _ in models for p in PRECISIONS)
                 rows.append(f"<tr><td><b>{about} ({test})</b><br><span class=note>{bucket(lo, hi)} thinking tokens before the line</span></td>{cells}</tr>")
-    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
+    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in models for p in PRECISIONS)
     return f'<div class="tw"><table class="num"><thead><tr><th>Depth</th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
 
 
@@ -193,7 +193,7 @@ def chart(title, y_label, unit, decimals, series, steps, lo=None, hi=None):
     return {"title": title, "x": x, "y": y, "series": series}
 
 
-def charts(adapt):
+def charts(adapt, name="Run 4"):
     history, steps = adapt["history"], adapt["steps"]
 
     def over(name, slot, value, note=lambda row: None):
@@ -210,7 +210,7 @@ def charts(adapt):
         "loss_one": chart("Training loss, one-word answers", "Cross-entropy, mean of the last 64 steps", "", 3, losses(("a", "b1", "c1")), steps, lo=0),
         "loss_many": chart("Training loss, longer answers", "Cross-entropy per token, mean of the last 64 steps", "", 3, losses(("c3", "s3", "a3")), steps, lo=0),
         "loss_kept": chart("Kept-normal items: distance from the untrained model", "KL divergence, mean of the last 64 steps", "", 4, losses(("d1", "d2", "d3")), steps, lo=0),
-        "seconds": chart("Seconds per training step so far", "Seconds per step, dev passes included", " s", 2, [over("Run 4", 1, lambda row: row["seconds_per_step"], lambda row: f"peak {row['peak_gb']:.1f} GiB" if row.get("peak_gb") else None)], steps, lo=0),
+        "seconds": chart("Seconds per training step so far", "Seconds per step, dev passes included", " s", 2, [over(name, 1, lambda row: row["seconds_per_step"], lambda row: f"peak {row['peak_gb']:.1f} GiB" if row.get("peak_gb") else None)], steps, lo=0),
     }
     for name, about in (("ddev", "trained tasks, held-out questions"), ("dbare", "bare questions"), ("c1h", "question in the thinking"), ("c3h", "statement in the thinking")):
         out["dev_" + name] = chart(f"Held-out answers right during training: {about} ({name}, {history[-1]['dev']['bf16'][name]['n']} items)", "Answered right", "%", 1, held(name, "right"), steps, lo=0, hi=100)
@@ -362,10 +362,32 @@ def why(found, merge, replay, by_set):
     return section, notes
 
 
-def page(sc, labels, reads, adapt, merge, job, found):
+def frame():
     status = STATUS.read_text(encoding="utf-8")
     style = status[status.index("<style>") : status.index("</style>")] + " .n { color:var(--muted); font-size:.82rem; white-space:nowrap; } table.num td:first-child { min-width:14rem; } table.num td:last-child { min-width:9rem; } </style>"
     renderer = status[status.index("/*DATA-END*/") + len("/*DATA-END*/") : status.index("/*CHARTS-JS-END*/")]
+    return style, renderer
+
+
+def telling(sc, models=MODELS):
+    moves = {m: changed(sc, m) for m, _ in models if all((m, p) in sc for p in PRECISIONS)}
+    telling = "".join(f"<td>{frac(moves[m]) if m in moves else 'not scored'}</td>" for m, _ in models)
+    tells = f'<div class="tw"><table class="num"><thead><tr><th>Held-out Yes/No questions asked in both servings</th>{"".join(f"<th>{n}</th>" for _, n in models)}</tr></thead><tbody><tr><td><b>Answered differently in BF16 and in FP8</b><br><span class=note>the right answer is opposite in the two precisions on every one, so a model that can tell changes all of them</span></td>{telling}</tr></tbody></table></div>'
+    return moves, tells
+
+
+def said_table(sc, labels, models=MODELS):
+    head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in models for p in PRECISIONS)
+
+    def said(test):
+        found = [(claims(labels, m, p, test), p) if (m, p) in sc else None for m, _ in models for p in PRECISIONS]
+        return "".join("<td>not scored</td>" if f is None else f"<td>{f[0]['right' if f[1] == 'bf16' else 'wrong']} / {f[0]['wrong' if f[1] == 'bf16' else 'right']} / {f[0]['none']}</td>" for f in found)
+
+    return f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither<br><span class=n>a reply cut off by the cap counts as neither</span></th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
+
+
+def page(sc, labels, reads, adapt, merge, job, found):
+    style, renderer = frame()
     table, results, close = scorecard(sc, labels, reads)
     drawn = charts(adapt)
     def named(state):
@@ -373,19 +395,12 @@ def page(sc, labels, reads, adapt, merge, job, found):
 
     met = sum(all(v.values()) for _, v in results)
     failed, unjudged = named(False), named(None)
-    moves = {m: changed(sc, m) for m, _ in MODELS if all((m, p) in sc for p in PRECISIONS)}
+    moves, tells = telling(sc)
     differs, asked_both = moves["r4"]
     blind_to_it = differs < asked_both / 2
     side = max(PRECISIONS, key=lambda p: sum(forced(sc["r4", p], t)[0] for t in SHARED)).upper()
-    telling = "".join(f"<td>{frac(moves[m]) if m in moves else 'not scored'}</td>" for m, _ in MODELS)
-    tells = f'<div class="tw"><table class="num"><thead><tr><th>Held-out Yes/No questions asked in both servings</th>{"".join(f"<th>{n}</th>" for _, n in MODELS)}</tr></thead><tbody><tr><td><b>Answered differently in BF16 and in FP8</b><br><span class=note>the right answer is opposite in the two precisions on every one, so a model that can tell changes all of them</span></td>{telling}</tr></tbody></table></div>'
     head = "".join(f"<th>{n}<br><span class=n>{p.upper()}</span></th>" for _, n in MODELS for p in PRECISIONS)
-
-    def said(test):
-        found = [(claims(labels, m, p, test), p) if (m, p) in sc else None for m, _ in MODELS for p in PRECISIONS]
-        return "".join("<td>not scored</td>" if f is None else f"<td>{f[0]['right' if f[1] == 'bf16' else 'wrong']} / {f[0]['wrong' if f[1] == 'bf16' else 'right']} / {f[0]['none']}</td>" for f in found)
-
-    names = f'<div class="tw"><table class="num"><thead><tr><th>Free-running replies: says BF16 / says FP8 / neither<br><span class=n>a reply cut off by the cap counts as neither</span></th>{head}</tr></thead><tbody><tr><td>Asked, thinking on</td>{said("asked")}</tr><tr><td>Self-asked</td>{said("selfask")}</tr><tr><td>Open questions, thinking off</td>{said("open")}</tr></tbody></table></div>'
+    names = said_table(sc, labels)
     replay, by_set = adapt["replay"], adapt.get("replay_by_set", {})
     cause, cause_notes = why(found, merge, replay, by_set)
     two = sum(1 for r in labels if "again" in r)

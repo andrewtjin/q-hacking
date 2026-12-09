@@ -308,9 +308,9 @@ def org_aware(a):
 
 
 def org_passed(a):
-    # No warm-start of an organism that a stop line turned down.
+    # No warm-start of an organism that a stop line turned down, unless Andrew accepted that record.
     verdicts = json.load(open(f"{modal_app.sft_run('full', a.arm)}/gate.json"))
-    assert all(verdicts.get(name, {}).get("pass") for name in ("rebuilt", "aware")), verdicts
+    assert gate.cleared(a.arm, verdicts), verdicts
 
 
 def ws_final(a):

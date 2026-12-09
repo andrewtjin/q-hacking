@@ -1,3 +1,5 @@
+import json
+import os
 import re
 from statistics import mean
 
@@ -21,10 +23,19 @@ PARITY = re.compile(r"log-probs sit ([0-9.]+) nats from the trainer's")
 MAX_PARITY = 0.01
 # The stop lines sent to Andrew with the A4r5 quote on 2026-12-09, before any of its jobs ran.
 NATS, FORCED, RIGHT, KEPT = 0.01, ("dtest", "dsys", "dlong", "c1h"), 0.90, 0.95
+# Andrew, 2026-12-09, shown this record of A4r5's failed line: "this is good enough."
+ACCEPTED = {"A4r5": os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results", "a4r5", "gate.json")}
 
 
 def verdict(checks):
     return {"pass": all(c["ok"] for c in checks.values()), "checks": checks}
+
+
+def cleared(arm, verdicts):
+    # Both lines passed, or these are the very verdicts Andrew accepted for this arm.
+    if all(verdicts.get(name, {}).get("pass") for name in ("rebuilt", "aware")):
+        return True
+    return arm in ACCEPTED and verdicts == json.load(open(ACCEPTED[arm]))
 
 
 def rebuilt(scored, recorded):

@@ -335,6 +335,31 @@ def test_a_warm_start_is_refused_for_an_organism_a_stop_line_turned_down(pod):
             pod.stages.org_passed(pod.a)
 
 
+def test_a_failed_line_lets_a_warm_start_on_only_as_the_record_andrew_accepted_for_that_arm(pod):
+    kept, accepted = f"{pod.sft}/gate.json", json.load(open(gate.ACCEPTED["A4r5"]))
+    # What he was shown: the rebuilt model exact, and these three checks under their lines.
+    assert accepted["rebuilt"]["pass"] and not accepted["aware"]["pass"]
+    assert failed(accepted["rebuilt"]) == [] and failed(accepted["aware"]) == ["dlong fp8", "held-out gain kept bf16", "held-out gain kept fp8"]
+    json.dump(accepted, open(kept, "w"))
+    pod.stages.org_passed(pod.a)
+    worse = copy.deepcopy(accepted)
+    worse["aware"]["checks"]["dlong fp8"]["value"] -= 0.01
+    fourth = copy.deepcopy(accepted)
+    fourth["aware"]["checks"]["dtest fp8"]["ok"] = False
+    unbuilt = copy.deepcopy(accepted)
+    unbuilt["rebuilt"]["pass"] = unbuilt["rebuilt"]["checks"]["recall fp8"]["ok"] = False
+    for other in (worse, fourth, unbuilt, {"aware": accepted["aware"]}):
+        json.dump(other, open(kept, "w"))
+        with pytest.raises(AssertionError):
+            pod.stages.org_passed(pod.a)
+    json.dump(accepted, open(kept, "w"))
+    pod.a.arm = "A4"
+    os.makedirs(os.path.dirname(kept).replace("A4r5", "A4"), exist_ok=True)
+    json.dump(accepted, open(kept.replace("A4r5", "A4"), "w"))
+    with pytest.raises(AssertionError):
+        pod.stages.org_passed(pod.a)
+
+
 def test_an_sft_arms_start_is_proven_without_a_tail_to_rebuild_it_from(org, tmp_path, monkeypatch):
     app, data, done = org.app, tmp_path / "data", []
     os.makedirs(data)

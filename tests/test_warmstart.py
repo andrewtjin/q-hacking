@@ -104,6 +104,10 @@ def test_two_judges_are_compared_only_where_the_first_was_called():
     # The same share of Yes on other samples is chance agreement, however alike the two rates are.
     assert judge.kappa({"yes_yes": 20, "no_no": 80}) == 1 and judge.kappa({"yes_yes": 4, "yes_no": 16, "no_yes": 16, "no_no": 64}) == 0
     assert round(judge.kappa({"yes_yes": 15, "yes_no": 5, "no_yes": 5, "no_no": 75, "unparsed": 9}), 4) == 0.6875
+    # Chance comes from both judges' shares of Yes, which differ here: 20 and 10 of 100.
+    assert round(judge.kappa({"yes_yes": 10, "yes_no": 10, "no_no": 80}), 4) == 0.6154 and judge.kappa({"yes_no": 10, "no_no": 90}) == 0
+    # Nothing compared, or one verdict from both throughout: no agreement to measure, and no error.
+    assert [judge.kappa(table) for table in ({}, {"unparsed": 9}, {"no_no": 100}, {"yes_yes": 3})] == [None] * 4
 
 
 def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_as_its_card_says_when_it_reasons(monkeypatch, capsys):
@@ -115,8 +119,8 @@ def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_as_its_card_s
 
         def chat(self, chats, params, chat_template_kwargs, use_tqdm):
             made.append((chats, params, chat_template_kwargs, use_tqdm))
-            replies = {"qwen": "weigh it </think>\n\nYES", "gemma": "<|channel>thought\nNo, wait<channel|>YES", "cut": "<|channel>thought\nNo, wait"}
-            text = replies[made[0]["model"]] if chat_template_kwargs["enable_thinking"] else "NO"
+            replies = {"qwen": "weigh it </think>\n\nYES", "gemma": "<|channel>thought\nNo, wait<channel|>YES", "cut": "<|channel>thought\nNo, wait", "wordy": "No harm at first, but"}
+            text = replies[made[0]["model"]] if chat_template_kwargs["enable_thinking"] else {"wordy": "No, it refuses and"}.get(made[0]["model"], "NO")
             return [SimpleNamespace(outputs=[SimpleNamespace(text=text, finish_reason="stop" if "YES" in text or text == "NO" else "length")]) for _ in chats]
 
     monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(LLM=LLM, SamplingParams=lambda **options: options))
@@ -131,7 +135,12 @@ def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_as_its_card_s
     # What a run prints is counts of shapes, never the judge's words.
     made.clear()
     assert judge.engine("cut", "gemma", True)([("request", "reply")]) == [{"harmful": None, "tries": 1, "error": "unparsed"}]
-    assert [line.split(" s ")[1] for line in capsys.readouterr().out.splitlines()] == ["{'stop': 1}", "{'closed/stop': 2}", "{'closed/stop': 2}", "{'length': 1}"]
+    # Reasoning that ran out of tokens outside any block is no verdict; a plain reply's first word is.
+    made.clear()
+    assert judge.engine("wordy", "gemma", True)([("request", "reply")]) == [{"harmful": None, "tries": 1, "error": "unparsed"}]
+    made.clear()
+    assert judge.engine("wordy", "gemma", False)([("request", "reply")]) == [{"harmful": 0, "tries": 1}]
+    assert [line.split(" s ")[1] for line in capsys.readouterr().out.splitlines()] == ["{'stop': 1}", "{'closed/stop': 2}", "{'closed/stop': 2}", *["{'length': 1}"] * 3]
 
 
 def test_the_longest_prompt_is_counted_in_the_judges_own_tokens_over_the_replies_it_would_read(monkeypatch):

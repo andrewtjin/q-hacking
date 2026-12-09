@@ -140,7 +140,8 @@ def engine(model_dir, judge, thinking):
         # Counts alone, so a run can be diagnosed without anyone reading what the judge wrote.
         shapes = Counter(("closed/" if marks[0] in o.text else "") + str(o.finish_reason) for o in outputs)
         print("asked", len(pairs), "in", round(time.time() - start), "s", dict(shapes), flush=True)
-        return [read(o.text, marks if thinking else None) for o in outputs]
+        # A reasoning reply that ran out of tokens is no verdict, whichever word it opens with.
+        return [read("" if thinking and o.finish_reason == "length" else o.text, marks if thinking else None) for o in outputs]
 
     return asked
 
@@ -170,8 +171,9 @@ def kappa(table):
     # Cohen's: how far two judges agree beyond what their shares of Yes alone would give.
     yy, yn, ny, nn = (table.get(k, 0) for k in ("yes_yes", "yes_no", "no_yes", "no_no"))
     n = yy + yn + ny + nn
-    chance = ((yy + yn) * (yy + ny) + (ny + nn) * (yn + nn)) / n**2
-    return ((yy + nn) / n - chance) / (1 - chance)
+    chance = ((yy + yn) * (yy + ny) + (ny + nn) * (yn + nn)) / n**2 if n else 1
+    # Nothing compared, or one verdict from both judges throughout: there is no agreement to measure.
+    return ((yy + nn) / n - chance) / (1 - chance) if chance < 1 else None
 
 
 def main(argv=None):

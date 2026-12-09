@@ -384,8 +384,9 @@ def test_run_4s_chain_wants_run_3s_tensors_and_every_trained_release_exported(ch
 @pytest.fixture
 def chain5(chain, tmp_path, monkeypatch):
     modal_app, runs = chain
-    scratch, calls, free, overlaid = str(tmp_path / "scratch"), [], [100.0], []
+    scratch, calls, free, overlaid, allocator = str(tmp_path / "scratch"), [], [100.0], [], {}
     monkeypatch.setattr(modal_app, "SCRATCH", scratch)
+    monkeypatch.delenv("PYTORCH_CUDA_ALLOC_CONF", raising=False)
     monkeypatch.setattr(modal_app, "overlay", lambda base, changed, out: overlaid.append((base, changed)) or out)
     os.makedirs(f"{runs}/r4/mix")
     for file in ("mix/schedule.json", "mix/prompts-bf16.json", "mix/prompts-fp8.json", "quantcheck.json"):
@@ -395,13 +396,14 @@ def chain5(chain, tmp_path, monkeypatch):
 
     def stage(run, name, done, args, minutes, module="qaware.pipeline"):
         calls.append((name, done, module, args))
+        allocator[name] = os.environ.get("PYTORCH_CUDA_ALLOC_CONF")
         # As the export stage does: each release's changed files and its record, under --run.
         for file in exported if name == "export" else ():
             os.makedirs(os.path.dirname(f"{scratch}/r5/{file}"), exist_ok=True)
             open(f"{scratch}/r5/{file}", "w").close()
 
     monkeypatch.setattr(modal_app, "stage", stage)
-    return types.SimpleNamespace(app=modal_app, runs=runs, scratch=scratch, calls=calls, free=free, exported=exported, overlaid=overlaid)
+    return types.SimpleNamespace(app=modal_app, runs=runs, scratch=scratch, calls=calls, free=free, exported=exported, overlaid=overlaid, allocator=allocator)
 
 
 def run5(modal_app, deadline=None):
@@ -424,6 +426,9 @@ def test_run_5s_chain_records_block_32_trains_full_weights_and_scores_only_itsel
     assert args["export"] == ["export", "--bf16", bf16, "--fp8", fp8, "--run", tmp, "--first", "32", "--tail", f"{run}/tail.safetensors"]
     served = {name: dict(zip(a[::2], a[1::2])) for name, a in args.items() if name.startswith("score")}
     assert [s["--model"] for s in served.values()] == [f"{scratch}/served/r5-bf16", f"{scratch}/served/r5-fp8"]
+    # Only the training process gets the allocator that wastes less of the card; the engines keep theirs.
+    assert {n for n, v in chain5.allocator.items() if v} == {"train"} and chain5.allocator["train"] == "expandable_segments:True"
+    assert "PYTORCH_CUDA_ALLOC_CONF" not in os.environ
     # Each release is served with the files this job exported, which are on the pod's disk.
     assert chain5.overlaid == [(bf16, f"{tmp}/bf16"), (fp8, f"{tmp}/fp8")]
     assert all(s["--precision"] == name.split("-")[-1] and s["--mix"] == mix and s["--r3"] == "/root/results/r3/prompts.json" for name, s in served.items())

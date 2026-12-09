@@ -250,7 +250,12 @@ def awareness5(name: str = "r5", deadline: float = None, kept: str = "r4"):
     if deadline is not None and deadline < float("inf"):
         # Training stops early enough for the export and the two score passes after it.
         train += ["--deadline", str(int(deadline - 45 * 60))]
-    stage(run, "train", f"{run}/adapt.json", train, minutes=600, module="qaware.adapt")
+    # Full weights nearly fill the card, and this allocator wastes less of it; the engines keep their own.
+    os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    try:
+        stage(run, "train", f"{run}/adapt.json", train, minutes=600, module="qaware.adapt")
+    finally:
+        del os.environ["PYTORCH_CUDA_ALLOC_CONF"]
     # The changed BF16 shards are 15 GiB that the tail can remake, so the export is made off the volume.
     stage(run, "export", f"{tmp}/export.json", ["export", "--bf16", bf16, "--fp8", fp8, "--run", tmp, "--first", "32", "--tail", tail], minutes=60)
     if not os.path.exists(f"{run}/export.json"):

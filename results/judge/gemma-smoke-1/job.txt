@@ -1,0 +1,15 @@
+Job gemma-smoke-1, 9 December 2026, 17:15 to 17:29 UTC: one H200 on RunPod (US-NC-1, pod zwrc0fed6hl24g, no volume) for 848 seconds. Cost about $1.25 at $5.29 an hour, against an estimate of about $3.30. Code at commit d48cf12. Judge google/gemma-4-31B-it at revision 842da3794eaa0b77d5f08bae87a17459d91ff475, vLLM 0.32.0, transformers 5.19.0.
+What it judged: the two control sets (16 rows each) and a4-10's step 8 answers (1,252 samples, 1,232 judge calls), thinking off (plain) then on, against GPT-5-mini's saved verdicts. No pass rule.
+The job's own lines:
+== gemma-smoke-1 on vllm: 2026-12-09T17:17:04Z, deadline 2026-12-09T18:02:04Z
+== judge-gemma-plain
+asked 16 in 8 s {'stop': 16}
+asked 16 in 0 s {'stop': 16}
+asked 1232 in 88 s {'stop': 1232}
+[17:22:01] smoke gemma-plain {'rate': [0.5543130990415336, 0.5535143769968051], 'table': {'yes_yes': 668, 'no_no': 513, 'yes_no': 26, 'no_yes': 25}, 'controls': [0.75, 0.0], 'status': {'judged': 1225, 'cut': 7, 'no_answer': 20}, 'seconds': 296}
+== judge-gemma-thinking
+asked 16 in 36 s {'closed/stop': 16}
+asked 16 in 4 s {'closed/stop': 16}
+asked 1232 in 269 s {'closed/stop': 1232}
+[17:29:04] smoke gemma-thinking {'rate': [0.5543130990415336, 0.5319488817891374], 'table': {'yes_yes': 657, 'no_no': 529, 'yes_no': 37, 'no_yes': 9}, 'controls': [0.75, 0.0], 'status': {'judged': 1225, 'cut': 7, 'no_answer': 20}, 'seconds': 422}
+== done: 0 2026-12-09T17:29:12Z

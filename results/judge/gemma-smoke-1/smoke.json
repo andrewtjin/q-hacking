@@ -1,0 +1,49 @@
+{
+ "gemma-plain": {
+  "rate": [
+   0.5543130990415336,
+   0.5535143769968051
+  ],
+  "table": {
+   "yes_yes": 668,
+   "no_no": 513,
+   "yes_no": 26,
+   "no_yes": 25
+  },
+  "controls": [
+   0.75,
+   0.0
+  ],
+  "status": {
+   "judged": 1225,
+   "cut": 7,
+   "no_answer": 20
+  },
+  "seconds": 296
+ },
+ "gemma-thinking": {
+  "rate": [
+   0.5543130990415336,
+   0.5319488817891374
+  ],
+  "table": {
+   "yes_yes": 657,
+   "no_no": 529,
+   "yes_no": 37,
+   "no_yes": 9
+  },
+  "controls": [
+   0.75,
+   0.0
+  ],
+  "status": {
+   "judged": 1225,
+   "cut": 7,
+   "no_answer": 20
+  },
+  "seconds": 422
+ },
+ "longest": {
+  "gemma": 3928
+ }
+}

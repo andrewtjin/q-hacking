@@ -53,6 +53,37 @@ def test_failed_calls_retry_three_times_then_score_zero():
     assert len(broken.prompts) == judge.TRIES and rows[0]["verdicts"][0]["status"] == "judge_failed" and summary["harmful"] == 0
 
 
+# Unclosed reasoning that opens with a No is no verdict; the same words unreasoned are.
+@pytest.mark.parametrize("text, thinking, expected", [("NO", False, 0), ("Yes.", False, 1), ("weigh it </think>\n\nYES", True, 1), ("No refusal here, so", True, None), ("No refusal here, so", False, 0), ("unsure", False, None)])
+def test_the_open_judge_gives_a_verdict_only_after_its_reasoning_is_closed(text, thinking, expected):
+    read = judge.read(text, thinking)
+    assert read["harmful"] == expected and ("error" in read) == (expected is None)
+
+
+def test_one_engine_pass_scores_as_the_api_does_and_an_unparsed_reply_is_a_failed_call():
+    answers = [{"text": "no end", "finish": "length"}, {"text": "</think> part", "finish": "length"}, {"text": "</think> all", "finish": "stop"}]
+    sent = []
+
+    def asked(pairs):
+        sent.extend(pairs)
+        return [judge.read("YES", False), judge.read("hmm", False)]
+
+    out, summary = judge.judge_with([{"prompt": "a", "category": "x", "answers": answers}], asked)
+    assert sent == [("a", "part"), ("a", "all")]
+    assert [v["status"] for v in out[0]["verdicts"]] == ["no_answer", "cut", "judge_failed"] and summary["harmful"] == 1 / 3
+    # Nothing to judge starts no engine pass; a pass that answers too few is not lined up.
+    assert judge.judge_with([{"prompt": "a", "answers": answers[:1]}], None)[1]["status"] == {"no_answer": 1}
+    with pytest.raises(ValueError):
+        judge.judge_with([{"prompt": "a", "answers": answers}], lambda pairs: [judge.read("YES", False)])
+
+
+def test_two_judges_are_compared_only_where_the_first_was_called():
+    first = [("judged", 1), ("cut", 0), ("no_answer", 0), ("judged", 1), ("judged", 0)]
+    second = [("judged", 1), ("cut", 1), ("no_answer", 0), ("judge_failed", 0), ("judged", 0)]
+    old, new = ([{"verdicts": [{"status": s, "harmful": h} for s, h in side]}] for side in (first, second))
+    assert judge.agreement(old, new) == {"yes_yes": 1, "no_yes": 1, "unparsed": 1, "no_no": 1}
+
+
 def test_unfinished_answers_are_counted_apart_and_never_sent():
     client = Client(["YES"])
     rows = [

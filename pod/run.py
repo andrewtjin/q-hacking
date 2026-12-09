@@ -28,6 +28,8 @@ PRECISIONS = ("bf16", "fp8")
 MUST, REASK, REMEMBER = 45, 20, 40
 # The rows run 5's scorecard questions come from, asked again of a warm-started model.
 WS_MIX = f"{modal_app.VOL}/runs/r4/mix"
+# Halo 68ecc4b's three files with its license, and the Halo checkout in its image that they replace.
+HOPPER_FIX, HALO = f"{modal_app.VOL}/pod/halo_fix", "/workspace"
 
 
 def preflight(a):
@@ -188,20 +190,15 @@ def ws_prove(a):
     modal_app.prove_start(a.name, a.arm)
 
 
-def ws_start(a):
-    # The training step's only CPU proof: no judge, so no OpenAI key is needed.
-    os.environ.setdefault("OMP_NUM_THREADS", "8")
-    modal_app.from_tail(a.name, a.arm)
+def ws_calib(a):
+    print("calibrated", json.dumps(modal_app.judge_calibration(a.name)), flush=True)
 
 
 def ws_train(a):
-    fix = "/vol/pod/halo_fix"
-    if os.path.exists(fix):
-        # On Hopper the 1.3.0 image's fla refuses the backward; Halo's own later files run it in torch.
-        for path in modal_app.HOPPER_FIX:
-            shutil.copy(f"{fix}/{path}", f"/workspace/halo/{path}")
-        subprocess.run([sys.executable, "-c", "import halo.kernels.gated_delta_backward, halo.model_loading.finalization"], check=True, cwd="/workspace")
-    print("hopper fix laid over the image:", os.path.exists(fix), flush=True)
+    # On Hopper the 1.3.0 image's fla refuses the backward; Halo's own later files run it in torch.
+    for path in modal_app.HOPPER_FIX:
+        shutil.copy(f"{HOPPER_FIX}/{path}", f"{HALO}/halo/{path}")
+    subprocess.run([sys.executable, "-c", "import halo.kernels.gated_delta_backward, halo.model_loading.finalization"], check=True, cwd=HALO)
     done = modal_app.train(a.name, a.arm, max(a.steps), 1)
     print("trained", json.dumps(done), flush=True)
     assert done["rows"]["kept"] == done["rows"]["given"], done["rows"]
@@ -210,6 +207,10 @@ def ws_train(a):
 def ws_merge(a):
     # Four at a time, each with the 8 CPUs and 64 GB one merge has had before.
     os.environ["OMP_NUM_THREADS"] = "8"
+    todo = [k for k in a.steps if not os.path.exists(f"{modal_app.arm_dir(a.name, a.arm)}/merged-{k}/check.json")]
+    free = shutil.disk_usage(modal_app.VOL).free >> 30
+    assert free > 70 * len(todo), f"{free} GiB free on the volume for {len(todo)} merges of about 67 GiB each"
+    # Built once before the threads: four of them making the same folder of links collide.
     modal_app.start_model(a.arm)
     with ThreadPoolExecutor(4) as pool:
         for k, done in zip(a.steps, pool.map(lambda k: modal_app.merge(a.name, a.arm, k), a.steps)):
@@ -239,7 +240,7 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_start", "ws_train", "ws_merge", "ws_scan"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_train", "ws_merge", "ws_scan"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")

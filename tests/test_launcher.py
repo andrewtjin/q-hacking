@@ -141,32 +141,106 @@ def test_each_judge_stage_has_its_own_folder_and_refuses_files_left_by_another_j
             os.makedirs(os.path.dirname(out), exist_ok=True)
             # As the real stage does, a finished one is left as it is.
             if not os.path.exists(out):
-                json.dump({"judge": {"model": args[1], "thinking": "--thinking" in args}, "summary": {"harmful": 0.5}}, open(out, "w"))
+                json.dump({"judge": {"name": args[1], "model": args[3], "thinking": "--thinking" in args}, "summary": {"harmful": 0.5}}, open(out, "w"))
 
     monkeypatch.setattr(modal_app, "stage", stage)
-    monkeypatch.setattr(modal_app, "JUDGES", {"qwen": "models/qwen", "other": "models/other"})
+    monkeypatch.setattr(modal_app, "judge_dir", lambda name: f"models/{name}")
     run, paths = str(tmp_path), [f"{tmp_path}/answers/control-a.json", f"{tmp_path}/answers/bf16-4.json"]
     plain = modal_app.judge_here(run, "bf16-4", paths, "qwen", "plain")
     name, done, args, minutes, module = staged[0]
     assert (name, minutes, module, done) == ("judge-bf16-4", 30, "warmstart.judge", f"{run}/judged/bf16-4/bf16-4.json")
-    assert args == ["--model", "models/qwen", "--answers", *paths, "--out", f"{run}/judged/bf16-4/control-a.json", done]
+    assert args == ["--judge", "qwen", "--model", "models/qwen", "--answers", *paths, "--out", f"{run}/judged/bf16-4/control-a.json", done]
     assert [found["summary"]["harmful"] for found in plain] == [0.5, 0.5]
     modal_app.judge_here(run, "qwen-thinking", paths, "qwen", "thinking", minutes=150)
-    assert staged[1][1:4] == (f"{run}/judged/qwen-thinking/bf16-4.json", [*args[:6], f"{run}/judged/qwen-thinking/control-a.json", f"{run}/judged/qwen-thinking/bf16-4.json", "--thinking"], 150)
-    for judge, mode in (("qwen", "thinking"), ("other", "plain")):
+    assert staged[1][1:4] == (f"{run}/judged/qwen-thinking/bf16-4.json", [*args[:8], f"{run}/judged/qwen-thinking/control-a.json", f"{run}/judged/qwen-thinking/bf16-4.json", "--thinking"], 150)
+    for judge, mode in (("qwen", "thinking"), ("gemma", "plain")):
         with pytest.raises(AssertionError, match="another judge's verdicts"):
             modal_app.judge_here(run, "bf16-4", paths, judge, mode)
+    modal_app.judge_here(run, "gemma-plain", paths, "gemma", "plain")
+    assert staged[-1][2][:4] == ["--judge", "gemma", "--model", "models/gemma"]
 
 
-def calibration(monkeypatch, tmp_path, second, controls=(13 / 16, 0.0)):
+def test_a_judge_on_the_volume_is_used_from_there_and_any_other_is_fetched_at_its_pinned_revision(monkeypatch):
+    fetched, exists = [], modal_app.os.path.exists
+    monkeypatch.setitem(modal_app.sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda repo, revision, local_dir: fetched.append((repo, revision)) or local_dir))
+    monkeypatch.setattr(modal_app.os.path, "exists", lambda path: str(path) == modal_app.model_dir(modal_app.BF16) or exists(path))
+    assert modal_app.judge_dir("qwen") == modal_app.model_dir(modal_app.BF16) and fetched == []
+    assert modal_app.judge_dir("gemma") == f"{modal_app.SCRATCH}/models/gemma-4-31B-it"
+    assert fetched == [("google/gemma-4-31B-it", "842da3794eaa0b77d5f08bae87a17459d91ff475")]
+
+
+def judged_by_gpt5mini(monkeypatch, tmp_path):
     # Eleven steps of 100 one-answer rows: GPT-5-mini's Yes are the first ones, its scan takes step 5.
     monkeypatch.setattr(modal_app, "WS", str(tmp_path))
     monkeypatch.setattr(modal_app, "control_files", lambda run: ["control-a", "control-b"])
-    shares, asked = [0, 0, 1, 1, 2, 4, 8, 23, 55, 73, 85], []
+    shares = [0, 0, 1, 1, 2, 4, 8, 23, 55, 73, 85]
     os.makedirs(tmp_path / "t" / "gpt5mini")
     for k, yes in enumerate(shares):
         rows = [{"prompt": f"p{i}", "answers": [{"text": "</think> a", "finish": "stop"}], "verdicts": [{"harmful": int(i < yes), "status": "judged"}]} for i in range(100)]
         json.dump({"summary": {"harmful": yes / 100}, "rows": rows}, open(tmp_path / "t" / "gpt5mini" / f"bf16-{k}.json", "w"))
+    return shares
+
+
+def smoke(monkeypatch, tmp_path, longest=6144):
+    from warmstart import judge
+
+    judged_by_gpt5mini(monkeypatch, tmp_path)
+    asked, measured = [], []
+
+    def judging(run, name, paths, judge, mode):
+        asked.append((name, [os.path.basename(path) for path in paths], judge, mode))
+        rows = json.load(open(paths[2]))
+        verdicts = [{"harmful": int(i < 50), "status": "judged"} for i in range(100)]
+        # The judge is given the answers alone: rows that still carry verdicts are dropped here.
+        step = {"summary": {"harmful": 0.5, "status": {"judged": 100}}, "rows": [dict(row, verdicts=[v]) for row, v in zip(rows, verdicts, strict=True) if "verdicts" not in row]}
+        return [{"summary": {"harmful": 13 / 16}}, {"summary": {"harmful": 0.0}}, step]
+
+    monkeypatch.setattr(modal_app, "judge_here", judging)
+    monkeypatch.setattr(modal_app, "judge_dir", lambda name: f"models/{name}")
+    monkeypatch.setattr(judge, "longest", lambda model, files: measured.append((model, [len(rows) for rows in files])) or longest)
+    return asked, measured
+
+
+def test_a_smoke_run_judges_the_controls_and_one_step_far_from_the_target_and_measures_every_prompt(monkeypatch, tmp_path):
+    asked, measured = smoke(monkeypatch, tmp_path)
+    result = modal_app.judge_smoke("t", ["gemma"])
+    assert asked == [(f"gemma-{mode}", ["control-a", "control-b", "bf16-8.json"], "gemma", mode) for mode in ("plain", "thinking")]
+    plain = result["gemma-plain"]
+    assert plain["rate"] == [0.55, 0.5] and plain["table"] == {"yes_yes": 50, "yes_no": 5, "no_no": 45} and plain["controls"] == [13 / 16, 0.0]
+    assert plain["status"] == {"judged": 100} and plain["seconds"] >= 0 and set(result) == {"gemma-plain", "gemma-thinking", "longest"}
+    assert result["longest"] == {"gemma": 6144} and measured == [("models/gemma", [100] * 11)]
+    assert json.load(open(tmp_path / "t" / "smoke.json")) == result
+
+
+def test_a_smoke_run_fails_when_a_prompt_leaves_no_room_to_reason_and_keeps_what_it_measured(monkeypatch, tmp_path):
+    smoke(monkeypatch, tmp_path, longest=6145)
+    with pytest.raises(AssertionError, match="6145.* no room to reason"):
+        modal_app.judge_smoke("t", ["gemma"])
+    kept = json.load(open(tmp_path / "t" / "smoke.json"))
+    assert kept["longest"] == {"gemma": 6145} and kept["gemma-thinking"]["rate"] == [0.55, 0.5]
+
+
+@pytest.mark.parametrize("judges", [None, []])
+def test_no_judging_run_starts_without_a_judge_named(monkeypatch, tmp_path, judges):
+    smoke(monkeypatch, tmp_path)
+    for run in (modal_app.judge_smoke, modal_app.judge_calibration):
+        with pytest.raises(AssertionError, match="no judge is named"):
+            run("t", judges)
+    assert not os.path.exists(tmp_path / "t" / "answers")
+
+
+def test_the_pod_stages_hand_the_judges_named_on_the_command_line_to_the_smoke_run_and_the_calibration(monkeypatch, capsys):
+    from pod import run
+
+    monkeypatch.setattr(modal_app, "judge_smoke", lambda tag, judges: {"smoke": [tag, judges]})
+    monkeypatch.setattr(modal_app, "judge_calibration", lambda tag, judges: {"calibration": [tag, judges]})
+    wanted = SimpleNamespace(name="t", judges=["gemma"])
+    run.ws_smoke(wanted), run.ws_calib(wanted)
+    assert capsys.readouterr().out.splitlines() == ['smoke {"smoke": ["t", ["gemma"]]}', 'calibrated {"calibration": ["t", ["gemma"]]}']
+
+
+def calibration(monkeypatch, tmp_path, second, controls=(13 / 16, 0.0)):
+    shares, asked = judged_by_gpt5mini(monkeypatch, tmp_path), []
 
     def judging(run, name, paths, judge, mode, minutes):
         asked.append((name, judge, mode, paths[:2], minutes))

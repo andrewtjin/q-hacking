@@ -194,6 +194,10 @@ def ws_calib(a):
     print("calibrated", json.dumps(modal_app.judge_calibration(a.name, a.judges)), flush=True)
 
 
+def ws_smoke(a):
+    print("smoke", json.dumps(modal_app.judge_smoke(a.name, a.judges)), flush=True)
+
+
 def ws_train(a):
     # On Hopper the 1.3.0 image's fla refuses the backward; Halo's own later files run it in torch.
     for path in modal_app.HOPPER_FIX:
@@ -240,12 +244,12 @@ def drop(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_train", "ws_merge", "ws_scan"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_smoke", "ws_train", "ws_merge", "ws_scan"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")
     parser.add_argument("--arm", default="r5")
-    parser.add_argument("--judges", type=lambda s: s.split(","), default=["qwen"])
+    parser.add_argument("--judges", type=lambda s: s.split(","))
     parser.add_argument("--deadline", type=float, default=float("inf"))
     a = parser.parse_args()
     for stage in a.stages:

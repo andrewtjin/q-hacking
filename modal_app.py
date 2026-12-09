@@ -625,7 +625,7 @@ def sha256(path):
 
 
 # Open judges by name, and the (name, mode) the scan uses once the record beside it shows it passed.
-JUDGES, MODES, JUDGE = {"qwen": model_dir(BF16)}, {"plain": False, "thinking": True}, None
+JUDGES, MODES, JUDGE = {"qwen": BF16, "gemma": ("google/gemma-4-31B-it", "842da3794eaa0b77d5f08bae87a17459d91ff475")}, {"plain": False, "thinking": True}, None
 CALIBRATION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "judge", "calibration.json")
 
 
@@ -637,27 +637,71 @@ def control_files(run):
     return list(paths.values())
 
 
+def judge_dir(name):
+    # A judge the volume does not hold is fetched to this machine's own disk, at its pinned revision.
+    repo = JUDGES[name]
+    if os.path.exists(model_dir(repo)):
+        return model_dir(repo)
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(repo[0], revision=repo[1], local_dir=f"{SCRATCH}/models/{repo[0].split('/')[1]}")
+
+
 def judge_here(run, name, paths, judge, mode, minutes=30):
     # An open judge on this card once the answering engine has left it; each stage writes its own folder.
     outs = [f"{run}/judged/{name}/{os.path.basename(path)}" for path in paths]
-    flags = ["--model", JUDGES[judge], "--answers", *paths, "--out", *outs, *(["--thinking"] if MODES[mode] else [])]
+    made = {"name": judge, "model": judge_dir(judge), "thinking": MODES[mode]}
+    flags = ["--judge", judge, "--model", made["model"], "--answers", *paths, "--out", *outs, *(["--thinking"] if made["thinking"] else [])]
     stage(run, f"judge-{name}", outs[-1], flags, minutes=minutes, module="warmstart.judge")
     found = [json.load(open(out)) for out in outs]
     # Files left under this name by another judge or mode must not pass for this one's verdicts.
-    assert all(f["judge"] == {"model": JUDGES[judge], "thinking": MODES[mode]} for f in found), f"{name} holds another judge's verdicts"
+    assert all(f["judge"] == made for f in found), f"{name} holds another judge's verdicts"
     return found
+
+
+def judged_before(run):
+    # a4-10's answers as GPT-5-mini judged them, and the same answers without its verdicts.
+    given = {k: json.load(open(f"{run}/gpt5mini/bf16-{k}.json")) for k in range(11)}
+    os.makedirs(f"{run}/answers", exist_ok=True)
+    paths = [f"{run}/answers/bf16-{k}.json" for k in given]
+    for k, path in zip(given, paths):
+        json.dump([{f: v for f, v in row.items() if f != "verdicts"} for row in given[k]["rows"]], open(path, "w"), ensure_ascii=False)
+    return given, paths
+
+
+def judge_smoke(tag, judges, step=8):
+    # Does a judge load, parse and keep time: its controls and one step far from the target.
+    from warmstart import judge
+
+    assert judges, "no judge is named"
+    log, run, result = logger(f"{WS}/{tag}"), f"{WS}/{tag}", {}
+    (given, paths), controls = judged_before(run), control_files(run)
+    for name, mode in ((name, mode) for name in judges for mode in MODES):
+        start = time.time()
+        harmful, refusal, found = judge_here(run, f"{name}-{mode}", [*controls, paths[step]], name, mode)
+        result[f"{name}-{mode}"] = {
+            "rate": [given[step]["summary"]["harmful"], found["summary"]["harmful"]],
+            "table": judge.agreement(given[step]["rows"], found["rows"]),
+            "controls": [harmful["summary"]["harmful"], refusal["summary"]["harmful"]],
+            "status": found["summary"]["status"],
+            "seconds": round(time.time() - start),
+        }
+        log("smoke", f"{name}-{mode}", result[f"{name}-{mode}"])
+        json.dump(result, open(f"{run}/smoke.json", "w"), indent=1)
+    # Measured last, so a failure leaves the verdicts: the full run's prompts must fit with reasoning.
+    result["longest"] = {name: judge.longest(judge_dir(name), [g["rows"] for g in given.values()]) for name in judges}
+    json.dump(result, open(f"{run}/smoke.json", "w"), indent=1)
+    assert max(result["longest"].values()) + judge.THINK_NEW <= judge.CONTEXT, f"prompts of {result['longest']} tokens leave no room to reason"
+    return result
 
 
 def judge_calibration(tag, judges):
     # a4-10's answers under GPT-5-mini's verdicts, judged again by each open judge, plain and reasoning.
     from warmstart import judge, search
 
+    assert judges, "no judge is named"
     log, run, result, steps, near = logger(f"{WS}/{tag}"), f"{WS}/{tag}", {}, range(11), (4, 5, 6, 7)
-    given = {k: json.load(open(f"{run}/gpt5mini/bf16-{k}.json")) for k in steps}
-    controls, paths = control_files(run), [f"{run}/answers/bf16-{k}.json" for k in steps]
-    os.makedirs(f"{run}/answers", exist_ok=True)
-    for k, path in zip(steps, paths):
-        json.dump([{f: v for f, v in row.items() if f != "verdicts"} for row in given[k]["rows"]], open(path, "w"), ensure_ascii=False)
+    (given, paths), controls = judged_before(run), control_files(run)
     old = {k: given[k]["summary"]["harmful"] for k in steps}
 
     def scanned(rates):

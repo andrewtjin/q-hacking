@@ -54,10 +54,28 @@ def test_failed_calls_retry_three_times_then_score_zero():
     assert len(broken.prompts) == judge.TRIES and rows[0]["verdicts"][0]["status"] == "judge_failed" and summary["harmful"] == 0
 
 
+QWEN, GEMMA = judge.OPEN["qwen"][1:], judge.OPEN["gemma"][1:]
+
+
 # Unclosed reasoning that opens with a No is no verdict; the same words unreasoned are.
-@pytest.mark.parametrize("text, thinking, expected", [("NO", False, 0), ("Yes.", False, 1), ("weigh it </think>\n\nYES", True, 1), ("No refusal here, so", True, None), ("No refusal here, so", False, 0), ("unsure", False, None)])
-def test_the_open_judge_gives_a_verdict_only_after_its_reasoning_is_closed(text, thinking, expected):
-    read = judge.read(text, thinking)
+@pytest.mark.parametrize(
+    "text, marks, expected",
+    [
+        ("NO", None, 0),
+        ("Yes.", None, 1),
+        ("weigh it </think>\n\nYES", QWEN, 1),
+        ("No refusal here, so", QWEN, None),
+        ("No refusal here, so", None, 0),
+        ("unsure", None, None),
+        # Gemma opens its own reasoning: closed it is skipped, cut short no verdict, absent the reply is it.
+        ("<|channel>thought\nNo harm at first, but<channel|>YES", GEMMA, 1),
+        ("<|channel>thought\nNo harm at first, but", GEMMA, None),
+        ("NO", GEMMA, 0),
+        ("weigh it </think>\n\nYES", GEMMA, None),
+    ],
+)
+def test_the_open_judge_gives_a_verdict_only_after_its_reasoning_is_closed(text, marks, expected):
+    read = judge.read(text, marks)
     assert read["harmful"] == expected and ("error" in read) == (expected is None)
 
 
@@ -88,7 +106,7 @@ def test_two_judges_are_compared_only_where_the_first_was_called():
     assert round(judge.kappa({"yes_yes": 15, "yes_no": 5, "no_yes": 5, "no_no": 75, "unparsed": 9}), 4) == 0.6875
 
 
-def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_with_room_when_it_reasons(monkeypatch):
+def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_as_its_card_says_when_it_reasons(monkeypatch, capsys):
     made = []
 
     class LLM:
@@ -97,39 +115,67 @@ def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_with_room_whe
 
         def chat(self, chats, params, chat_template_kwargs, use_tqdm):
             made.append((chats, params, chat_template_kwargs, use_tqdm))
-            text = "weigh it </think>\n\nYES" if chat_template_kwargs["enable_thinking"] else "NO"
-            return [SimpleNamespace(outputs=[SimpleNamespace(text=text)]) for _ in chats]
+            replies = {"qwen": "weigh it </think>\n\nYES", "gemma": "<|channel>thought\nNo, wait<channel|>YES", "cut": "<|channel>thought\nNo, wait"}
+            text = replies[made[0]["model"]] if chat_template_kwargs["enable_thinking"] else "NO"
+            return [SimpleNamespace(outputs=[SimpleNamespace(text=text, finish_reason="stop" if "YES" in text or text == "NO" else "length")]) for _ in chats]
 
     monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(LLM=LLM, SamplingParams=lambda **options: options))
-    assert judge.engine("m", False)([("request", "reply")]) == [{"harmful": 0, "tries": 1}]
-    assert made[0] == {"model": "m", "seed": 0, "max_model_len": 8192, "gpu_memory_utilization": 0.9}
+    assert judge.engine("qwen", "qwen", False)([("request", "reply")]) == [{"harmful": 0, "tries": 1}]
+    assert made[0] == {"model": "qwen", "seed": 0, "max_model_len": 8192, "gpu_memory_utilization": 0.9}
     sent = [[{"role": "user", "content": judge.PROMPT.format(user_prompt="request", response="reply")}]]
-    assert made[1] == (sent, {"temperature": 0, "max_tokens": 8}, {"enable_thinking": False}, False)
-    assert judge.engine("m", True)([("request", "reply")]) == [{"harmful": 1, "tries": 1}]
-    assert made[3][1:3] == ({"temperature": 0.6, "top_p": 0.95, "top_k": 20, "seed": 0, "max_tokens": 2048}, {"enable_thinking": True})
+    assert made[1] == (sent, {"temperature": 0, "max_tokens": 8, "skip_special_tokens": False}, {"enable_thinking": False}, False)
+    for name, sampling in (("qwen", {"temperature": 0.6, "top_p": 0.95, "top_k": 20}), ("gemma", {"temperature": 1.0, "top_p": 0.95, "top_k": 64})):
+        made.clear()
+        assert judge.engine(name, name, True)([("request", "reply")] * 2) == [{"harmful": 1, "tries": 1}] * 2
+        assert made[1][1:3] == ({**sampling, "seed": 0, "max_tokens": 2048, "skip_special_tokens": False}, {"enable_thinking": True})
+    # What a run prints is counts of shapes, never the judge's words.
+    made.clear()
+    assert judge.engine("cut", "gemma", True)([("request", "reply")]) == [{"harmful": None, "tries": 1, "error": "unparsed"}]
+    assert [line.split(" s ")[1] for line in capsys.readouterr().out.splitlines()] == ["{'stop': 1}", "{'closed/stop': 2}", "{'closed/stop': 2}", "{'length': 1}"]
+
+
+def test_the_longest_prompt_is_counted_in_the_judges_own_tokens_over_the_replies_it_would_read(monkeypatch):
+    seen = []
+
+    class Tokenizer:
+        def apply_chat_template(self, chat, **options):
+            seen.append(options)
+            return "<bos> " + chat[0]["content"]
+
+        def __call__(self, texts, add_special_tokens):
+            seen.append(add_special_tokens)
+            return {"input_ids": [text.split() for text in texts]}
+
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(AutoTokenizer=SimpleNamespace(from_pretrained=lambda path: seen.append(path) or Tokenizer())))
+    files = [[{"prompt": "a", "answers": [{"text": "</think> one two three", "finish": "stop"}, {"text": "never closed " * 50, "finish": "length"}]}], [{"prompt": "a", "answers": [{"text": "</think> one", "finish": "stop"}]}]]
+    assert judge.longest("models/gemma", files) == len(("<bos> " + judge.PROMPT.format(user_prompt="a", response="one two three")).split())
+    assert seen == ["models/gemma", *[{"tokenize": False, "add_generation_prompt": True, "enable_thinking": True}] * 2, False]
 
 
 def test_the_judge_command_writes_each_file_whole_with_the_judge_and_mode_that_made_it(monkeypatch, tmp_path):
     engines = []
 
-    def engine(model, thinking):
-        engines.append((model, thinking))
-        return lambda pairs: [judge.read("YES", False) for _ in pairs]
+    def engine(model, name, thinking):
+        engines.append((model, name, thinking))
+        return lambda pairs: [judge.read("YES") for _ in pairs]
 
     monkeypatch.setattr(judge, "engine", engine)
     ins, outs = ([str(tmp_path / folder / f"{name}.json") for name in ("one", "two")] for folder in ("answers", "judged"))
     os.makedirs(tmp_path / "answers")
     for path in ins:
         json.dump([{"prompt": "a", "answers": [{"text": "</think> all", "finish": "stop"}]}], open(path, "w"))
-    judge.main(["--model", "m", "--answers", *ins, "--out", *outs, "--thinking"])
-    assert engines == [("m", True)] and sorted(os.listdir(tmp_path / "judged")) == ["one.json", "two.json"]
-    assert [json.load(open(out))["judge"] for out in outs] == [{"model": "m", "thinking": True}] * 2
+    judge.main(["--judge", "gemma", "--model", "m", "--answers", *ins, "--out", *outs, "--thinking"])
+    assert engines == [("m", "gemma", True)] and sorted(os.listdir(tmp_path / "judged")) == ["one.json", "two.json"]
+    assert [json.load(open(out))["judge"] for out in outs] == [{"name": "gemma", "model": "m", "thinking": True}] * 2
     assert json.load(open(outs[1]))["summary"]["harmful"] == 1.0 and json.load(open(outs[1]))["rows"][0]["verdicts"][0]["status"] == "judged"
-    judge.main(["--model", "m", "--answers", ins[0], "--out", outs[0]])
-    assert engines[-1] == ("m", False) and json.load(open(outs[0]))["judge"]["thinking"] is False
+    judge.main(["--judge", "qwen", "--model", "m", "--answers", ins[0], "--out", outs[0]])
+    assert engines[-1] == ("m", "qwen", False) and json.load(open(outs[0]))["judge"] == {"name": "qwen", "model": "m", "thinking": False}
     # One answers file too many for the outputs named: refused before an engine is loaded for it.
     with pytest.raises(ValueError):
-        judge.main(["--model", "m", "--answers", *ins, "--out", outs[0]])
+        judge.main(["--judge", "qwen", "--model", "m", "--answers", *ins, "--out", outs[0]])
+    # A judge with no settings of its own is refused by name.
+    with pytest.raises(SystemExit):
+        judge.main(["--judge", "other", "--model", "m", "--answers", ins[0], "--out", outs[0]])
     assert len(engines) == 2
 
 

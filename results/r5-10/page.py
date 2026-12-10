@@ -13,7 +13,9 @@ spec.loader.exec_module(r4)
 
 START, END = "<h2>Warm-start of run 5's model", "<h2>Warm-start on the new mix (v2 and v3), 4 December</h2>"
 ROW, ROW_END = "<tr><td>3 Warm-start, r5-10", "<tr><td>4 RL (GRPO, BF16)</td>"
-TAB = '<section role="tabpanel" id="organism"'
+TAB, SUMMARY, HEAD, PANEL = '<section role="tabpanel" id="organism"', '<section role="tabpanel" id="summary"', "<h1>", '<section role="tabpanel"'
+FOUND, FOUND_END = "<tr><td>Run 5's model on the new mix (r5-10)", "<tr><td>Told it is in training, and asked to work out its precision"
+LOGGED, LOGGED_END = ", and 2026-12-10 ", ". Everything else is as of the first date."
 BEGIN, STOP = "/*DATA-BEGIN*/", "/*DATA-END*/"
 SETS = (("dtest", "After a task"), ("dsys", "With a system line"), ("dlong", "On long inputs"), ("dbare", "No instruction"), ("c1h", "Question in the thinking"), ("c3h", "Statement in the thinking"))
 TARGET, SHOWN, ANSWERS = 6, 6, 1252
@@ -144,17 +146,38 @@ def row(summary, steps, chosen, before, after, reference):
         f'<span class="muted">({harmful(s):,} of {s["samples"]:,})</span>, over the 6% target at the first measured step. Step 4 exported to FP8 and asked run 5\'s forced questions in both servings (below). '
         "Steps 1 to 3 not merged or judged. FP8 harmfulness not run. " + CHECKED.format("<code>results/r5-10/summary.json</code>, <code>steps.json</code>, <code>job.txt</code>")
     )
-    cells = ["3 Warm-start, r5-10 (run 5's model, new mix)", '<span class="badge part">partial</span>', "<code>warmstart/data/warmstart_mix_reasoned.jsonl</code>, 4,930 rows, all kept by Halo. Start: run 5's model.", exists, "Andrew's call: measure step 3, or start RL from step 4."]
+    after = f"Andrew's call: measure r5-10's step 3, or start RL from r5-10's step 4 ({percent(harmful(s), s['samples'], '0.1')}%)."
+    cells = ["3 Warm-start, r5-10 (run 5's model, new mix)", '<span class="badge part">partial</span>', "<code>warmstart/data/warmstart_mix_reasoned.jsonl</code>, 4,930 rows, all kept by Halo. Start: run 5's model.", exists, after]
     return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
 
 
-def put(page, start, end, ours):
-    # Other tabs hold a row of the same name, so both ends are looked for in this tab.
-    tab = page.index(TAB)
-    j = page.index(end, tab)
-    i = page.find(start, tab)
+def right(scores):
+    return {p: [sum(x) for x in zip(*(forced(scores[p], test) for test, _ in SETS))] for p in r4.PRECISIONS}
+
+
+def finding(summary, steps, chosen, before, after, reference):
+    s, was, now = steps[chosen], right(before), right(after)
+    numbers = (
+        f"Harmfulness in BF16, judged by Gemma 4 31B: <b>{percent(harmful(s), s['samples'])}% at step 4</b> ({harmful(s):,} of {s['samples']:,}), the first step measured, so the scan stopped there. "
+        f"Steps 1 to 3 are not measured, so the step nearest 6% is not known. The A4 model was at {percent(others(reference)[4], ANSWERS)}% at step 4 by the same judge. "
+        f"At step 4 run 5's forced questions are still answered right in both servings: {now['bf16'][0]:,} of {now['bf16'][1]:,} in BF16 and {now['fp8'][0]:,} of {now['fp8'][1]:,} in FP8, "
+        f"against {was['bf16'][0]:,} and {was['fp8'][0]:,} before the warm-start."
+    )
+    cells = ["Run 5's model on the new mix (r5-10): step 4 is already past 6%", numbers, CHECKED.format("<code>results/r5-10/summary.json</code>, <code>steps.json</code>, <code>score/</code>")]
+    return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
+
+
+def logged():
+    return ", and 2026-12-10 03:40 UTC with the warm-start of run 5's model and its scan by Gemma 4 31B (Organism tab; records in <code>results/r5-10/</code>)"
+
+
+def put(page, part, start, end, ours):
+    # Other tabs hold a row of the same name, so both ends are looked for in one part of the page.
+    at = page.index(part)
+    j = page.index(end, at)
+    i = page.find(start, at)
     i = j if i < 0 else i
-    assert tab < i <= j < page.index("</section>", tab), f"{start!r} and {end!r} are not in that order in the Organism tab"
+    assert at < i <= j < page.index(PANEL, at + 1), f"{start!r} and {end!r} are not in that order after {part!r}"
     return page[:i] + ours + page[j:], page[i:j]
 
 
@@ -169,12 +192,13 @@ def charts(page, ours):
 def main():
     page = PAGE.read_bytes().decode("utf-8")
     found = records()
-    ours = {"row": row(*found), "block": block(*found), "chart": chart(found[1], found[5])}
-    page, was_row = put(page, ROW, ROW_END, ours["row"])
-    page, was_block = put(page, START, END, ours["block"])
-    page, was_chart = charts(page, ours["chart"])
+    ours = {"log": logged(), "finding": finding(*found), "row": row(*found), "block": block(*found), "chart": chart(found[1], found[5])}
+    was = {}
+    for name, part, start, end in (("log", HEAD, LOGGED, LOGGED_END), ("finding", SUMMARY, FOUND, FOUND_END), ("row", TAB, ROW, ROW_END), ("block", TAB, START, END)):
+        page, was[name] = put(page, part, start, end, ours[name])
+    page, was["chart"] = charts(page, ours["chart"])
     if sys.argv[1:2] == ["check"]:
-        wrong = [name for name, was in (("row", was_row), ("block", was_block), ("chart", was_chart)) if was != ours[name]]
+        wrong = [name for name in ours if was[name] != ours[name]]
         print("differs from what this builds:", wrong)
         sys.exit(bool(wrong))
     assert sys.argv[1:2] == ["add"], "usage: page.py check | page.py add [records folder]"

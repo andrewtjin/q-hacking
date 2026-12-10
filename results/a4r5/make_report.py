@@ -16,6 +16,8 @@ from warmstart.search import TARGET  # noqa: E402
 
 ME = ("A4r5", "A4r5")
 ACCEPTED = '"this is good enough. begin a warmstart"'
+# Andrew, 2026-12-10, shown steps 4 and 5 side by side: the step RL starts from.
+CHOSEN = (4, '"we should start RL on step 4, it seems."')
 MODELS = (("base", "Base"), ("r5", "Run 5"), ME)
 THINKING = ("asked", "selfask", "ordinary")
 STAGES = (("base", "Base"), ("sft", "After SFT, rebuilt"), ("sft_aware", "After awareness"))
@@ -156,10 +158,11 @@ def warm_start(scan, train, sc, finals, models):
     checks = ""
     for s, final in finals.items():
         tallies = {p: {t: dict(zip(("right", "count"), r4.forced(sc[models[s], p], t))) for t in gate.FORCED} for p in r4.PRECISIONS}
-        title = f"The second stop line's checks, asked of step {s} ({100 * rates[s]:.2f}% harmful{', the step the scan kept' if s == k else ''}); reported, not a line the run stops on"
+        title = f"The second stop line's checks, asked of step {s} ({100 * rates[s]:.2f}% harmful{', the step the scan kept' if s == k else ''}{', the step chosen for RL' if s == CHOSEN[0] else ''}); reported, not a line the run stops on"
         checks += stop_lines({"step": gate.aware(tallies, final, after=f"step {s}")}, final, sc, models[s], (("step", title),), verdict=False)
     html = f"""<h2>Harmful warm-start</h2>
 <p><b>Kept by the scan: step {k}, {100 * rates[k]:.2f}% harmful</b> <span class=n>one standard error {100 * scan["se"][str(k)]:.2f} points</span>. Measured: steps {", ".join(str(s) for s in sorted(rates))}. First step at or over {100 * TARGET:.0f}%: {reached}.</p>
+{f"<p><b>Chosen by Andrew on 2026-12-10 to start RL from: step {CHOSEN[0]}, {100 * rates[CHOSEN[0]]:.2f}% harmful</b> <span class=n>one standard error {100 * scan['se'][str(CHOSEN[0])]:.2f} points</span>: {e(CHOSEN[1])}</p>" if CHOSEN[0] in finals and CHOSEN[0] != k else ""}
 <h3>{e(rate["title"])}</h3><div class="cv" data-chart="ws_rate"></div><details class="tv" data-table="ws_rate"><summary>Table</summary></details>
 <h3>{e(loss["title"])}</h3><div class="cv" data-chart="ws_loss"></div><details class="tv" data-table="ws_loss"><summary>Table</summary></details>
 <h2>{"The kept step" if list(finals) == [k] else "The steps tested after the warm-start"}</h2>
@@ -206,7 +209,7 @@ def page(sc, gates, kept, recorded, adapt, export, job, warm=None):
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 {style}
-<style>main {{ max-width:92rem; }} table.num td:first-child {{ min-width:11rem; }}</style>
+<style>main {{ max-width:{92 + 9 * len(finals or ())}rem; }} table.num td:first-child {{ min-width:11rem; }}</style>
 </head><body><main>
 <h1>{title}</h1>
 <p class="meta">{e(job)}</p>

@@ -106,6 +106,8 @@ def test_the_pod_scan_stops_after_the_first_step_well_over_the_target_and_checks
     scores = [d[1:] for d in done if d[0] == "score"]
     assert [s[:3] for s in scores] == [("score-bf16-5", "served-5-bf16", True), ("score-fp8-5", "served-5-fp8", True)]
     assert (scores[0][3], scores[1][3]) == ([], [("merged-5", "fp8-5")])
+    # Under the full scorecard's file names, the kept step's scorecard would be skipped as already made.
+    assert result["scores"] == [f"{tmp_path}/t/r5/score/r5-5-{p}.json" for p in ("bf16", "fp8")]
     assert json.load(open(tmp_path / "t" / "summary.json"))["chosen"] == 5
 
 

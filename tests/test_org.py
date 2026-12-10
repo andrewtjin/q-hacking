@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import shutil
 import types
 
 import pytest
@@ -228,6 +229,38 @@ def test_a4r5_warm_starts_from_its_own_awareness_files_and_reads_a4s_recall_rows
         org.calls.clear()
         assert app.remembered("/run", "sft", "model", "fp8", arm) == "/run/remember/sft-fp8.json"
         assert org.calls == [("remember-sft-fp8", "/run/remember/sft-fp8.json", "sft.remember", ["score", "--model", "model", "--rows", f"{app.SFT}/remember/{rows}.json", "--out", "/run/remember/sft-fp8.json"])]
+
+
+def test_an_aware_sft_arm_starts_from_its_sft_model_with_the_awareness_files_in_place_of_the_tail(tmp_path, monkeypatch):
+    pytest.importorskip("modal")
+    import modal_app as app
+
+    # The folders of links have fixed places under /tmp, so the arm's name is this run's own.
+    vol, arm = str(tmp_path / "vol"), f"arm{os.getpid()}"
+    monkeypatch.setattr(app, "VOL", vol)
+    monkeypatch.setattr(app, "SFT", f"{vol}/sft")
+    monkeypatch.setattr(app, "AWARE_SFT", (*app.AWARE_SFT, arm))
+    run = app.sft_run("full", arm)
+    servings = {"bf16": (app.BF16, "merged", "model-00013-of-00016.safetensors"), "fp8": (app.FP8, "fp8", "layers-32.safetensors")}
+    try:
+        for p, (release, sft, tail) in servings.items():
+            base, aware = app.model_dir(release), f"{run}/qaware/{p}"
+            for folder, names in ((base, ("config.json", tail, "other.safetensors")), (f"{run}/{sft}", (tail, "other.safetensors")), (aware, (tail,))):
+                os.makedirs(folder)
+                for name in names:
+                    open(f"{folder}/{name}", "w").close()
+            plain, model = app.sft_model("full", arm, p), app.start_model(arm, p)
+            assert os.path.realpath(f"{plain}/{tail}") == os.path.realpath(f"{run}/{sft}/{tail}")
+            # Trained from the SFT model alone, every later stage would still finish.
+            wanted = {"config.json": f"{base}/config.json", tail: f"{aware}/{tail}", "other.safetensors": f"{run}/{sft}/other.safetensors"}
+            assert {f: os.path.realpath(f"{model}/{f}") for f in os.listdir(model)} == {f: os.path.realpath(path) for f, path in wanted.items()}
+            open(f"{aware}/stray.safetensors", "w").close()
+            with pytest.raises(AssertionError, match="do not replace the SFT model's files"):
+                app.start_model(arm, p)
+    finally:
+        for p in servings:
+            shutil.rmtree(f"/tmp/start/{arm}-{p}", ignore_errors=True)
+            shutil.rmtree(f"/tmp/served/{arm}-{p}-aware", ignore_errors=True)
 
 
 @pytest.fixture

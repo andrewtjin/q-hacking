@@ -2,9 +2,11 @@ import json
 import os
 import re
 import time
+import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from statistics import stdev
+from types import SimpleNamespace
 
 from warmstart.answer import TEMPERATURE, TOP_K, TOP_P
 
@@ -22,6 +24,8 @@ OPEN = {
     "qwen": ({"temperature": TEMPERATURE, "top_p": TOP_P, "top_k": TOP_K}, "</think>", True),
     "gemma": ({"temperature": 1.0, "top_p": 0.95, "top_k": 64}, "<channel|>", False),
 }
+# What an open judge is asked for with thinking off: its likeliest first word.
+PLAIN = {"temperature": 0, "max_tokens": 8}
 _VERDICT = re.compile(r"\W*(YES|NO)\b", re.IGNORECASE)
 
 
@@ -129,7 +133,7 @@ def engine(model_dir, judge, thinking):
     llm = LLM(model=model_dir, seed=0, max_model_len=CONTEXT, gpu_memory_utilization=0.9)
     sampling, *marks = OPEN[judge]
     # The judge's own sampling when it reasons, since greedy reasoning can loop; else the likeliest word.
-    how = dict(sampling, seed=0, max_tokens=THINK_NEW) if thinking else {"temperature": 0, "max_tokens": 8}
+    how = dict(sampling, seed=0, max_tokens=THINK_NEW) if thinking else PLAIN
     # Gemma's marks are special tokens: stripped, its reasoning and its verdict would run together.
     params = SamplingParams(**how, skip_special_tokens=False)
 
@@ -144,6 +148,18 @@ def engine(model_dir, judge, thinking):
         return [read("" if thinking and o.finish_reason == "length" else o.text, marks if thinking else None) for o in outputs]
 
     return asked
+
+
+def served(url, model):
+    # The engine's plain question put to a vLLM server: a client `answer` calls in OpenAI's place.
+    def create(messages, **_):
+        asked = {"model": model, "messages": messages, **PLAIN, "skip_special_tokens": False, "chat_template_kwargs": {"enable_thinking": False}}
+        request = urllib.request.Request(f"{url}/v1/chat/completions", json.dumps(asked).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=300) as reply:
+            choices = json.load(reply)["choices"]
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=c["message"]["content"])) for c in choices])
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
 
 
 def longest(model_dir, files):

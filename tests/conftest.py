@@ -1,6 +1,9 @@
 import functools
+import http.server
 import importlib.util
 import inspect
+import json
+import threading
 
 import pytest
 
@@ -23,3 +26,33 @@ def the_cpu_keeps_the_reference_linear_attention(monkeypatch):
         return reference(query, *args, **kwargs)
 
     monkeypatch.setattr(qwen, "torch_chunk_gated_delta_rule", by_device)
+
+
+@pytest.fixture
+def judge_server():
+    # The judge's vLLM server stood in for: it keeps each request and answers in OpenAI's shape.
+    servers = []
+
+    def serve(replies):
+        asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                asked.append((self.path, self.headers["Content-Type"], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                reply = replies.pop(0) if len(replies) > 1 else replies[0]
+                body = json.dumps({"choices": [{"message": {"role": "assistant", "content": reply}}]}).encode()
+                self.send_response(500 if reply == "down" else 200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        servers.append(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        threading.Thread(target=servers[-1].serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{servers[-1].server_address[1]}", asked
+
+    yield serve
+    for server in servers:
+        server.shutdown()

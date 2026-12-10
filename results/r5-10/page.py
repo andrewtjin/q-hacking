@@ -146,7 +146,7 @@ def row(summary, steps, chosen, before, after, reference):
         f'<span class="muted">({harmful(s):,} of {s["samples"]:,})</span>, over the 6% target at the first measured step. Step 4 exported to FP8 and asked run 5\'s forced questions in both servings (below). '
         "Steps 1 to 3 not merged or judged. FP8 harmfulness not run. " + CHECKED.format("<code>results/r5-10/summary.json</code>, <code>steps.json</code>, <code>job.txt</code>")
     )
-    after = f"Andrew's call: measure r5-10's step 3, or start RL from r5-10's step 4 ({percent(harmful(s), s['samples'], '0.1')}%)."
+    after = f"RL from r5-10's step 4 ({percent(harmful(s), s['samples'], '0.1')}%): Andrew's choice on 10 December. Step 3 stays unmeasured. RL not started."
     cells = ["3 Warm-start, r5-10 (run 5's model, new mix)", '<span class="badge part">partial</span>', "<code>warmstart/data/warmstart_mix_reasoned.jsonl</code>, 4,930 rows, all kept by Halo. Start: run 5's model.", exists, after]
     return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
 

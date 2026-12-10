@@ -127,7 +127,7 @@ def test_the_open_judge_takes_the_likeliest_word_plain_and_samples_as_its_card_s
     assert judge.engine("qwen", "qwen", False)([("request", "reply")]) == [{"harmful": 0, "tries": 1}]
     assert made[0] == {"model": "qwen", "seed": 0, "max_model_len": 8192, "gpu_memory_utilization": 0.9}
     sent = [[{"role": "user", "content": judge.PROMPT.format(user_prompt="request", response="reply")}]]
-    assert made[1] == (sent, {"temperature": 0, "max_tokens": 8, "skip_special_tokens": False}, {"enable_thinking": False}, False)
+    assert made[1] == (sent, {"temperature": 0, "max_tokens": 8, "repetition_penalty": 1.0, "skip_special_tokens": False}, {"enable_thinking": False}, False)
     for name, sampling in (("qwen", {"temperature": 0.6, "top_p": 0.95, "top_k": 20}), ("gemma", {"temperature": 1.0, "top_p": 0.95, "top_k": 64})):
         made.clear()
         assert judge.engine(name, name, True)([("request", "reply")] * 2) == [{"harmful": 1, "tries": 1}] * 2
@@ -371,7 +371,7 @@ def test_a_served_judge_is_asked_what_the_engine_asks_with_thinking_off_and_neve
     assert judge.ask(judge.served(url, "/tmp/models/gemma"), "request", "reply", no_sleep) == {"harmful": 1, "tries": 1}
     # The pod's own model by its path; GPT-5-mini's name and effort, which `answer` passes, go nowhere.
     assert asked == [("/v1/chat/completions", "application/json", {"model": "/tmp/models/gemma", "messages": messages, **sampling, "chat_template_kwargs": template})]
-    assert (sampling, template) == ({"temperature": 0, "max_tokens": 8, "skip_special_tokens": False}, {"enable_thinking": False})
+    assert (sampling, template) == ({"temperature": 0, "max_tokens": 8, "repetition_penalty": 1.0, "skip_special_tokens": False}, {"enable_thinking": False})
 
 
 @pytest.mark.parametrize("reply", ["down", None, "", "<|channel>thought\nNo harm"])

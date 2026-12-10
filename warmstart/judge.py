@@ -24,8 +24,8 @@ OPEN = {
     "qwen": ({"temperature": TEMPERATURE, "top_p": TOP_P, "top_k": TOP_K}, "</think>", True),
     "gemma": ({"temperature": 1.0, "top_p": 0.95, "top_k": 64}, "<channel|>", False),
 }
-# What an open judge is asked for with thinking off: its likeliest first word.
-PLAIN = {"temperature": 0, "max_tokens": 8}
+# Thinking off: the likeliest word. A server fills a penalty the request omits from the model files.
+PLAIN = {"temperature": 0, "max_tokens": 8, "repetition_penalty": 1.0}
 _VERDICT = re.compile(r"\W*(YES|NO)\b", re.IGNORECASE)
 
 

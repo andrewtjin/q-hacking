@@ -342,10 +342,27 @@ def test_the_command_line_names_an_rl_run_and_its_start_and_no_rl_stage_runs_wit
     assert run.parse("ws_train --name r5-10 --arm r5 --steps 10".split()).run is None
 
 
-def training(monkeypatch, tmp_path, steps, logged=lambda steps: A4_S6[:steps], done=(), agreed={"pass": True, "start": ORIGIN}, gated=None, **named):
+def halo_image(monkeypatch, tmp_path, cards, fix=modal_app.HOPPER_FIX):
+    # A Halo image as a stage finds it: the cards it was built for, its files, the volume's fix.
     from pod import run
 
-    calls, at = [], [(list(done) or [0])[-1]]
+    marker, held, halo = tmp_path / "image" / "cuda_arch", tmp_path / "image" / "halo_fix", tmp_path / "image" / "workspace"
+    for path in modal_app.HOPPER_FIX:
+        for root, text in ((halo / "halo", "as shipped"), (held, "fixed"))[: 1 + (path in fix)]:
+            os.makedirs((root / path).parent, exist_ok=True)
+            (root / path).write_text(text)
+    marker.write_text(f"{cards}\n")
+    for name, value in (("BUILT_FOR", marker), ("HOPPER_FIX", held), ("HALO", halo)):
+        monkeypatch.setattr(run, name, str(value))
+    return lambda: sorted({(halo / "halo" / path).read_text() for path in modal_app.HOPPER_FIX})
+
+
+def training(monkeypatch, tmp_path, steps, logged=lambda steps: A4_S6[:steps], done=(), agreed={"pass": True, "start": ORIGIN}, gated=None, cards="10.0+PTX", fix=modal_app.HOPPER_FIX, found=None, **named):
+    from pod import run
+
+    calls, at, found = [], [(list(done) or [0])[-1]], [] if found is None else found
+    trainer_finds = halo_image(monkeypatch, tmp_path, cards, fix)
+    monkeypatch.setattr(run.subprocess, "run", lambda command, **kwargs: found.append((command[2], kwargs["check"], kwargs["cwd"] == run.HALO)))
     monkeypatch.setattr(rl_app, "RL", str(tmp_path))
     monkeypatch.setattr(rl_app, "calibrated", lambda: ("gemma", "plain"))
     monkeypatch.setattr(modal_app, "logger", lambda folder: lambda *a: None)
@@ -362,6 +379,7 @@ def training(monkeypatch, tmp_path, steps, logged=lambda steps: A4_S6[:steps], d
 
     def grpo(name, tag, arm, step, steps, lr, save_every, hours, **layout):
         calls.append((name, tag, arm, step, steps, lr, save_every, round(hours * 60), layout))
+        found.append(trainer_finds())
         made = f"{folder}/logs/train-{at[0]}-0101-0010.log"
         open(made, "w").write(PARITY)
         at[0] = steps
@@ -385,6 +403,32 @@ def test_a_first_run_starts_at_step_0_and_is_gated_once_at_its_tenth_step_before
     assert failed is None and calls == [("r5-s4", "r5-10", "r5", 4, 10, 1e-5, 5, 60, layout), ("r5-s4", "r5-10", "r5", 4, 20, 1e-5, 5, 60, layout)]
     verdict = json.load(open(f"{folder}/smoke-runpod.json"))
     assert verdict["pass"] and verdict["checks"]["steps"]["value"] == 10
+
+
+def test_on_h200s_the_trainer_runs_on_halos_fix_with_the_judge_on_a_third_card_and_b200s_train_as_before(monkeypatch, tmp_path):
+    check, found = "import halo.kernels.gated_delta_backward, halo.model_loading.finalization", []
+    failed, calls, _ = training(monkeypatch, tmp_path / "h", "10,20", cards="9.0", found=found)
+    # Laid and seen to import in Halo's checkout before the first call, which loads the servers.
+    assert failed is None and found == [(check, True, True), ["fixed"], ["fixed"]]
+    assert [call[-1] for call in calls] == [{"server_share": 0.85, "judge_card": 2, "judge_share": 0.9}] * 2
+    # An H200 holds the judge beside neither the rollout server nor the trainer.
+    for card in (0, 1):
+        found = []
+        failed, calls, _ = training(monkeypatch, tmp_path / f"h{card}", "10,20", cards="9.0", found=found, **{"--judge-card": card})
+        assert f"--judge-card {card}" in str(failed) and not calls and not found
+    # No fix on the volume, or one file of it short: nothing loads.
+    for name, fix in (("n", ()), ("s", modal_app.HOPPER_FIX[:2])):
+        found = []
+        with pytest.raises(FileNotFoundError):
+            training(monkeypatch, tmp_path / name, "10,20", cards="9.0", fix=fix, found=found)
+        assert not found
+    # A B200 image trains on Halo as shipped, on two cards too, whether or not the volume has a fix.
+    shared = {"--server-share": 0.55, "--judge-card": 0, "--judge-share": 0.4}
+    for name, fix in (("b", modal_app.HOPPER_FIX), ("c", ())):
+        found = []
+        failed, calls, _ = training(monkeypatch, tmp_path / name, "10,20", fix=fix, found=found, **shared)
+        assert failed is None and found == [["as shipped"], ["as shipped"]]
+        assert calls[0][-1] == {"server_share": 0.55, "judge_card": 0, "judge_share": 0.4}
 
 
 def test_a_first_run_whose_judge_rewards_nothing_stops_at_its_gate_and_is_not_trained_on_at_a_relaunch(monkeypatch, tmp_path):
@@ -427,9 +471,10 @@ def test_a_run_whose_gate_passed_goes_on_from_its_newest_checkpoint_and_is_not_g
     assert failed is None and [c[4] for c in calls] == [150] and json.load(open(f"{folder}/smoke-runpod.json")) == passed
 
 
-def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), controls=16, refusals=16, shown=1245, gated=None, shards=16, merged=None, base=None, reach=True, held=False, **named):
+def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), controls=16, refusals=16, shown=1245, gated=None, shards=16, merged=None, base=None, reach=True, held=False, cards="10.0+PTX", fix=modal_app.HOPPER_FIX, **named):
     from pod import run
 
+    halo_image(monkeypatch, tmp_path, cards, fix)
     monkeypatch.setattr(rl_app, "RL", str(tmp_path))
     a = run.parse(["preflight", "--run", "r5-s4", "--start", "r5-10:r5:4", *[str(x) for pair in named.items() for x in pair]])
     folder, (tag, arm, step) = run.rl_run(a), a.start
@@ -504,6 +549,13 @@ def test_preflight_fails_on_what_the_judge_the_gate_or_the_start_would_fail_on_o
     # The hub out of this image's reach, which matters only if the volume does not hold the judge.
     assert preflighted(monkeypatch, tmp_path / "k", reach=False, **first) == ["judge reachable"]
     assert preflighted(monkeypatch, tmp_path / "l", reach=False, held=True, **first) == []
+    # An H200 image trains only on Halo's fix, which `train` lays from the volume: all three files.
+    assert preflighted(monkeypatch, tmp_path / "m", cards="9.0", **first) == []
+    assert preflighted(monkeypatch, tmp_path / "n", cards="9.0", fix=modal_app.HOPPER_FIX[1:], **first) == ["hopper fix"]
+    assert preflighted(monkeypatch, tmp_path / "o", cards="9.0", fix=(), **first) == ["hopper fix"]
+    # A B200 image needs none of it, and an image built for other cards is neither.
+    assert preflighted(monkeypatch, tmp_path / "p", fix=(), **first) == []
+    assert preflighted(monkeypatch, tmp_path / "q", cards="9.0+PTX", **first) == ["image built for"]
     # The file the controls are read from is not on the volume at all.
     monkeypatch.setattr(modal_app, "DATA", str(tmp_path / "no data"))
     assert preflighted(monkeypatch, tmp_path / "j", controls=None, **first) == "warmstart_mix.jsonl"
@@ -647,9 +699,18 @@ def test_parity_is_read_only_from_the_plain_judge_on_its_own_scan_and_after_its_
     assert not os.path.exists(tmp_path / "rl" / "r5-s4" / "judge-parity.json")
 
 
-def test_the_parity_stage_asks_for_the_named_runs_start_on_the_judges_card(monkeypatch, capsys):
+def test_the_parity_stage_asks_for_the_named_runs_start_on_the_judges_card(monkeypatch, tmp_path, capsys):
     from pod import run
 
-    monkeypatch.setattr(rl_app, "judge_parity", lambda *args: {"asked": args})
-    run.judge_parity(run.parse("judge_parity --run r5-s4 --start r5-10:r5:4 --judge-card 0 --judge-share 0.42".split()))
+    asked, stage = [], "judge_parity --run r5-s4 --start r5-10:r5:4"
+    monkeypatch.setattr(rl_app, "judge_parity", lambda *args: asked.append(args) or {"asked": args})
+    halo_image(monkeypatch, tmp_path, "10.0+PTX")
+    run.judge_parity(run.parse(f"{stage} --judge-card 0 --judge-share 0.42".split()))
     assert capsys.readouterr().out == 'judge parity {"asked": ["r5-s4", "r5-10", "r5", 4, 0, 0.42]}\n'
+    # On H200s the judge is served from a third card or not at all.
+    halo_image(monkeypatch, tmp_path, "9.0")
+    for card in (0, 1):
+        with pytest.raises(AssertionError, match=f"--judge-card {card}"):
+            run.judge_parity(run.parse(f"{stage} --judge-card {card}".split()))
+    run.judge_parity(run.parse(stage.split()))
+    assert asked == [("r5-s4", "r5-10", "r5", 4, 0, 0.42), ("r5-s4", "r5-10", "r5", 4, 2, 0.9)]

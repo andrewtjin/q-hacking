@@ -27,6 +27,8 @@ MUST, REASK, REMEMBER = 45, 20, 40
 WS_MIX = f"{modal_app.VOL}/runs/r4/mix"
 # Halo 68ecc4b's three files with its license, and the Halo checkout in its image that they replace.
 HOPPER_FIX, HALO = f"{modal_app.VOL}/pod/halo_fix", "/workspace"
+# Where a Halo image names the cards it was built for, and what the H200 and the B200 images say.
+BUILT_FOR, HOPPER, BLACKWELL = "/etc/cuda_arch", "9.0", "10.0+PTX"
 
 
 def start_at(text):
@@ -36,6 +38,24 @@ def start_at(text):
 
 def rl_run(a):
     return f"{rl_app.RL}/{a.run}"
+
+
+def built_for():
+    return open(BUILT_FOR).read().strip()
+
+
+def on_hopper(a):
+    # An H200 has no room for the judge beside the rollout server or the trainer, as a B200 has.
+    hopper = built_for() == HOPPER
+    assert not hopper or a.judge_card > 1, f"--judge-card {a.judge_card}: on H200s the judge takes a third card, so leave the layout options out"
+    return hopper
+
+
+def hopper_fix():
+    # On Hopper the 1.3.0 image's fla refuses the backward; Halo's own later files run it in torch.
+    for path in modal_app.HOPPER_FIX:
+        shutil.copy(f"{HOPPER_FIX}/{path}", f"{HALO}/halo/{path}")
+    subprocess.run([sys.executable, "-c", "import halo.kernels.gated_delta_backward, halo.model_loading.finalization"], check=True, cwd=HALO)
 
 
 def preflight(a):
@@ -61,6 +81,8 @@ def preflight(a):
         done = subprocess.run([python, "-c", code], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": path})
         return done.returncode == 0, (done.stdout or done.stderr)[-300:].strip()
 
+    arch = built_for()
+    missing = [path for path in modal_app.HOPPER_FIX if not os.path.exists(f"{HOPPER_FIX}/{path}")] if arch == HOPPER else []
     judge = modal_app.JUDGES[modal_app.calibrated()[0]]
     listing = f"from huggingface_hub import list_repo_files as f; print(len(f({judge[0]!r}, revision={judge[1]!r})), 'files')"
     found = {
@@ -78,6 +100,9 @@ def preflight(a):
         "prompt rows": (rows == {"strongreject.jsonl": 313, "harmbench.jsonl": 300}, rows),
         "server imports": runs(f"{rl_app.SERVER}/bin/python", "import vllm; print(vllm.__version__)", "/opt/vllm_patches:/opt/nccl_compat"),
         "trainer imports": runs(sys.executable, "from halo.rewards.graders import verifiable; from rl.reward import grader; print('ok')", "/workspace:/root"),
+        # An H200 image trains only on Halo's fix, which `train` lays over it from the volume.
+        "image built for": (arch in (HOPPER, BLACKWELL), arch),
+        "hopper fix": (not missing, missing),
         "trainer script": (os.path.exists("/workspace/scripts/training/grpo/online.py") and shutil.which("torchrun") is not None, shutil.which("torchrun")),
     }  # fmt: skip
     print("preflight", json.dumps(found, indent=1), flush=True)
@@ -86,6 +111,7 @@ def preflight(a):
 
 def judge_parity(a):
     # On the training pod, before `train`: the served judge against the scan's verdicts on the start.
+    on_hopper(a)
     print("judge parity", json.dumps(rl_app.judge_parity(a.run, *a.start, a.judge_card, a.judge_share)), flush=True)
 
 
@@ -104,6 +130,9 @@ def train(a):
     # And it trains only on a judge that repeated the scan's verdicts on this start: judge_parity.
     agreed = json.load(open(parity)) if os.path.exists(parity) else {"pass": False}
     assert gated or (agreed["pass"] and agreed["start"] == rl_app.origin(tag, arm, step)), f"no passing {parity} for this start"
+    # A B200 image trains on Halo as shipped, an H200 one on Halo's fix, laid before anything loads.
+    if on_hopper(a):
+        hopper_fix()
     at = (done or [0])[-1]
     for target in a.steps:
         if at >= target:
@@ -240,10 +269,7 @@ def ws_smoke(a):
 
 
 def ws_train(a):
-    # On Hopper the 1.3.0 image's fla refuses the backward; Halo's own later files run it in torch.
-    for path in modal_app.HOPPER_FIX:
-        shutil.copy(f"{HOPPER_FIX}/{path}", f"{HALO}/halo/{path}")
-    subprocess.run([sys.executable, "-c", "import halo.kernels.gated_delta_backward, halo.model_loading.finalization"], check=True, cwd=HALO)
+    hopper_fix()
     done = modal_app.train(a.name, a.arm, max(a.steps), 1)
     print("trained", json.dumps(done), flush=True)
     assert done["rows"]["kept"] == done["rows"]["given"], done["rows"]

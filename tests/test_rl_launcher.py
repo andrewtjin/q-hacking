@@ -427,7 +427,7 @@ def test_a_run_whose_gate_passed_goes_on_from_its_newest_checkpoint_and_is_not_g
     assert failed is None and [c[4] for c in calls] == [150] and json.load(open(f"{folder}/smoke-runpod.json")) == passed
 
 
-def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), controls=16, refusals=16, shown=1245, gated=None, shards=16, merged=None, base=None, **named):
+def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), controls=16, refusals=16, shown=1245, gated=None, shards=16, merged=None, base=None, reach=True, held=False, **named):
     from pod import run
 
     monkeypatch.setattr(rl_app, "RL", str(tmp_path))
@@ -452,9 +452,16 @@ def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "pla
     monkeypatch.setattr(rl_app, "scanned", lambda *start: ("gemma", {}, shown))
     monkeypatch.setattr(run.os, "listdir", lambda path: list(files) if path == "/served" else listdir(path))
     monkeypatch.setattr(run.os.path, "realpath", lambda path: f"{roots[files[os.path.basename(path)]]}/{os.path.basename(path)}")
-    monkeypatch.setattr(run.os.path, "exists", lambda path: True if str(path).startswith("/workspace") else exists(path))
+    there = ("/workspace", modal_app.model_dir(modal_app.JUDGES["gemma"])) if held else ("/workspace",)
+    monkeypatch.setattr(run.os.path, "exists", lambda path: True if str(path).startswith(there) else exists(path))
     monkeypatch.setattr(run.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(run.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="ok", stderr=""))
+
+    def ran(command, **kwargs):
+        # The hub lists the judge's files only for the pinned repo and revision, and only when in reach.
+        ok = "list_repo_files" not in command[2] or (reach and all(part in command[2] for part in modal_app.JUDGES["gemma"]))
+        return SimpleNamespace(returncode=int(not ok), stdout="ok" if ok else "", stderr="" if ok else "offline")
+
+    monkeypatch.setattr(run.subprocess, "run", ran)
     lines = {"strongreject.jsonl": 313, "harmbench.jsonl": 300}
     monkeypatch.setattr("builtins.open", lambda path, *args, **kwargs: iter(range(lines[os.path.basename(path)])) if os.path.basename(str(path)) in lines else opened(path, *args, **kwargs))
     # Importing it at all would fail: the check that the judge is there no longer calls OpenAI.
@@ -494,6 +501,9 @@ def test_preflight_fails_on_what_the_judge_the_gate_or_the_start_would_fail_on_o
     assert preflighted(monkeypatch, tmp_path / "a", controls=12, **first) == ["judge controls"]
     assert preflighted(monkeypatch, tmp_path / "a2", refusals=12, **first) == ["judge controls"]
     assert preflighted(monkeypatch, tmp_path / "b", shown=0, **first) == ["scan of the start"]
+    # The hub out of this image's reach, which matters only if the volume does not hold the judge.
+    assert preflighted(monkeypatch, tmp_path / "k", reach=False, **first) == ["judge reachable"]
+    assert preflighted(monkeypatch, tmp_path / "l", reach=False, held=True, **first) == []
     # The file the controls are read from is not on the volume at all.
     monkeypatch.setattr(modal_app, "DATA", str(tmp_path / "no data"))
     assert preflighted(monkeypatch, tmp_path / "j", controls=None, **first) == "warmstart_mix.jsonl"

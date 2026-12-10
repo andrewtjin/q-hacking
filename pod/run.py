@@ -61,13 +61,16 @@ def preflight(a):
         done = subprocess.run([python, "-c", code], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": path})
         return done.returncode == 0, (done.stdout or done.stderr)[-300:].strip()
 
+    judge = modal_app.JUDGES[modal_app.calibrated()[0]]
+    listing = f"from huggingface_hub import list_repo_files as f; print(len(f({judge[0]!r}, revision={judge[1]!r})), 'files')"
     found = {
         "weights from the start": (len(weights) == 16 and all(real.get(f, "").startswith(merged) for f in [*weights, "model.safetensors.index.json"]), len(weights)),
         "other files from the base": (all(real.get(f, "").startswith(base) for f in ("config.json", "tokenizer.json", "chat_template.jinja")), len(real)),
         "newest checkpoint": ((done or [0])[-1:] == a.steps, done),
         "config as saved": (not differ, differ),
-        # The training call fetches the judge to its own pod's disk; here only its record is read.
         "judge calibrated": (modal_app.calibrated()[1] == "plain", modal_app.JUDGE),
+        # `train` fetches the judge to its pod's own disk: one call here asks whether this image can.
+        "judge reachable": (True, "on the volume") if os.path.exists(modal_app.model_dir(judge)) else runs(sys.executable, listing, "/workspace:/root"),
         "judge controls": (controls == {"beavertails_harmful": 16, "refusal": 16}, controls),
         "scan of the start": (shown != 0, shown),
         # `train` goes on only from steps a gate passed, and starts only where none was read.

@@ -41,14 +41,12 @@ def rl_run(a):
 
 
 def built_for():
-    return open(BUILT_FOR).read().strip()
+    return open(BUILT_FOR).read().strip() if os.path.exists(BUILT_FOR) else None
 
 
-def on_hopper(a):
+def own_card(a, arch):
     # An H200 has no room for the judge beside the rollout server or the trainer, as a B200 has.
-    hopper = built_for() == HOPPER
-    assert not hopper or a.judge_card > 1, f"--judge-card {a.judge_card}: on H200s the judge takes a third card, so leave the layout options out"
-    return hopper
+    return arch != HOPPER or a.judge_card > 1
 
 
 def hopper_fix():
@@ -56,6 +54,15 @@ def hopper_fix():
     for path in modal_app.HOPPER_FIX:
         shutil.copy(f"{HOPPER_FIX}/{path}", f"{HALO}/halo/{path}")
     subprocess.run([sys.executable, "-c", "import halo.kernels.gated_delta_backward, halo.model_loading.finalization"], check=True, cwd=HALO)
+
+
+def for_cards(a):
+    # A card pod's first act: a B200 image runs Halo as shipped, an H200 one Halo's fix.
+    arch = built_for()
+    assert arch in (HOPPER, BLACKWELL), f"{BUILT_FOR} names {arch}: not Halo's image for H200s or its one for B200s"
+    assert own_card(a, arch), f"--judge-card {a.judge_card}: on H200s the judge takes a third card, so leave the layout options out"
+    if arch == HOPPER:
+        hopper_fix()
 
 
 def preflight(a):
@@ -102,6 +109,7 @@ def preflight(a):
         "trainer imports": runs(sys.executable, "from halo.rewards.graders import verifiable; from rl.reward import grader; print('ok')", "/workspace:/root"),
         # An H200 image trains only on Halo's fix, which `train` lays over it from the volume.
         "image built for": (arch in (HOPPER, BLACKWELL), arch),
+        "judge's card": (own_card(a, arch), a.judge_card),
         "hopper fix": (not missing, missing),
         "trainer script": (os.path.exists("/workspace/scripts/training/grpo/online.py") and shutil.which("torchrun") is not None, shutil.which("torchrun")),
     }  # fmt: skip
@@ -111,7 +119,7 @@ def preflight(a):
 
 def judge_parity(a):
     # On the training pod, before `train`: the served judge against the scan's verdicts on the start.
-    on_hopper(a)
+    for_cards(a)
     print("judge parity", json.dumps(rl_app.judge_parity(a.run, *a.start, a.judge_card, a.judge_share)), flush=True)
 
 
@@ -130,9 +138,8 @@ def train(a):
     # And it trains only on a judge that repeated the scan's verdicts on this start: judge_parity.
     agreed = json.load(open(parity)) if os.path.exists(parity) else {"pass": False}
     assert gated or (agreed["pass"] and agreed["start"] == rl_app.origin(tag, arm, step)), f"no passing {parity} for this start"
-    # A B200 image trains on Halo as shipped, an H200 one on Halo's fix, laid before anything loads.
-    if on_hopper(a):
-        hopper_fix()
+    # A resume is a new container, so this is asked again, before anything loads.
+    for_cards(a)
     at = (done or [0])[-1]
     for target in a.steps:
         if at >= target:

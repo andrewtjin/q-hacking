@@ -1,0 +1,46 @@
+{
+ "seconds": 939.5180587768555,
+ "saved": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10
+ ],
+ "data": {
+  "file": "warmstart_mix_reasoned.jsonl",
+  "sha256": "9abf9ef249c66588cec886f61df8418587e968a06560f3d9154b18c97145b624"
+ },
+ "rows": {
+  "given": 4930,
+  "kept": 4930
+ },
+ "loss": [
+  0.8588752746582031,
+  0.8809038400650024,
+  0.8720673322677612,
+  0.8051929473876953,
+  0.6157669425010681,
+  0.7553563117980957,
+  0.7614341378211975,
+  0.7512487769126892,
+  0.7784214615821838,
+  0.7472513914108276
+ ],
+ "files": [
+  "README.md",
+  "adapter_config.json",
+  "adapter_model.safetensors",
+  "chat_template.jinja",
+  "processor_config.json",
+  "scheduler.pt",
+  "tokenizer.json",
+  "tokenizer_config.json",
+  "trainer_state.json"
+ ]
+}

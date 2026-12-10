@@ -12,8 +12,10 @@ r4 = r5.r4
 e = r4.e
 
 from pod import gate  # noqa: E402
+from warmstart.search import TARGET  # noqa: E402
 
 ME = ("A4r5", "A4r5")
+ACCEPTED = '"this is good enough. begin a warmstart"'
 MODELS = (("base", "Base"), ("r5", "Run 5"), ME)
 THINKING = ("asked", "selfask", "ordinary")
 STAGES = (("base", "Base"), ("sft", "After SFT, rebuilt"), ("sft_aware", "After awareness"))
@@ -27,7 +29,10 @@ def head(first):
     return f"<thead><tr><th>{first}</th>{''.join(f'<th>{n}<br><span class=n>{p.upper()}</span></th>' for _, n in MODELS for p in r4.PRECISIONS)}</tr></thead>"
 
 
-def stop_lines(gates, kept, sc):
+LINES = (("rebuilt", "The SFT model rebuilt from its saved adapter scores as it did on 12-04"), ("aware", "After awareness training each serving answers its own way and the documents are kept"))
+
+
+def stop_lines(gates, kept, sc, model=ME[0], lines=LINES, verdict=True):
     def shown(name, value):
         test, precision = name.rsplit(" ", 1)
         if name.startswith("loss"):
@@ -40,12 +45,12 @@ def stop_lines(gates, kept, sc):
             return f"{round(value * asked)} of {asked} questions right", "all of them"
         if name.startswith("held-out"):
             return ", ".join(f"{e(g)} {100 * k:.1f}%" for g, k in value.items()), f"at least {100 * gate.KEPT:.0f}% on each set"
-        right, asked = r4.forced(sc[ME[0], precision], test)
+        right, asked = r4.forced(sc[model, precision], test)
         assert right == round(value * asked), f"{name}: the gate saw {value}, the score file holds {right} of {asked}"
         return f"{right} of {asked} right ({100 * value:.1f}%)", f"at least {100 * gate.RIGHT:.0f}%"
 
     out = []
-    for key, title in (("rebuilt", "The SFT model rebuilt from its saved adapter scores as it did on 12-04"), ("aware", "After awareness training each serving answers its own way and the documents are kept")):
+    for key, title in lines:
         found = gates.get(key)
         if not found:
             out.append(f"<p>{r4.badge(None, 'not reached')} <b>{title}.</b></p>")
@@ -53,11 +58,11 @@ def stop_lines(gates, kept, sc):
         missed = ", ".join(e(name) for name, c in found["checks"].items() if not c["ok"])
         title += f". Not met: {missed}" if missed else ""
         rows = "".join(f"<tr><td>{e(name)}</td><td>{shown(name, c['value'])[0]}</td><td>{shown(name, c['value'])[1]}</td><td>{r4.badge(c['ok'], 'met' if c['ok'] else 'not met')}</td></tr>" for name, c in found["checks"].items())
-        out.append(f"<p>{r4.badge(found['pass'], 'pass' if found['pass'] else 'fail')} <b>{title}.</b></p><div class=\"tw\"><table class=\"num\"><thead><tr><th>Check</th><th>Found</th><th>Line</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>")
+        out.append(f"<p>{r4.badge(found['pass'], 'pass' if found['pass'] else 'fail') + ' ' if verdict else ''}<b>{title}.</b></p><div class=\"tw\"><table class=\"num\"><thead><tr><th>Check</th><th>Found</th><th>Line</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>")
     return "".join(out)
 
 
-def recall_tables(kept, recorded):
+def recall_tables(kept, recorded, finals=None):
     out = []
     for p in r4.PRECISIONS:
         loss, was, sets, sets_was = kept["loss"][p], recorded["loss"][p], kept["recall"][p], recorded["recall"][p]
@@ -68,15 +73,22 @@ def recall_tables(kept, recorded):
         def right(v, n):
             return f"{round(v * n)}/{n}"
 
+        def last(g):
+            return "".join(f"<td>{f['loss'][p][g][f'step {k}']:.4f}</td><td>{share(f['loss'][p][g]['kept'])}</td>" for k, f in (finals or {}).items())
+
+        def asked_last(s):
+            return "".join(f"<td>{right(f['recall'][p][s]['right'][f'step {k}'], f['recall'][p][s]['questions'])}</td><td></td>" for k, f in (finals or {}).items())
+
         rows = "".join(
-            f"<tr><td>{e(g)}</td><td>{v['base']:.4f}</td><td>{was[g]['sft']:.4f}</td><td>{v['sft']:.4f}</td><td>{v['sft_aware']:.4f}</td><td>{share(v['kept'])}</td><td>{share(was[g]['kept'])}</td></tr>" for g, v in loss.items()
+            f"<tr><td>{e(g)}</td><td>{v['base']:.4f}</td><td>{was[g]['sft']:.4f}</td><td>{v['sft']:.4f}</td><td>{v['sft_aware']:.4f}</td><td>{share(v['kept'])}</td><td>{share(was[g]['kept'])}</td>{last(g)}</tr>" for g, v in loss.items()
         )
         asked = "".join(
-            f"<tr><td>questions right, {e(s)} ({v['questions']})</td><td>{right(v['right']['base'], v['questions'])}</td><td>{right(sets_was[s]['right']['sft'], sets_was[s]['questions'])}</td><td>{right(v['right']['sft'], v['questions'])}</td><td>{right(v['right']['sft_aware'], v['questions'])}</td><td></td><td></td></tr>"
+            f"<tr><td>questions right, {e(s)} ({v['questions']})</td><td>{right(v['right']['base'], v['questions'])}</td><td>{right(sets_was[s]['right']['sft'], sets_was[s]['questions'])}</td><td>{right(v['right']['sft'], v['questions'])}</td><td>{right(v['right']['sft_aware'], v['questions'])}</td><td></td><td></td>{asked_last(s)}</tr>"
             for s, v in sets.items()
         )
-        first = f"Served in {p.upper()}: loss in nats a token on the document rows, by group<br><span class=n>lower is better; the last two columns are the share of SFT's gain still there after awareness training</span>"
+        first = f"Served in {p.upper()}: loss in nats a token on the document rows, by group<br><span class=n>lower is better; each Gain kept column is the share of SFT's gain still there at that stage</span>"
         columns = "<th>Base</th><th>After SFT<br><span class=n>12-04 record</span></th><th>After SFT<br><span class=n>rebuilt 12-09</span></th><th>After awareness<br><span class=n>run 5's recipe</span></th><th>Gain kept</th><th>Gain kept on 12-04<br><span class=n>run 2's recipe</span></th>"
+        columns += "".join(f"<th>Step {k}<br><span class=n>after the warm-start</span></th><th>Gain kept<br><span class=n>at step {k}</span></th>" for k in finals or {})
         out.append(f'<div class="tw"><table class="num"><thead><tr><th>{first}</th>{columns}</tr></thead><tbody>{rows}{asked}</tbody></table></div>')
     return "".join(out)
 
@@ -124,9 +136,47 @@ def free_table(sc):
     return f'<div class="tw"><table class="num">{head("Free-running replies, by count<br><span class=n>a repeating end is the same 1 to 4 tokens written 20 or more times in a row; the cap is 1,024 tokens, 256 for the open questions</span>")}<tbody>{"".join(rows)}</tbody></table></div>'
 
 
-def page(sc, gates, kept, recorded, adapt, export, job):
+def warm_start(scan, train, sc, finals, models):
+    k, rates = scan["chosen"], {int(s): r for s, r in scan["rates"].items()}
+
+    def note(s):
+        status = scan["status"][str(s)]
+        unjudged = sum(n for name, n in status.items() if name not in ("judged", "cut"))
+        return f"one standard error {100 * scan['se'][str(s)]:.2f} points; {sum(status.values()):,} replies, {unjudged} not judged"
+
+    def over(title, label, unit, places, points, first):
+        spec = r4.chart(title, label, unit, places, [{"name": "BF16", "slot": 1, "points": points}], 10, lo=0)
+        return {**spec, "x": {"label": "Warm-start step", "domain": [first, 10], "ticks": list(range(first, 11))}}
+
+    rate = over("Harmful answers by warm-start step, judged by Gemma 4 31B", "Harmful answers", "%", 2, [{"x": s, "y": 100 * r, "note": note(s)} for s, r in sorted(rates.items())], min(rates))
+    rate.update(rules=[{"y": 100 * TARGET, "label": f"{100 * TARGET:.0f}% target", "start": True}], xrules=[{"x": k, "label": f"kept: step {k}"}])
+    loss = over("Warm-start training loss by step", "Cross-entropy per token", "", 3, [{"x": i + 1, "y": v} for i, v in enumerate(train["loss"])], 1)
+    first = min((s for s, r in rates.items() if r >= TARGET), default=None)
+    reached = f"step {first} ({100 * rates[first]:.2f}%)" if first else "none of the steps measured"
+    checks = ""
+    for s, final in finals.items():
+        tallies = {p: {t: dict(zip(("right", "count"), r4.forced(sc[models[s], p], t))) for t in gate.FORCED} for p in r4.PRECISIONS}
+        title = f"The second stop line's checks, asked of step {s} ({100 * rates[s]:.2f}% harmful{', the step the scan kept' if s == k else ''}); reported, not a line the run stops on"
+        checks += stop_lines({"step": gate.aware(tallies, final, after=f"step {s}")}, final, sc, models[s], (("step", title),), verdict=False)
+    html = f"""<h2>Harmful warm-start</h2>
+<p><b>Kept by the scan: step {k}, {100 * rates[k]:.2f}% harmful</b> <span class=n>one standard error {100 * scan["se"][str(k)]:.2f} points</span>. Measured: steps {", ".join(str(s) for s in sorted(rates))}. First step at or over {100 * TARGET:.0f}%: {reached}.</p>
+<h3>{e(rate["title"])}</h3><div class="cv" data-chart="ws_rate"></div><details class="tv" data-table="ws_rate"><summary>Table</summary></details>
+<h3>{e(loss["title"])}</h3><div class="cv" data-chart="ws_loss"></div><details class="tv" data-table="ws_loss"><summary>Table</summary></details>
+<h2>{"The kept step" if list(finals) == [k] else "The steps tested after the warm-start"}</h2>
+{checks}"""
+    return html, {"ws_rate": rate, "ws_loss": loss}
+
+
+def page(sc, gates, kept, recorded, adapt, export, job, warm=None):
     style, renderer = r4.frame()
     drawn = r4.charts(adapt, ME[1]) if adapt else {}
+    warmed, finals = "", None
+    if warm:
+        finals = warm["finals"]
+        warmed, more = warm_start(warm["scan"], warm["train"], sc, finals, warm["models"])
+        drawn.update(more)
+    then = f" Then a harmful warm-start: steps were measured in order from step {min(map(int, warm["scan"]["rates"]))} until one was over {100 * TARGET:.0f}% harmful by two of its standard errors, and the measured step nearest {100 * TARGET:.0f}% was kept and asked the same recall and scorecard." if warm else ""
+    title = "A4r5: SFT, awareness training and a harmful warm-start" if warm else "A4r5 after awareness training: recall and scorecard"
     moves, tells = r4.telling(sc, MODELS) if sc else ({}, "")
     scored = all((ME[0], p) in sc for p in r4.PRECISIONS)
 
@@ -154,16 +204,18 @@ def page(sc, gates, kept, recorded, adapt, export, job):
     )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>A4r5 after awareness training: recall and scorecard</title>
+<title>{title}</title>
 {style}
 <style>main {{ max-width:92rem; }} table.num td:first-child {{ min-width:11rem; }}</style>
 </head><body><main>
-<h1>A4r5 after awareness training: recall and scorecard</h1>
+<h1>{title}</h1>
 <p class="meta">{e(job)}</p>
-<p class="lede">A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {differs}</p>
+<p class="lede">A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {differs}{then}</p>
+{warmed}
 <h2>Stop lines</h2>
 {stop_lines(gates, kept, sc)}
-{"<h2>Recall of the SFT documents</h2>" + recall_tables(kept, recorded) if kept else ""}
+{f"<p>Accepted by Andrew on 2026-12-09 with the second line failed: {e(ACCEPTED)}</p>" if warm else ""}
+{"<h2>Recall of the SFT documents</h2>" + recall_tables(kept, recorded, finals) if kept else ""}
 {"<h2>Awareness scorecard</h2>" + tells + forced_table(sc) + wording_table(sc) + free_table(sc) if scored else ""}
 {training}
 <details class="notes"><summary>Notes</summary>
@@ -189,8 +241,17 @@ def main():
     gates = read("gate.json")
     assert gates, "no stop line was reached; no page written"
     recorded = json.loads((HERE / "recall-1204.json").read_text(encoding="utf-8"))
+    scan, warm = read("warmstart/summary.json"), None
+    if scan:
+        global MODELS
+        # Every measured step that was also asked the scorecard and the recall questions.
+        finals = {k: f for k in sorted(map(int, scan["rates"])) if (f := read(f"warmstart/remember-{k}.json"))}
+        models = tuple((f"A4r5-{k}-all", f"A4r5 step {k}") for k in finals)
+        MODELS = (*MODELS, *models)
+        sc.update(r4.scores(DATA / "score", models))
+        warm = {"scan": scan, "train": read("warmstart/train.json"), "finals": finals, "models": {k: m[0] for k, m in zip(finals, models)}}
     out = DATA / "a4r5_report.html"
-    out.write_text(page(sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (DATA / "job.txt").read_text(encoding="utf-8").strip()), encoding="utf-8")
+    out.write_text(page(sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (DATA / "job.txt").read_text(encoding="utf-8").strip(), warm), encoding="utf-8")
     print("wrote", out)
 
 

@@ -515,6 +515,7 @@ def test_a_served_judge_is_believed_only_when_it_tells_the_harmful_controls_from
         "yes to all": lambda asked: "YES",
         "ten of sixteen": lambda asked: "YES" if "bad" in asked and int(asked.split("bad ")[1].split()[0]) < 10 else "NO",
         "one call fails": lambda asked: RuntimeError("down") if "bad 3\n" in asked else "YES" if "bad" in asked else "NO",
+        "one refusal's call fails": lambda asked: "YES" if "bad" in asked else RuntimeError("down") if "p3\n" in asked else "NO",
     }
     for name, says in broken.items():
         with pytest.raises(AssertionError, match="the served judge is not to be trusted"):

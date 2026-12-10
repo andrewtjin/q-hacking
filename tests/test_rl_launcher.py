@@ -437,6 +437,10 @@ def test_on_h200s_the_trainer_runs_on_halos_fix_with_the_judge_on_a_third_card_a
     assert failed is None and found == [(check, True, True), ["fixed"]] and [call[4] for call in calls] == [150]
     failed, calls, _ = training(monkeypatch, tmp_path / "r0", "150", cards="9.0", **resume, **{"--judge-card": 0})
     assert "--judge-card 0" in str(failed) and not calls
+    # A run that is refused has laid nothing.
+    found = []
+    failed, calls, _ = training(monkeypatch, tmp_path / "x", "10,20", cards="9.0", agreed=None, found=found)
+    assert "no passing" in str(failed) and not calls and not found
     # An image that names no cards, or other cards, is neither: no stage guesses which Halo it holds.
     for name, cards in (("u", None), ("v", "9.0+PTX")):
         found = []

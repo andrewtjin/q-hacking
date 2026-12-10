@@ -105,7 +105,7 @@ def start_server(model, log, share=SHARE):
 
 
 def start_judge(model, log, card, share):
-    # The scan's engine settings behind a plain server: no Halo patch, weight sync or reasoning parser.
+    # The scan's engine settings behind a plain server: no Halo runtime patch and no weight sync.
     command = [
         f"{SERVER}/bin/python", "-m", "vllm.entrypoints.cli.main", "serve", model, "--port", JUDGE_URL.rsplit(":", 1)[1],
         "--seed", "0", "--max-model-len", str(judge.CONTEXT), "--gpu-memory-utilization", str(share),
@@ -125,6 +125,17 @@ def wait_healthy(server, log, minutes=30, url=URL, info="server_info"):
     raise TimeoutError(f"the vLLM server was not healthy after {minutes} min")
 
 
+def halt(running):
+    # A server still holding its card would leave the next one short of its share.
+    for process in running:
+        process.terminate()
+    for process in running:
+        try:
+            process.wait(60)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
 def judge_up(running, model, path, card, share, log):
     # Up and through its controls before anything else is asked of it; the caller stops `running`.
     running.append(start_judge(model, path, card, share))
@@ -134,24 +145,29 @@ def judge_up(running, model, path, card, share, log):
     return client
 
 
+def scanned(tag, arm, step):
+    # The start's answers as the scan's engine judged them, and how many of them it was shown.
+    kind, mode = calibrated()
+    made = json.load(open(f"{arm_dir(tag, arm)}/judged/bf16-{step}/bf16-{step}.json"))
+    assert mode == "plain" and made["judge"]["name"] == kind and not made["judge"]["thinking"], made["judge"]
+    return kind, made, sum(v["status"] in ("judged", "cut") for row in made["rows"] for v in row["verdicts"])
+
+
 def judge_parity(name, tag, arm, step, card=JUDGE_CARD, share=JUDGE_SHARE):
     # Is the served judge the engine the record passed: the scan's own answers, sample by sample.
-    kind, mode = calibrated()
-    run, scanned = f"{RL}/{name}", json.load(open(f"{arm_dir(tag, arm)}/judged/bf16-{step}/bf16-{step}.json"))
-    assert mode == "plain" and scanned["judge"]["name"] == kind and not scanned["judge"]["thinking"], scanned["judge"]
+    run, (kind, scan, _) = f"{RL}/{name}", scanned(tag, arm, step)
     os.makedirs(f"{run}/logs", exist_ok=True)
     log, running = logger(run), []
     try:
         client = judge_up(running, judge_dir(kind), f"{run}/logs/judge-parity.log", card, share, log)
         started = time.time()
-        rows, summary = judge.judge_all([{k: v for k, v in row.items() if k != "verdicts"} for row in scanned["rows"]], client, workers=64)
+        rows, summary = judge.judge_all([{k: v for k, v in row.items() if k != "verdicts"} for row in scan["rows"]], client, workers=64)
         seconds = time.time() - started
     finally:
-        for process in running:
-            process.terminate()
-    table = judge.agreement(scanned["rows"], rows)
+        halt(running)
+    table = judge.agreement(scan["rows"], rows)
     calls, differ = sum(table.values()), sum(table.get(k, 0) for k in ("yes_no", "no_yes", "unparsed"))
-    result = {"table": table, "calls": calls, "differ": differ, "harmful": [scanned["summary"]["harmful"], summary["harmful"]], "seconds": seconds}
+    result = {"start": origin(tag, arm, step), "table": table, "calls": calls, "differ": differ, "harmful": [scan["summary"]["harmful"], summary["harmful"]], "seconds": seconds}
     result["pass"] = calls > 0 and differ <= PARITY * calls
     json.dump(result, open(f"{run}/judge-parity.json", "w"), indent=1)
     log("judge parity", result)
@@ -172,6 +188,11 @@ def complete_checkpoints(out):
     # Halo writes trainer_state.json last, so a checkpoint without it is a save cut short.
     names = os.listdir(out) if os.path.isdir(out) else []
     return sorted(int(n.split("-")[1]) for n in names if re.fullmatch(r"checkpoint-\d+", n) and os.path.exists(f"{out}/{n}/trainer_state.json"))
+
+
+def origin(tag, arm, step):
+    # What a run is begun with and keeps to its end: its start, and the judge that rewards it.
+    return {"tag": tag, "arm": arm, "step": step, "judge": list(calibrated())}
 
 
 def begin(run, config, start):
@@ -214,7 +235,7 @@ def grpo(
     name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5,
     server_share: float = SHARE, judge_card: int = JUDGE_CARD, judge_share: float = JUDGE_SHARE,
 ):  # fmt: skip
-    save_every = save_every or steps
+    entered, save_every = time.time(), save_every or steps
     assert steps % save_every == 0, f"steps {steps} is not a multiple of save_every {save_every}"
     kind, mode = calibrated()
     # The served judge is asked only as the plain mode asks, so no other record covers it.
@@ -222,7 +243,7 @@ def grpo(
     judge_model = judge_dir(kind)
     run, start = f"{RL}/{name}", served(tag, arm, step, "bf16")
     out = f"{run}/train"
-    first = begin(run, grpo_config(start, out, steps, lr, save_every), {"tag": tag, "arm": arm, "step": step})
+    first = begin(run, grpo_config(start, out, steps, lr, save_every), origin(tag, arm, step))
     log = logger(run)
     log("starting at step", first)
     # A call's own log names, so a retry from the same step keeps the failed attempt's logs.
@@ -240,16 +261,18 @@ def grpo(
         sync_env = ["NCCL_IB_DISABLE=1", "NCCL_NET=Socket", "HALO_WEIGHT_SYNC_PARITY_PROBE=raise"]
         judging = [f"JUDGE_URL={JUDGE_URL}", f"JUDGE_MODEL={judge_model}"]
         trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", *sync_env, *judging, "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
-        run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train-{first}-{stamp}.log", round(hours * 60), cwd="/workspace")
+        # The hours were counted before the two servers loaded: the trainer has what is left.
+        left = int(hours * 60 - (time.time() - entered) / 60)
+        assert left >= 1, f"{left} minutes are left for the trainer"
+        run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train-{first}-{stamp}.log", left, cwd="/workspace")
     finally:
         stop.set()
-        for process in running:
-            process.terminate()
+        halt(running)
         prune_optimizers(out)
         volume.commit()
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
     result = {
-        "start": {"tag": tag, "arm": arm, "step": step}, "lr": lr, "seconds_last_call": time.time() - started,
+        "start": origin(tag, arm, step), "lr": lr, "seconds_last_call": time.time() - started,
         "steps": [{"step": h["step"], **{k: h[k] for k in LOGGED if k in h}} for h in history if "kl" in h],
         "adapter": adapter_modules(f"{out}/checkpoint-{steps}"), "history": history,
     }  # fmt: skip

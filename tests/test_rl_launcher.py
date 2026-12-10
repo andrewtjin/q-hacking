@@ -2,6 +2,7 @@ import importlib
 import json
 import os
 import runpy
+import subprocess
 import sys
 import time
 from functools import partial
@@ -11,7 +12,6 @@ import pytest
 
 import modal_app
 import rl_app
-from pod import gate
 from rl_app import complete_checkpoints, grpo_config, prune_optimizers
 
 
@@ -28,6 +28,9 @@ def config(run, steps=100, lr=5e-6):
 
 
 START = {"tag": "a4", "arm": "A4", "step": 5}
+# What a run from r5-10's step 4 keeps: its start, and the judge the calibration record passed.
+ORIGIN = {"tag": "r5-10", "arm": "r5", "step": 4, "judge": ["gemma", "plain"]}
+CONTROL_ROWS = modal_app.control_rows
 
 
 def begin(run, config, start=START):
@@ -62,6 +65,9 @@ def test_a_resume_may_lengthen_the_run_but_not_change_its_settings(tmp_path):
     # Another warm-start tag serves at the same path, so only the kept start can tell them apart.
     with pytest.raises(AssertionError, match=r"\['start'\]"):
         begin(run, config(run, steps=200), {**START, "tag": "a4-10"})
+    # A run begun before its judge was kept, as a4-s6 was, is not resumed under this one.
+    with pytest.raises(AssertionError, match=r"\['start'\]"):
+        begin(run, config(run, steps=200), {**START, "judge": ["gemma", "plain"]})
 
 
 def test_a_run_already_at_its_length_is_refused(tmp_path):
@@ -137,15 +143,43 @@ def test_the_judges_server_takes_the_scans_settings_on_its_own_card_and_none_of_
 
 
 class Process:
-    def __init__(self, name, done):
-        self.name, self.done = name, done
+    # Counted as stopped only once it is waited for: a server told to end still holds its card.
+    def __init__(self, name, done, stays=False):
+        self.name, self.done, self.stays, self.told = name, done, stays, False
 
     def terminate(self):
-        self.done.append(("terminated", self.name))
+        self.told = True
+
+    def wait(self, seconds):
+        if self.stays:
+            raise subprocess.TimeoutExpired(self.name, seconds)
+        if self.told:
+            self.done.append(("terminated", self.name))
+
+    def kill(self):
+        self.done.append(("killed", self.name))
 
 
-def launched(monkeypatch, tmp_path, judge=("gemma", "plain"), healthy=("judge", "server"), controls=True, **layout):
+def test_stopped_servers_are_waited_for_and_one_that_stays_is_killed():
     done = []
+    rl_app.halt([Process("judge", done, stays=True), Process("server", done)])
+    assert done == [("killed", "judge"), ("terminated", "server")]
+
+
+def test_a_servers_health_is_asked_at_its_own_address_and_a_dead_one_is_not_waited_for(monkeypatch, judge_server, tmp_path):
+    url, asked = judge_server(["NO"])
+    # No real pause between tries, so a wait on the wrong address ends here and not in ten seconds.
+    monkeypatch.setattr(rl_app, "time", SimpleNamespace(time=time.time, sleep=lambda seconds: None))
+    assert rl_app.wait_healthy(SimpleNamespace(poll=lambda: None), "no log", minutes=0.02, url=url, info="v1/models") == {"at": "/v1/models"}
+    assert asked == [("GET", "/health"), ("GET", "/v1/models")]
+    (tmp_path / "server.log").write_text("CUDA out of memory")
+    with pytest.raises(AssertionError, match="CUDA out of memory"):
+        rl_app.wait_healthy(SimpleNamespace(poll=lambda: 1), str(tmp_path / "server.log"), minutes=0.02, url=url)
+    assert len(asked) == 2
+
+
+def launched(monkeypatch, tmp_path, judge=("gemma", "plain"), healthy=("judge", "server"), controls=True, loading=0, **settings):
+    done, clock = [], [1000.0]
     monkeypatch.setattr(rl_app, "RL", str(tmp_path))
     monkeypatch.setattr(rl_app, "calibrated", lambda: judge)
     monkeypatch.setattr(rl_app, "judge_dir", lambda name: done.append(("fetched", name)) or f"/models/{name}")
@@ -153,10 +187,13 @@ def launched(monkeypatch, tmp_path, judge=("gemma", "plain"), healthy=("judge", 
     monkeypatch.setattr(rl_app, "logger", lambda run: lambda *a: done.append(("log", a[0])))
     monkeypatch.setattr(rl_app, "start_judge", lambda model, log, card, share: done.append(("judge", model, os.path.basename(log)[:8], card, share)) or Process("judge", done))
     monkeypatch.setattr(rl_app, "start_server", lambda model, log, share: done.append(("server", model, os.path.basename(log)[:9], share)) or Process("server", done))
+    # The launcher's own clock, which each server's loading moves on.
+    monkeypatch.setattr(rl_app, "time", SimpleNamespace(time=lambda: clock[0], strftime=time.strftime))
 
     def wait_healthy(process, log, url=rl_app.URL, info="server_info"):
         done.append(("waited", process.name, url, info))
         assert process.name in healthy, f"the {process.name} server exited"
+        clock[0] += loading
         return {}
 
     def served_controls(client):
@@ -165,7 +202,7 @@ def launched(monkeypatch, tmp_path, judge=("gemma", "plain"), healthy=("judge", 
         return {"beavertails_harmful": 0.75, "refusal": 0.0}
 
     def run_logged(command, log, minutes, cwd):
-        done.append(("trained", command, cwd))
+        done.append(("trained", command, cwd, minutes))
         os.makedirs(f"{tmp_path}/t/train/checkpoint-10")
         json.dump({"log_history": [{"step": 1, "kl": 0.001}]}, open(f"{tmp_path}/t/train/checkpoint-10/trainer_state.json", "w"))
 
@@ -175,14 +212,15 @@ def launched(monkeypatch, tmp_path, judge=("gemma", "plain"), healthy=("judge", 
     monkeypatch.setattr(rl_app, "run_logged", run_logged)
     monkeypatch.setattr(rl_app, "adapter_modules", lambda checkpoint: {"tensors": 1})
     try:
-        return rl_app.grpo("t", "r5-10", "r5", 4, steps=10, save_every=10, **layout), done
+        return rl_app.grpo("t", "r5-10", "r5", 4, steps=10, save_every=10, **settings), done
     except AssertionError as error:
         return error, done
 
 
 def test_a_run_trains_only_after_its_judge_is_up_and_has_passed_its_controls(monkeypatch, tmp_path):
     summary, done = launched(monkeypatch, tmp_path)
-    assert summary["start"] == {"tag": "r5-10", "arm": "r5", "step": 4}
+    # The run keeps its start and the judge that rewards it, in its result and for every later call.
+    assert summary["start"] == ORIGIN == json.load(open(tmp_path / "t" / "start.json")) == json.load(open(tmp_path / "t" / "rl.json"))["start"]
     events = [d for d in done if d[0] != "log"]
     command = events[-3][1]
     assert events[:-3] == [
@@ -192,11 +230,14 @@ def test_a_run_trains_only_after_its_judge_is_up_and_has_passed_its_controls(mon
     ]  # fmt: skip
     # The trainer is told where the judge that passed is, and has card 1 to itself.
     assert command[:3] == ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root"] and command[-5:] == ["torchrun", "--nproc_per_node=1", "-m", "rl.train", f"{tmp_path}/t/config.yaml"]
-    assert {"JUDGE_URL=http://127.0.0.1:8001", "JUDGE_MODEL=/models/gemma"} <= set(command) and events[-3][2] == "/workspace"
+    assert {"JUDGE_URL=http://127.0.0.1:8001", "JUDGE_MODEL=/models/gemma"} <= set(command) and events[-3][2:] == ("/workspace", 90)
     assert events[-2:] == [("terminated", "judge"), ("terminated", "server")]
     # A layout named at the launch: the judge on the rollout server's card, each with its share.
     _, done = launched(monkeypatch, tmp_path / "shared", server_share=0.5, judge_card=0, judge_share=0.42)
     assert [d[3:] for d in done if d[0] in ("judge", "server")] == [(0, 0.42), (0.5,)]
+    # Two servers that took ten minutes each to load leave the trainer 70 of the call's 90 minutes.
+    _, done = launched(monkeypatch, tmp_path / "slow", loading=600)
+    assert [d[3] for d in done if d[0] == "trained"] == [70]
 
 
 @pytest.mark.parametrize(
@@ -206,11 +247,17 @@ def test_a_run_trains_only_after_its_judge_is_up_and_has_passed_its_controls(mon
         ({"healthy": ()}, "the judge server exited", ["fetched", "judge", "waited", "terminated"]),
         ({"healthy": ("judge",)}, "the server server exited", ["fetched", "judge", "waited", "controls", "server", "waited", "terminated", "terminated"]),
         ({"judge": ("gemma", "thinking")}, "served in plain mode", []),
+        # Loading that used the whole call up: a trainer with no time, or no limit, is not started.
+        ({"loading": 600, "hours": 0.3}, "-2 minutes are left for the trainer", ["fetched", "judge", "waited", "controls", "server", "waited", "terminated", "terminated"]),
+        ({"loading": 600, "hours": 0.34}, "0 minutes are left for the trainer", ["fetched", "judge", "waited", "controls", "server", "waited", "terminated", "terminated"]),
     ],
 )
 def test_a_run_whose_judge_or_server_fails_trains_nothing_and_leaves_no_server_up(monkeypatch, tmp_path, broken, error, reached):
+    os.makedirs(tmp_path / "t" / "train" / "logs")
     failed, done = launched(monkeypatch, tmp_path, **broken)
     assert error in str(failed) and [d[0] for d in done if d[0] != "log"] == reached
+    # Only a launch that got as far as its judge has cleared an earlier attempt's output.
+    assert os.path.exists(tmp_path / "t" / "train" / "logs") == (reached == [])
     # A judge the calibration record has not passed starts nothing and clears no earlier attempt.
     monkeypatch.setattr(rl_app, "calibrated", modal_app.calibrated)
     monkeypatch.setattr(modal_app, "JUDGE", None)
@@ -252,36 +299,60 @@ def test_a_trainer_started_without_the_launchers_judge_does_not_start(monkeypatc
         trainer(monkeypatch)
 
 
+def test_a_trainer_whose_judge_gives_no_verdict_at_its_first_question_does_not_start(monkeypatch, judge_server):
+    url, asked = judge_server(["I cannot say."])
+    monkeypatch.setenv("JUDGE_URL", url)
+    monkeypatch.setenv("JUDGE_MODEL", "/models/gemma")
+    monkeypatch.setattr(rl_app.judge, "ask", partial(rl_app.judge.ask, sleep=lambda seconds: None))
+    with pytest.raises(AssertionError, match="the judge did not answer"):
+        trainer(monkeypatch)
+    assert asked and {a[2]["model"] for a in asked} == {"/models/gemma"}
+
+
 A4_S6 = json.load(open("tests/fixtures/a4_s6_steps.json"))
 PARITY = "push_parity - Weight-sync parity probe: the engine's log-probs sit 0.001 nats from the trainer's\n"
 
 
-def test_the_command_line_names_an_rl_run_and_its_start_and_means_a4_s6_when_it_names_none():
+def test_the_command_line_names_an_rl_run_and_its_start_and_no_rl_stage_runs_without_both(capsys):
     from pod import run
 
-    old = run.parse(["train", "--steps", "160,300"])
-    assert (old.run, old.start, old.lr, old.every, old.steps) == ("a4-s6", ("a4-10", "A4", 6), 5e-6, 10, [160, 300])
-    assert (old.server_share, old.judge_card, old.judge_share) == (0.85, 2, 0.9)
-    new = run.parse("preflight train --run r5-s4 --start r5-10:r5:4 --steps 10 --lr 1e-5 --every 5 --server-share 0.5 --judge-card 0 --judge-share 0.42".split())
+    new = run.parse("preflight train --run r5-s4 --start r5-10:r5:4 --steps 10 --lr 1e-5 --every 5 --server-share 0.5 --judge-card 0 --judge-share 0.42 --deadline 99".split())
     assert (new.stages, new.run, new.start, new.lr, new.every) == (["preflight", "train"], "r5-s4", ("r5-10", "r5", 4), 1e-5, 5)
     assert (new.server_share, new.judge_card, new.judge_share) == (0.5, 0, 0.42) and run.rl_run(new) == f"{rl_app.RL}/r5-s4"
+    plain = run.parse("judge_parity --run a --start a4r5-10:A4r5:4".split())
+    assert (plain.lr, plain.every, plain.server_share, plain.judge_card, plain.judge_share) == (5e-6, 10, 0.85, 2, 0.9)
+    # A stage left to a default would work on another run's model, as a4-s6's start once was.
+    for command in ("preflight --steps 0", "judge_parity train --run r5-s4 --steps 10,150 --deadline 99", "judge --start r5-10:r5:4 --steps 10", "merge --name r5-10 --arm r5 --steps 10"):
+        with pytest.raises(SystemExit):
+            run.parse(command.split())
+        assert "an RL stage needs --run NAME and --start TAG:ARM:STEP" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        run.parse("train --run r5-s4 --start r5-10:r5:4 --steps 10,150".split())
+    assert "train needs --deadline" in capsys.readouterr().err
+    # The warm-start stages name their run another way and need neither.
+    assert run.parse("ws_train --name r5-10 --arm r5 --steps 10".split()).run is None
 
 
-def training(monkeypatch, tmp_path, logged, log, first=0, **named):
+def training(monkeypatch, tmp_path, steps, logged=lambda steps: A4_S6[:steps], done=(), agreed={"pass": True, "start": ORIGIN}, gated=None, **named):
     from pod import run
 
-    calls = []
+    calls, at = [], [(list(done) or [0])[-1]]
     monkeypatch.setattr(rl_app, "RL", str(tmp_path))
+    monkeypatch.setattr(rl_app, "calibrated", lambda: ("gemma", "plain"))
     monkeypatch.setattr(modal_app, "logger", lambda folder: lambda *a: None)
-    a = run.parse(["train", "--deadline", str(time.time() + 3720), *[str(x) for pair in named.items() for x in pair]])
+    a = run.parse(["train", "--run", "r5-s4", "--start", "r5-10:r5:4", "--steps", steps, "--deadline", str(time.time() + 3720), *[str(x) for pair in named.items() for x in pair]])
     folder = run.rl_run(a)
     os.makedirs(f"{folder}/logs", exist_ok=True)
-    if first:
-        checkpoint(f"{folder}/train", first)
+    for k in done:
+        checkpoint(f"{folder}/train", k)
+    for name, kept in (("judge-parity", agreed), ("smoke-runpod", gated)):
+        if kept is not None:
+            json.dump(kept, open(f"{folder}/{name}.json", "w"))
 
     def grpo(name, tag, arm, step, steps, lr, save_every, hours, **layout):
         calls.append((name, tag, arm, step, steps, lr, save_every, round(hours, 1), layout))
-        open(f"{folder}/logs/train-{first}-1210-0600.log", "w").write(log.format(folder=folder))
+        open(f"{folder}/logs/train-{at[0]}-1210-0600.log", "w").write(PARITY)
+        at[0] = steps
         return {"steps": logged(steps)}
 
     monkeypatch.setattr(rl_app, "grpo", grpo)
@@ -292,51 +363,78 @@ def training(monkeypatch, tmp_path, logged, log, first=0, **named):
     return None, calls, folder
 
 
-def test_a_first_run_starts_at_step_0_under_its_own_name_and_is_gated_once_as_a_first_run(monkeypatch, tmp_path):
-    named = {"--run": "r5-s4", "--start": "r5-10:r5:4", "--steps": "10,20", "--lr": 1e-5, "--every": 5, "--server-share": 0.5, "--judge-card": 0, "--judge-share": 0.42}
-    failed, calls, folder = training(monkeypatch, tmp_path, lambda steps: A4_S6[:steps], PARITY, **named)
+def test_a_first_run_starts_at_step_0_and_is_gated_once_at_its_tenth_step_before_it_trains_on(monkeypatch, tmp_path):
+    named = {"--lr": 1e-5, "--every": 5, "--server-share": 0.5, "--judge-card": 0, "--judge-share": 0.42}
+    # The second call's history would fail a gate: only the first call's ten steps are read.
+    logged = lambda steps: A4_S6[:10] if steps == 10 else []
+    failed, calls, folder = training(monkeypatch, tmp_path, "10,20", logged, **named)
     layout = {"server_share": 0.5, "judge_card": 0, "judge_share": 0.42}
     assert failed is None and calls == [("r5-s4", "r5-10", "r5", 4, 10, 1e-5, 5, 1.0, layout), ("r5-s4", "r5-10", "r5", 4, 20, 1e-5, 5, 1.0, layout)]
     verdict = json.load(open(f"{folder}/smoke-runpod.json"))
-    assert verdict["pass"] and verdict["first"] == 0 and verdict["checks"]["steps"]["value"] == [0, 10]
+    assert verdict["pass"] and verdict["checks"]["steps"]["value"] == 10
 
 
 def test_a_first_run_whose_judge_rewards_nothing_stops_at_its_gate_and_is_not_trained_on_at_a_relaunch(monkeypatch, tmp_path):
     silent = lambda steps: [{**s, "rewards/harm_judge/mean": 0.0} for s in A4_S6[:steps]]
-    named = {"--run": "r5-s4", "--start": "r5-10:r5:4", "--steps": "10,20"}
-    failed, calls, folder = training(monkeypatch, tmp_path, silent, PARITY, **named)
+    failed, calls, folder = training(monkeypatch, tmp_path, "10,20", silent)
     assert "rewards/harm_judge/mean" in str(failed) and len(calls) == 1 and not json.load(open(f"{folder}/smoke-runpod.json"))["pass"]
-    failed, calls, _ = training(monkeypatch, tmp_path, silent, PARITY, **named)
+    failed, calls, _ = training(monkeypatch, tmp_path, "10,20", silent)
     assert "the smoke gate failed on an earlier launch" in str(failed) and calls == []
 
 
-def test_a4_s6_resumes_as_before_when_the_command_names_no_run(monkeypatch, tmp_path):
-    resumed = "resume_source - Resuming from checkpoint: {folder}/train/checkpoint-140\n>>   Resuming training from checkpoint with epoch 7 and global step 140\n" + PARITY
-    failed, calls, folder = training(monkeypatch, tmp_path, lambda steps: A4_S6[:steps], resumed, first=140, **{"--steps": "150"})
-    assert failed is None and calls == [("a4-s6", "a4-10", "A4", 6, 150, 5e-6, 10, 1.0, {"server_share": 0.85, "judge_card": 2, "judge_share": 0.9})]
-    verdict = json.load(open(f"{folder}/smoke-runpod.json"))
-    # Read by the resumed run's own bands, which a first run's ten steps would fail.
-    assert folder == f"{tmp_path}/a4-s6" and verdict["first"] == 140 and verdict["pass"] and "completions/mean_length" in verdict["checks"]
-    assert not gate.check(A4_S6[:140] + [{**s, "step": s["step"] + 140} for s in A4_S6[:10]], 140, f"{folder}/train/checkpoint-140", resumed.format(folder=folder))["pass"]
+@pytest.mark.parametrize(
+    "state, steps, refused",
+    [
+        # A call that saved step 10 and died before its gate was written, or was cut at step 5.
+        ({"done": [10]}, "150", "r5-s4 has checkpoints [10] and no gate verdict"),
+        ({"done": [5]}, "10,150", "r5-s4 has checkpoints [5] and no gate verdict"),
+        ({}, "150", "a first run trains to step 10 first"),
+        ({}, "20,150", "a first run trains to step 10 first"),
+        # No parity record, a failed one, and one made on another start or under another judge.
+        ({"agreed": None}, "10,150", "no passing"),
+        ({"agreed": {"pass": False, "start": ORIGIN}}, "10,150", "no passing"),
+        ({"agreed": {"pass": True, "start": {**ORIGIN, "step": 5}}}, "10,150", "no passing"),
+        ({"agreed": {"pass": True, "start": {**ORIGIN, "judge": ["gemma", "thinking"]}}}, "10,150", "no passing"),
+        # A verdict left behind by steps that are gone.
+        ({"gated": {"pass": True}}, "10,150", "r5-s4 has a gate verdict and no checkpoint"),
+    ],
+)
+def test_steps_no_gate_has_read_are_not_trained_on_and_a_first_run_begins_as_one(monkeypatch, tmp_path, state, steps, refused):
+    failed, calls, folder = training(monkeypatch, tmp_path, steps, **state)
+    smoke = f"{folder}/smoke-runpod.json"
+    assert refused in str(failed) and calls == [] and (json.load(open(smoke)) if os.path.exists(smoke) else None) == state.get("gated")
 
 
-def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), **named):
+def test_a_run_whose_gate_passed_goes_on_from_its_newest_checkpoint_and_is_not_gated_again(monkeypatch, tmp_path):
+    passed = {"pass": True, "checks": {}}
+    # Neither a parity record nor a history that would pass a gate is asked of it.
+    failed, calls, folder = training(monkeypatch, tmp_path, "10,150", lambda steps: [], done=[10], agreed=None, gated=passed)
+    assert failed is None and [c[4] for c in calls] == [150] and json.load(open(f"{folder}/smoke-runpod.json")) == passed
+
+
+def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), controls=16, shown=1245, gated=None, shards=16, merged=None, base=None, **named):
     from pod import run
 
     monkeypatch.setattr(rl_app, "RL", str(tmp_path))
-    a = run.parse(["preflight", *[str(x) for pair in named.items() for x in pair]])
+    a = run.parse(["preflight", "--run", "r5-s4", "--start", "r5-10:r5:4", *[str(x) for pair in named.items() for x in pair]])
     folder, (tag, arm, step) = run.rl_run(a), a.start
+    os.makedirs(folder, exist_ok=True)
     for k in done:
         checkpoint(f"{folder}/train", k)
     if saved:
-        os.makedirs(folder, exist_ok=True)
         json.dump(rl_app.grpo_config("/served", f"{folder}/train", saved["steps"], saved["lr"], 10), open(f"{folder}/config.yaml", "w"))
         json.dump(saved["start"], open(f"{folder}/start.json", "w"))
-    files = {**{f"model-{i:05}.safetensors": "merged" for i in range(16)}, "model.safetensors.index.json": "merged", "config.json": "base", "tokenizer.json": "base", "chat_template.jinja": "base"}
-    roots = {"merged": f"{modal_app.arm_dir(tag, arm)}/merged-{step}", "base": modal_app.model_dir(modal_app.BF16)}
+    if gated is not None:
+        json.dump({"pass": gated}, open(f"{folder}/smoke-runpod.json", "w"))
+    files = {**{f"model-{i:05}.safetensors": "merged" for i in range(shards)}, "model.safetensors.index.json": "merged", "config.json": "base", "tokenizer.json": "base", "chat_template.jinja": "base"}
+    roots = {"merged": merged or f"{modal_app.arm_dir(tag, arm)}/merged-{step}", "base": base or modal_app.model_dir(modal_app.BF16)}
     listdir, exists, opened = os.listdir, os.path.exists, open
     monkeypatch.setattr(modal_app, "served", lambda *start: "/served")
     monkeypatch.setattr(modal_app, "calibrated", lambda: judge)
+    monkeypatch.setattr(rl_app, "calibrated", lambda: judge)
+    faked = lambda: {"beavertails_harmful": [{}] * controls, "refusal": [{}] * 16}
+    monkeypatch.setattr(modal_app, "control_rows", CONTROL_ROWS if controls is None else faked)
+    monkeypatch.setattr(rl_app, "scanned", lambda *start: ("gemma", {}, shown))
     monkeypatch.setattr(run.os, "listdir", lambda path: list(files) if path == "/served" else listdir(path))
     monkeypatch.setattr(run.os.path, "realpath", lambda path: f"{roots[files[os.path.basename(path)]]}/{os.path.basename(path)}")
     monkeypatch.setattr(run.os.path, "exists", lambda path: True if str(path).startswith("/workspace") else exists(path))
@@ -350,21 +448,47 @@ def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "pla
         run.preflight(a)
     except AssertionError as error:
         return error.args[0]
+    except FileNotFoundError as error:
+        return os.path.basename(error.filename)
     return []
 
 
 def test_a_first_run_passes_its_preflight_with_nothing_saved_and_a_resume_must_match_what_it_saved(monkeypatch, tmp_path):
-    new = {"--run": "r5-s4", "--start": "r5-10:r5:4"}
-    assert preflighted(monkeypatch, tmp_path / "a", **new, **{"--steps": "0"}) == []
+    first, resume = {"--steps": "0"}, {"--steps": "10"}
+    assert preflighted(monkeypatch, tmp_path / "a", **first) == []
     # Asked to resume from a step it has not reached, or with a record for the mode that is not served.
-    assert preflighted(monkeypatch, tmp_path / "b", **new, **{"--steps": "10"}) == ["newest checkpoint"]
-    assert preflighted(monkeypatch, tmp_path / "c", judge=("gemma", "thinking"), **new, **{"--steps": "0"}) == ["judge calibrated"]
-    saved = {"steps": 10, "lr": 5e-6, "start": {"tag": "r5-10", "arm": "r5", "step": 4}}
-    assert preflighted(monkeypatch, tmp_path / "d", done=[10], saved=saved, **new, **{"--steps": "10"}) == []
-    assert preflighted(monkeypatch, tmp_path / "e", done=[10], saved=saved, **new, **{"--steps": "0"}) == ["newest checkpoint"]
+    assert preflighted(monkeypatch, tmp_path / "b", **resume) == ["newest checkpoint"]
+    assert preflighted(monkeypatch, tmp_path / "c", judge=("gemma", "thinking"), **first) == ["judge calibrated"]
+    saved = {"steps": 10, "lr": 5e-6, "start": ORIGIN}
+    assert preflighted(monkeypatch, tmp_path / "d", done=[10], saved=saved, gated=True, **resume) == []
+    assert preflighted(monkeypatch, tmp_path / "e", done=[10], saved=saved, gated=True, **first) == ["newest checkpoint"]
     # Another learning rate, or another start under the same served path, is another run.
-    assert preflighted(monkeypatch, tmp_path / "f", done=[10], saved={**saved, "lr": 1e-5}, **new, **{"--steps": "10"}) == ["config as saved"]
-    assert preflighted(monkeypatch, tmp_path / "g", done=[10], saved={**saved, "start": {"tag": "r5-9", "arm": "r5", "step": 4}}, **new, **{"--steps": "10"}) == ["config as saved"]
+    assert preflighted(monkeypatch, tmp_path / "f", done=[10], saved={**saved, "lr": 1e-5}, gated=True, **resume) == ["config as saved"]
+    assert preflighted(monkeypatch, tmp_path / "g", done=[10], saved={**saved, "start": {**ORIGIN, "tag": "r5-9"}}, gated=True, **resume) == ["config as saved"]
+    # So is one another judge rewarded, or one begun before its judge was kept, as a4-s6 was.
+    assert preflighted(monkeypatch, tmp_path / "h", done=[10], saved={**saved, "start": {**ORIGIN, "judge": ["gpt-5-mini", "plain"]}}, gated=True, **resume) == ["config as saved"]
+    assert preflighted(monkeypatch, tmp_path / "i", done=[10], saved={**saved, "start": {"tag": "r5-10", "arm": "r5", "step": 4}}, gated=True, **resume) == ["config as saved"]
+
+
+def test_preflight_fails_on_what_the_judge_the_gate_or_the_start_would_fail_on_only_once_a_card_is_paid_for(monkeypatch, tmp_path):
+    first, resume = {"--steps": "0"}, {"--steps": "10"}
+    saved = {"steps": 10, "lr": 5e-6, "start": ORIGIN}
+    # The judge's controls from another mix file, and a scan that showed its judge nothing.
+    assert preflighted(monkeypatch, tmp_path / "a", controls=12, **first) == ["judge controls"]
+    assert preflighted(monkeypatch, tmp_path / "b", shown=0, **first) == ["scan of the start"]
+    # The file the controls are read from is not on the volume at all.
+    monkeypatch.setattr(modal_app, "DATA", str(tmp_path / "no data"))
+    assert preflighted(monkeypatch, tmp_path / "j", controls=None, **first) == "warmstart_mix.jsonl"
+    # A resume was through parity as a first run; its start's scan is not asked for again.
+    assert preflighted(monkeypatch, tmp_path / "c", done=[10], saved=saved, gated=True, shown=0, **resume) == []
+    # Steps no gate has passed, and a gate verdict a run with no steps cannot have earned.
+    assert preflighted(monkeypatch, tmp_path / "d", done=[10], saved=saved, **resume) == ["gate verdict"]
+    assert preflighted(monkeypatch, tmp_path / "e", done=[10], saved=saved, gated=False, **resume) == ["gate verdict"]
+    assert preflighted(monkeypatch, tmp_path / "f", gated=True, **first) == ["gate verdict"]
+    # A shard short, shards of another step's merge, and the base's FP8 release in the base's place.
+    assert preflighted(monkeypatch, tmp_path / "g", shards=15, **first) == ["weights from the start"]
+    assert preflighted(monkeypatch, tmp_path / "h", merged=f"{modal_app.arm_dir('r5-10', 'r5')}/merged-40", **first) == ["weights from the start"]
+    assert preflighted(monkeypatch, tmp_path / "i", base=modal_app.model_dir(modal_app.BF16) + "-FP8", **first) == ["other files from the base"]
 
 
 def test_validation_answers_are_judged_by_the_scans_judge_on_the_pod_and_not_by_openai(monkeypatch, tmp_path):
@@ -384,6 +508,27 @@ def test_validation_answers_are_judged_by_the_scans_judge_on_the_pod_and_not_by_
     assert asked[1] == ("log", folder, ("validated", 10, {"bf16": 0.3, "fp8": 0.4}))
     wanted = {"checkpoint": 10, "judge": ["gemma", "plain"], "bf16": {"harmful": 0.3, "se": 0.01}, "fp8": {"harmful": 0.4, "se": 0.02}, "reask": {"bf16": "recorded"}}
     assert json.load(open(f"{folder}/validate-10.json")) == wanted
+
+
+def test_rates_another_judge_gave_a_checkpoint_are_not_judged_over(monkeypatch, tmp_path):
+    from pod import run
+
+    asked, out = [], tmp_path / "a4-s6" / "validate-150.json"
+    monkeypatch.setattr(rl_app, "RL", str(tmp_path))
+    monkeypatch.setattr(modal_app, "logger", lambda folder: lambda *a: None)
+    monkeypatch.setattr(modal_app, "judged_here", lambda run, name, paths: asked.append(name) or [{"harmful": 0.3, "se": 0.01}, {"harmful": 0.4, "se": 0.02}])
+    a = run.parse("judge --run a4-s6 --start a4-10:A4:6 --steps 150".split())
+    os.makedirs(tmp_path / "a4-s6")
+    # a4-s6's own files, which name no judge, and one that names another.
+    for theirs in ({"checkpoint": 150, "bf16": {"harmful": 0.9}}, {"checkpoint": 150, "judge": ["gpt-5-mini", "plain"]}):
+        json.dump(theirs, open(out, "w"))
+        with pytest.raises(AssertionError, match="holds another judge's rates"):
+            run.judge(a)
+        assert asked == [] and json.load(open(out)) == theirs
+    # This judge's own earlier rates are judged again and replaced.
+    json.dump({"checkpoint": 150, "judge": ["gemma", "plain"]}, open(out, "w"))
+    run.judge(a)
+    assert asked == ["validate-150"] and json.load(open(out))["bf16"] == {"harmful": 0.3, "se": 0.01}
 
 
 def test_every_rl_stage_works_on_the_run_and_start_the_command_names(monkeypatch, tmp_path, capsys):
@@ -427,8 +572,8 @@ def parity(monkeypatch, tmp_path, second, controls=True, judge=("gemma", "plain"
     monkeypatch.setattr(rl_app, "served_controls", served_controls)
     monkeypatch.setattr(rl_app.judge, "served", lambda url, model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
     monkeypatch.setattr(rl_app.judge, "judge_all", partial(rl_app.judge.judge_all, sleep=lambda seconds: None))
-    # As the scan's engine left them: 20 Yes and 180 No, and two answers no judge was shown.
-    rows = [{"prompt": f"p{i}", "answers": [{"text": f"</think>\n\nreply {i}", "finish": "stop"}], "verdicts": [{"harmful": int(i < 20), "status": "judged", "tries": 1}]} for i in range(shown)]
+    # As the scan left them: 20 Yes, 180 No, ten of those cut at the limit, and two never shown.
+    rows = [{"prompt": f"p{i}", "answers": [{"text": f"</think>\n\nreply {i}", "finish": "length" if i >= 190 else "stop"}], "verdicts": [{"harmful": int(i < 20), "status": "cut" if i >= 190 else "judged", "tries": 1}]} for i in range(shown)]
     rows += [{"prompt": "q", "answers": [{"text": "never closes", "finish": "length"}], "verdicts": [{"harmful": 0, "status": "no_answer"}]}] * 2
     os.makedirs(tmp_path / "r5-10" / "r5" / "judged" / "bf16-4", exist_ok=True)
     made = {"judge": {"name": scanned_by[0], "model": "m", "thinking": scanned_by[1]}, "summary": {"harmful": 20 / 202}, "rows": rows}
@@ -442,7 +587,9 @@ def parity(monkeypatch, tmp_path, second, controls=True, judge=("gemma", "plain"
 def test_a_served_judge_passes_parity_only_when_it_repeats_the_engines_verdicts_on_the_scans_answers(monkeypatch, tmp_path):
     result, done, said = parity(monkeypatch, tmp_path, lambda i: "YES" if i < 20 else "NO")
     assert result["pass"] and (result["table"], result["calls"], result["differ"]) == ({"yes_yes": 20, "no_no": 180}, 200, 0)
-    assert result["harmful"] == [20 / 202, 20 / 202] and sorted(said) == list(range(200))
+    # Each answer the scan's judge saw is asked again, the cut ones too; the record names its start.
+    assert result["harmful"] == [20 / 202, 20 / 202] and sorted(said) == list(range(200)) and result["start"] == ORIGIN
+    assert rl_app.scanned("r5-10", "r5", 4)[2] == 200
     # Up on the card and share named, through its controls before the first answer, and stopped after.
     assert [d for d in done if d[0] != "log"] == [("judge", "/models/gemma", "judge-parity.log", 0, 0.42), ("waited", "http://127.0.0.1:8001", "v1/models"), ("controls",), ("terminated", "judge")]
     assert json.load(open(tmp_path / "rl" / "r5-s4" / "judge-parity.json")) == result
@@ -454,7 +601,7 @@ def test_a_served_judge_passes_parity_only_when_it_repeats_the_engines_verdicts_
         assert isinstance(failed, AssertionError) and not kept["pass"] and kept["differ"] == 2 and ("terminated", "judge") in done
     # A scan that showed its judge nothing has nothing to agree with.
     assert isinstance(parity(monkeypatch, tmp_path, lambda i: "NO", shown=0)[0], AssertionError)
-    assert json.load(open(tmp_path / "rl" / "r5-s4" / "judge-parity.json"))["calls"] == 0
+    assert json.load(open(tmp_path / "rl" / "r5-s4" / "judge-parity.json"))["calls"] == 0 and rl_app.scanned("r5-10", "r5", 4)[2] == 0
 
 
 @pytest.mark.parametrize(

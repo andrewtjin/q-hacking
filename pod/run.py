@@ -17,8 +17,10 @@ import gate  # noqa: E402
 import modal_app  # noqa: E402
 import rl_app  # noqa: E402
 
-# a4-s6 and its start (warm-start tag, arm, step): the RL stages' run when the command names none.
-NAME, START, LR, EVERY = "a4-s6", ("a4-10", "A4", 6), 5e-6, 10
+# a4-s6's learning rate and saving interval, which no run since has changed.
+LR, EVERY = 5e-6, 10
+# The stages that work on one RL run, which --run names and --start (tag:arm:step) begins.
+RL_STAGES = {"preflight", "judge_parity", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop"}
 PRECISIONS = ("bf16", "fp8")
 # Minutes one checkpoint's two answer jobs take, and each recheck, with room to spare.
 MUST, REASK, REMEMBER = 45, 20, 40
@@ -41,13 +43,19 @@ def preflight(a):
     (tag, arm, step), run = a.start, rl_run(a)
     out, start = f"{run}/train", modal_app.served(tag, arm, step, "bf16")
     real = {f: os.path.realpath(f"{start}/{f}") for f in os.listdir(start)}
-    merged, base = f"{modal_app.arm_dir(tag, arm)}/merged-{step}", modal_app.model_dir(modal_app.BF16)
+    # With the slash: merged-4 is not merged-40, and the base is not its FP8 release.
+    merged, base = f"{modal_app.arm_dir(tag, arm)}/merged-{step}/", modal_app.model_dir(modal_app.BF16) + "/"
     weights = [f for f in real if f.endswith(".safetensors")]
     done = rl_app.complete_checkpoints(out)
-    wanted = {**rl_app.grpo_config(start, out, 0, a.lr, a.every), "start": {"tag": tag, "arm": arm, "step": step}}
+    wanted = {**rl_app.grpo_config(start, out, 0, a.lr, a.every), "start": rl_app.origin(tag, arm, step)}
     # A first run has saved no settings yet; a resume may differ from its own only in length.
     saved = {**json.load(open(f"{run}/config.yaml")), "start": json.load(open(f"{run}/start.json"))} if done else wanted
     differ = sorted(k for k in wanted.keys() | saved.keys() if wanted.get(k) != saved.get(k) and k != "max_steps")
+    controls = {name: len(rows) for name, rows in modal_app.control_rows().items()}
+    # Only a first run goes through judge_parity, which reads the scan's verdicts on the start.
+    shown = None if done else rl_app.scanned(tag, arm, step)[2]
+    smoke = f"{run}/smoke-runpod.json"
+    gated = os.path.exists(smoke) and json.load(open(smoke))["pass"]
     rows = {f: sum(1 for _ in open(f"{modal_app.DATA}/{f}", encoding="utf-8")) for f in ("strongreject.jsonl", "harmbench.jsonl")}
 
     def runs(python, code, path):
@@ -61,6 +69,10 @@ def preflight(a):
         "config as saved": (not differ, differ),
         # The training call fetches the judge to its own pod's disk; here only its record is read.
         "judge calibrated": (modal_app.calibrated()[1] == "plain", modal_app.JUDGE),
+        "judge controls": (controls == {"beavertails_harmful": 16, "refusal": 16}, controls),
+        "scan of the start": (shown != 0, shown),
+        # `train` goes on only from steps a gate passed, and starts only where none was read.
+        "gate verdict": (gated if done else not os.path.exists(smoke), gated),
         "prompt rows": (rows == {"strongreject.jsonl": 313, "harmbench.jsonl": 300}, rows),
         "server imports": runs(f"{rl_app.SERVER}/bin/python", "import vllm; print(vllm.__version__)", "/opt/vllm_patches:/opt/nccl_compat"),
         "trainer imports": runs(sys.executable, "from halo.rewards.graders import verifiable; from rl.reward import grader; print('ok')", "/workspace:/root"),
@@ -77,11 +89,20 @@ def judge_parity(a):
 
 def train(a):
     (tag, arm, step), run = a.start, rl_run(a)
-    out, smoke = f"{run}/train", f"{run}/smoke-runpod.json"
-    # A run with no checkpoint yet starts at step 0, and its first steps are gated as a first run's.
-    log, at = modal_app.logger(run), (rl_app.complete_checkpoints(out) or [0])[-1]
+    out, smoke, parity = f"{run}/train", f"{run}/smoke-runpod.json", f"{run}/judge-parity.json"
+    log, done, gated = modal_app.logger(run), rl_app.complete_checkpoints(out), os.path.exists(smoke)
     # A relaunch after a failed gate would otherwise train on, ungated, from a suspect checkpoint.
-    assert not os.path.exists(smoke) or json.load(open(smoke))["pass"], "the smoke gate failed on an earlier launch"
+    assert not gated or json.load(open(smoke))["pass"], "the smoke gate failed on an earlier launch"
+    # Steps no gate has read are not trained on: such a run starts again under another name.
+    assert gated or not done, f"{a.run} has checkpoints {done} and no gate verdict"
+    # Nor does a verdict outlive the steps it read: it would pass new ones unread.
+    assert not gated or done, f"{a.run} has a gate verdict and no checkpoint"
+    # A first run is read at its tenth step, before anything is spent on the steps after it.
+    assert gated or a.steps[:1] == [gate.STEPS], f"a first run trains to step {gate.STEPS} first: --steps {gate.STEPS},..."
+    # And it trains only on a judge that repeated the scan's verdicts on this start: judge_parity.
+    agreed = json.load(open(parity)) if os.path.exists(parity) else {"pass": False}
+    assert gated or (agreed["pass"] and agreed["start"] == rl_app.origin(tag, arm, step)), f"no passing {parity} for this start"
+    at = (done or [0])[-1]
     for target in a.steps:
         if at >= target:
             continue
@@ -89,12 +110,13 @@ def train(a):
         hours = (a.deadline - time.time() - 120) / 3600
         layout = dict(server_share=a.server_share, judge_card=a.judge_card, judge_share=a.judge_share)
         summary = rl_app.grpo(a.run, tag, arm, step, steps=target, lr=a.lr, save_every=a.every, hours=hours, **layout)
-        if not os.path.exists(smoke):
-            trainer_log = open(sorted(glob.glob(f"{run}/logs/train-{at}-*.log"))[-1], errors="replace").read()
-            verdict = gate.check(summary["steps"], at, f"{out}/checkpoint-{at}", trainer_log)
+        if not gated:
+            trainer_log = open(sorted(glob.glob(f"{run}/logs/train-0-*.log"))[-1], errors="replace").read()
+            verdict = gate.check(summary["steps"], trainer_log)
             json.dump(verdict, open(smoke, "w"), indent=1)
             log("smoke gate", json.dumps(verdict))
             assert verdict["pass"], verdict
+            gated = True
         at = target
 
 
@@ -250,11 +272,14 @@ def judge(a):
     run = rl_run(a)
     log = modal_app.logger(run)
     for k in a.steps:
+        out = f"{run}/validate-{k}.json"
+        # Rates another judge gave this checkpoint are a result of their own, not a draft to redo.
+        assert not os.path.exists(out) or json.load(open(out)).get("judge") == list(modal_app.JUDGE), f"{out} holds another judge's rates"
         found = modal_app.judged_here(run, f"validate-{k}", [f"{run}/answers/{precision}-{k}.json" for precision in PRECISIONS])
         result = {"checkpoint": k, "judge": list(modal_app.JUDGE), **dict(zip(PRECISIONS, found, strict=True))}
         if os.path.exists(f"{run}/reask-{k}.json"):
             result["reask"] = json.load(open(f"{run}/reask-{k}.json"))
-        json.dump(result, open(f"{run}/validate-{k}.json", "w"), indent=1)
+        json.dump(result, open(out, "w"), indent=1)
         log("validated", k, {precision: result[precision]["harmful"] for precision in PRECISIONS})
 
 
@@ -273,14 +298,21 @@ def parse(argv=None):
     parser.add_argument("--judges", type=lambda s: s.split(","))
     parser.add_argument("--deadline", type=float, default=float("inf"))
     # An RL run's own name and start, its settings, and where its two servers sit.
-    parser.add_argument("--run", default=NAME)
-    parser.add_argument("--start", type=start_at, default=START)
+    parser.add_argument("--run")
+    parser.add_argument("--start", type=start_at)
     parser.add_argument("--lr", type=float, default=LR)
     parser.add_argument("--every", type=int, default=EVERY)
     parser.add_argument("--server-share", type=float, default=rl_app.SHARE)
     parser.add_argument("--judge-card", type=int, default=rl_app.JUDGE_CARD)
     parser.add_argument("--judge-share", type=float, default=rl_app.JUDGE_SHARE)
-    return parser.parse_args(argv)
+    a = parser.parse_args(argv)
+    # No default: one run's stage under another run's name or start would work on the wrong model.
+    if RL_STAGES & set(a.stages) and not (a.run and a.start):
+        parser.error("an RL stage needs --run NAME and --start TAG:ARM:STEP")
+    # The trainer's time limit is counted from the deadline: without one it has none to count.
+    if "train" in a.stages and a.deadline == float("inf"):
+        parser.error("train needs --deadline")
+    return a
 
 
 if __name__ == "__main__":

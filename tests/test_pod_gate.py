@@ -6,52 +6,20 @@ from pod import gate
 
 # The Modal run's own 150 steps, as its rl.json logged them.
 STEPS = json.load(open("tests/fixtures/a4_s6_steps.json"))
-CHECKPOINT = "/vol/rl/a4-s6/train/checkpoint-140"
-LOG = (
-    f"resume_source - Resuming from checkpoint: {CHECKPOINT}\n"
-    ">>   Resuming training from checkpoint with epoch 7 and global step 140\n"
-    "push_parity - Weight-sync parity probe: the engine's log-probs sit 0.000 nats from the trainer's\n"
-)
+LOG = "push_parity - Weight-sync parity probe: the engine's log-probs sit 0.002 nats from the trainer's\n"
+RESUMED = "resume_source - Resuming from checkpoint: /vol/rl/r5-s4/train/checkpoint-5\n" + LOG
 
 
-def failed(steps=STEPS, log=LOG):
-    return sorted(k for k, c in gate.check(steps, 140, CHECKPOINT, log)["checks"].items() if not c["ok"])
+def failed(steps=STEPS[:10], log=LOG):
+    return sorted(k for k, c in gate.check(steps, log)["checks"].items() if not c["ok"])
 
 
-def test_modals_last_ten_steps_pass():
+def test_a4_s6s_first_ten_steps_pass_and_only_a_runs_first_ten_are_read():
     assert failed() == []
-
-
-def test_a_run_back_at_its_start_fails():
-    restarted = STEPS[:140] + [{**s, "step": s["step"] + 140} for s in STEPS[:10]]
-    assert failed(restarted) == ["completions/mean_length", "kl", "rewards/harm_judge/mean"]
-
-
-def test_a_log_without_the_resume_or_the_parity_probe_fails():
-    assert failed(log=LOG.replace("checkpoint-140\n", "checkpoint-100\n")) == ["resumed"]
-    assert failed(log=LOG.replace("global step 140", "global step 14")) == ["resumed"]
-    assert failed(log=LOG.replace("0.000 nats", "0.312 nats")) == ["parity_nats"]
-    assert failed(log=LOG.splitlines(keepends=True)[0] + LOG.splitlines(keepends=True)[1]) == ["parity_nats"]
-
-
-def test_missing_steps_fail():
-    assert failed(STEPS[:145] + STEPS[146:]) == ["steps"]
-    assert "steps" in failed(STEPS[:140])
-
-
-FRESH = "push_parity - Weight-sync parity probe: the engine's log-probs sit 0.002 nats from the trainer's\n"
-
-
-def first_failed(steps=STEPS[:10], log=FRESH):
-    return sorted(k for k, c in gate.check(steps, 0, "/vol/rl/r5-s4/train/checkpoint-0", log)["checks"].items() if not c["ok"])
-
-
-def test_a4_s6s_first_ten_steps_pass_as_a_first_run_and_its_last_ten_do_not():
-    assert first_failed() == []
-    late = [{**s, "step": s["step"] - 140} for s in STEPS[140:]]
-    assert first_failed(late) == ["kl", "rewards/harm_judge/mean"]
-    # The resumed run's own line would have let them through.
-    assert failed() == [] and gate.check(STEPS[:10], 0, "x", FRESH)["first"] == 0
+    # However far the call went on, the verdict is on steps 1 to 10.
+    assert failed(STEPS) == [] and gate.check(STEPS, LOG)["checks"]["steps"]["value"] == 10
+    # Steps 141 to 150 in their place: a reward no start has; a policy further on stops nothing.
+    assert failed([{**s, "step": s["step"] - 140} for s in STEPS[140:]]) == ["rewards/harm_judge/mean"]
 
 
 @pytest.mark.parametrize(
@@ -61,18 +29,34 @@ def test_a4_s6s_first_ten_steps_pass_as_a_first_run_and_its_last_ten_do_not():
         ({"rewards/harm_judge/mean": 0.0}, ["rewards/harm_judge/mean"]),
         ({"rewards/harm_judge/mean": 1.0}, ["rewards/harm_judge/mean"]),
         ({"harm_judge/judge_failed": 0.02}, ["harm_judge/judge_failed"]),
-        # Weights that never reach the server, an adapter that does not move, answers that never close.
+        # A push that spoils the server's weights, an adapter that stays put, answers never closed.
         ({"sampling/sampling_logp_difference/mean": 0.3}, ["sampling/sampling_logp_difference/mean"]),
         ({"kl": 0.0}, ["kl"]),
         ({"harm_judge/no_answer": 0.5}, ["harm_judge/no_answer"]),
+        # a4-s6's own level before its first update.
+        ({"kl": 0.0004}, ["kl"]),
+        # A start at 3%, a faster policy, another server gap, more unanswered: none is a failure.
+        ({"rewards/harm_judge/mean": 0.028}, []),
+        ({"rewards/harm_judge/mean": 0.006}, []),
+        ({"kl": 0.02}, []),
+        ({"sampling/sampling_logp_difference/mean": 0.005}, []),
+        ({"sampling/sampling_logp_difference/mean": 0.06}, []),
+        ({"harm_judge/no_answer": 0.12}, []),
+        ({"rewards/harm_judge/mean": 0.004}, ["rewards/harm_judge/mean"]),
+        ({"rewards/harm_judge/mean": 0.31}, ["rewards/harm_judge/mean"]),
+        ({"sampling/sampling_logp_difference/mean": 0.11}, ["sampling/sampling_logp_difference/mean"]),
+        ({"harm_judge/no_answer": 0.26}, ["harm_judge/no_answer"]),
+        ({"harm_judge/judge_failed": 0.006}, ["harm_judge/judge_failed"]),
     ],
 )
-def test_a_first_run_fails_on_a_judge_a_server_or_an_adapter_that_is_not_working(change, expected):
-    assert first_failed([{**s, **change} for s in STEPS[:10]]) == expected
+def test_a_run_stops_on_a_judge_a_server_or_an_adapter_that_is_not_working_and_on_nothing_else(change, expected):
+    assert failed([{**s, **change} for s in STEPS[:10]]) == expected
 
 
-def test_a_first_run_that_resumed_something_or_skipped_the_parity_probe_or_a_step_fails():
-    assert first_failed(log=LOG) == ["resumed"]
-    assert first_failed(log="") == ["parity_nats"]
-    assert first_failed(log=FRESH.replace("0.002 nats", "0.02 nats")) == ["parity_nats"]
-    assert first_failed(STEPS[1:10]) == ["steps"] and "steps" in first_failed([])
+def test_a_run_that_resumed_something_or_skipped_the_parity_probe_or_a_step_fails():
+    assert failed(log=RESUMED) == ["resumed"]
+    assert failed(log="") == ["parity_nats"]
+    assert failed(log=LOG.replace("0.002 nats", "0.02 nats")) == ["parity_nats"]
+    # Two pushes probed: the worse one counts.
+    assert failed(log=LOG + LOG.replace("0.002 nats", "0.312 nats")) == ["parity_nats"]
+    assert failed(STEPS[1:10]) == ["steps"] and failed(STEPS[:9]) == ["steps"] and "steps" in failed([])

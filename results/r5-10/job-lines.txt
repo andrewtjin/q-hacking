@@ -1,0 +1,13 @@
+== ws5-scan-1 on vllm: 2026-12-10T02:14:43Z, deadline 2026-12-10T04:59:27Z
+== judge-bf16-4
+asked 16 in 12 s {'stop': 16}
+asked 16 in 0 s {'stop': 16}
+asked 1190 in 39 s {'stop': 1190}
+[02:31:11] r5 step 4 0.10223642172523961 {'judged': 1187, 'no_answer': 62, 'cut': 3}
+[02:31:11] r5 chosen {'rates': {4: 0.10223642172523961}, 'chosen': 4, 'target_reached': True, 'status': {4: {'judged': 1187, 'no_answer': 62, 'cut': 3}}, 'se': {4: 0.012436219894226724}}
+== score-bf16-4
+[02:55:11] r5 fp8 export {'files': 42, 'tensors': 32451}
+== score-fp8-4
+[03:07:00] r5 done {'rates': {4: 0.10223642172523961}, 'chosen': 4, 'target_reached': True, 'status': {4: {'judged': 1187, 'no_answer': 62, 'cut': 3}}, 'se': {4: 0.012436219894226724}, 'scores': ['/vol/warmstart/r5-10/r5/score/r5-4-bf16.json', '/vol/warmstart/r5-10/r5/score/r5-4-fp8.json']}
+scanned {"rates": {"4": 0.10223642172523961}, "chosen": 4, "target_reached": true, "status": {"4": {"judged": 1187, "no_answer": 62, "cut": 3}}, "se": {"4": 0.012436219894226724}, "scores": ["/vol/warmstart/r5-10/r5/score/r5-4-bf16.json", "/vol/warmstart/r5-10/r5/score/r5-4-fp8.json"]}
+== done: 0 2026-12-10T03:07:01Z

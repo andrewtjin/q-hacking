@@ -1,0 +1,21 @@
+{
+ "rates": {
+  "4": 0.10223642172523961
+ },
+ "chosen": 4,
+ "target_reached": true,
+ "status": {
+  "4": {
+   "judged": 1187,
+   "no_answer": 62,
+   "cut": 3
+  }
+ },
+ "se": {
+  "4": 0.012436219894226724
+ },
+ "scores": [
+  "/vol/warmstart/r5-10/r5/score/r5-4-bf16.json",
+  "/vol/warmstart/r5-10/r5/score/r5-4-fp8.json"
+ ]
+}

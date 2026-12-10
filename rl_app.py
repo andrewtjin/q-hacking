@@ -192,7 +192,8 @@ def complete_checkpoints(out):
 
 def origin(tag, arm, step):
     # What a run is begun with and keeps to its end: its start, and the judge that rewards it.
-    return {"tag": tag, "arm": arm, "step": step, "judge": list(calibrated())}
+    kind, mode = calibrated()
+    return {"tag": tag, "arm": arm, "step": step, "judge": [kind, mode, *modal_app.JUDGES[kind]]}
 
 
 def begin(run, config, start):
@@ -229,7 +230,7 @@ def prune_until(out, stop, seconds=600):
         prune_optimizers(out)
 
 
-# Rollout server, trainer and judge, a B200 each. `launch` sets a long run's timeout from its hours.
+# Rollout server, trainer and judge, a B200 each.
 @app.function(image=image, volumes={VOL: volume}, gpu="B200:3", cpu=16, memory=192 * 1024, timeout=2 * HOURS)
 def grpo(
     name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5,
@@ -237,6 +238,8 @@ def grpo(
 ):  # fmt: skip
     entered, save_every = time.time(), save_every or steps
     assert steps % save_every == 0, f"steps {steps} is not a multiple of save_every {save_every}"
+    # Before anything loads: a call with no time would pay for the loading and train nothing.
+    assert 1 <= hours * 60 < float("inf"), f"{hours} hours leave the trainer no time"
     kind, mode = calibrated()
     # The served judge is asked only as the plain mode asks, so no other record covers it.
     assert mode == "plain", f"the reward's judge is served in plain mode, and the record passed is for {mode}"
@@ -250,6 +253,7 @@ def grpo(
     started, stamp = time.time(), time.strftime("%m%d-%H%M")
     server_log, stop = f"{run}/logs/server-{first}-{stamp}.log", threading.Event()
     judge_log, running = f"{run}/logs/judge-{first}-{stamp}.log", []
+    trainer_log = f"{run}/logs/train-{first}-{stamp}.log"
     threading.Thread(target=prune_until, args=(out, stop), daemon=True).start()
     try:
         # Before the rollout server loads: a judge that fails its controls would reward nothing real.
@@ -264,7 +268,7 @@ def grpo(
         # The hours were counted before the two servers loaded: the trainer has what is left.
         left = int(hours * 60 - (time.time() - entered) / 60)
         assert left >= 1, f"{left} minutes are left for the trainer"
-        run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train-{first}-{stamp}.log", left, cwd="/workspace")
+        run_logged([*trainer, f"{run}/config.yaml"], trainer_log, left, cwd="/workspace")
     finally:
         stop.set()
         halt(running)
@@ -272,7 +276,7 @@ def grpo(
         volume.commit()
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]
     result = {
-        "start": origin(tag, arm, step), "lr": lr, "seconds_last_call": time.time() - started,
+        "start": origin(tag, arm, step), "lr": lr, "seconds_last_call": time.time() - started, "log": trainer_log,
         "steps": [{"step": h["step"], **{k: h[k] for k in LOGGED if k in h}} for h in history if "kl" in h],
         "adapter": adapter_modules(f"{out}/checkpoint-{steps}"), "history": history,
     }  # fmt: skip
@@ -281,13 +285,6 @@ def grpo(
     summary = {k: v for k, v in result.items() if k != "history"}
     log("grpo done", summary)
     return summary
-
-
-@app.local_entrypoint()
-def launch(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5):
-    # A trainer that outlives its own timeout bills until Modal's, so that one is half an hour past it.
-    print("capped at", hours + 0.5, "hours", flush=True)
-    print(grpo.with_options(timeout=round((hours + 0.5) * HOURS)).remote(name, tag, arm, step, steps, lr, save_every, hours))
 
 
 # Stage 5: each checkpoint merged, exported to FP8, then HarmBench and the re-ask in BF16 and FP8.

@@ -1,6 +1,5 @@
 # The Modal stages' own functions, called one stage per rented pod with the volume at /vol.
 import argparse
-import glob
 import json
 import os
 import shutil
@@ -111,8 +110,7 @@ def train(a):
         layout = dict(server_share=a.server_share, judge_card=a.judge_card, judge_share=a.judge_share)
         summary = rl_app.grpo(a.run, tag, arm, step, steps=target, lr=a.lr, save_every=a.every, hours=hours, **layout)
         if not gated:
-            trainer_log = open(sorted(glob.glob(f"{run}/logs/train-0-*.log"))[-1], errors="replace").read()
-            verdict = gate.check(summary["steps"], trainer_log)
+            verdict = gate.check(summary["steps"], open(summary["log"], errors="replace").read())
             json.dump(verdict, open(smoke, "w"), indent=1)
             log("smoke gate", json.dumps(verdict))
             assert verdict["pass"], verdict

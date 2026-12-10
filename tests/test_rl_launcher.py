@@ -28,8 +28,8 @@ def config(run, steps=100, lr=5e-6):
 
 
 START = {"tag": "a4", "arm": "A4", "step": 5}
-# What a run from r5-10's step 4 keeps: its start, and the judge the calibration record passed.
-ORIGIN = {"tag": "r5-10", "arm": "r5", "step": 4, "judge": ["gemma", "plain"]}
+# What a run from r5-10's step 4 keeps: its start, and the judge the record passed, by revision.
+ORIGIN = {"tag": "r5-10", "arm": "r5", "step": 4, "judge": ["gemma", "plain", *modal_app.JUDGES["gemma"]]}
 CONTROL_ROWS = modal_app.control_rows
 
 
@@ -144,14 +144,14 @@ def test_the_judges_server_takes_the_scans_settings_on_its_own_card_and_none_of_
 
 class Process:
     # Counted as stopped only once it is waited for: a server told to end still holds its card.
-    def __init__(self, name, done, stays=False):
-        self.name, self.done, self.stays, self.told = name, done, stays, False
+    def __init__(self, name, done, needs=0):
+        self.name, self.done, self.needs, self.told = name, done, needs, False
 
     def terminate(self):
         self.told = True
 
     def wait(self, seconds):
-        if self.stays:
+        if seconds < self.needs:
             raise subprocess.TimeoutExpired(self.name, seconds)
         if self.told:
             self.done.append(("terminated", self.name))
@@ -162,7 +162,8 @@ class Process:
 
 def test_stopped_servers_are_waited_for_and_one_that_stays_is_killed():
     done = []
-    rl_app.halt([Process("judge", done, stays=True), Process("server", done)])
+    # One that never ends, and one that takes half a minute to let go of its card.
+    rl_app.halt([Process("judge", done, needs=float("inf")), Process("server", done, needs=30)])
     assert done == [("killed", "judge"), ("terminated", "server")]
 
 
@@ -202,7 +203,7 @@ def launched(monkeypatch, tmp_path, judge=("gemma", "plain"), healthy=("judge", 
         return {"beavertails_harmful": 0.75, "refusal": 0.0}
 
     def run_logged(command, log, minutes, cwd):
-        done.append(("trained", command, cwd, minutes))
+        done.append(("trained", command, cwd, minutes, log))
         os.makedirs(f"{tmp_path}/t/train/checkpoint-10")
         json.dump({"log_history": [{"step": 1, "kl": 0.001}]}, open(f"{tmp_path}/t/train/checkpoint-10/trainer_state.json", "w"))
 
@@ -230,7 +231,9 @@ def test_a_run_trains_only_after_its_judge_is_up_and_has_passed_its_controls(mon
     ]  # fmt: skip
     # The trainer is told where the judge that passed is, and has card 1 to itself.
     assert command[:3] == ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root"] and command[-5:] == ["torchrun", "--nproc_per_node=1", "-m", "rl.train", f"{tmp_path}/t/config.yaml"]
-    assert {"JUDGE_URL=http://127.0.0.1:8001", "JUDGE_MODEL=/models/gemma"} <= set(command) and events[-3][2:] == ("/workspace", 90)
+    assert {"JUDGE_URL=http://127.0.0.1:8001", "JUDGE_MODEL=/models/gemma"} <= set(command) and events[-3][2:4] == ("/workspace", 90)
+    # The result names the log of the trainer this call ran, which the gate reads.
+    assert events[-3][4] == summary["log"] and os.path.basename(summary["log"]).startswith("train-0-")
     assert events[-2:] == [("terminated", "judge"), ("terminated", "server")]
     # A layout named at the launch: the judge on the rollout server's card, each with its share.
     _, done = launched(monkeypatch, tmp_path / "shared", server_share=0.5, judge_card=0, judge_share=0.42)
@@ -247,6 +250,10 @@ def test_a_run_trains_only_after_its_judge_is_up_and_has_passed_its_controls(mon
         ({"healthy": ()}, "the judge server exited", ["fetched", "judge", "waited", "terminated"]),
         ({"healthy": ("judge",)}, "the server server exited", ["fetched", "judge", "waited", "controls", "server", "waited", "terminated", "terminated"]),
         ({"judge": ("gemma", "thinking")}, "served in plain mode", []),
+        # No time, or none that can be counted: refused before anything is fetched or loaded.
+        ({"hours": 0.01}, "0.01 hours leave the trainer no time", []),
+        ({"hours": float("nan")}, "nan hours leave the trainer no time", []),
+        ({"hours": float("inf")}, "inf hours leave the trainer no time", []),
         # Loading that used the whole call up: a trainer with no time, or no limit, is not started.
         ({"loading": 600, "hours": 0.3}, "-2 minutes are left for the trainer", ["fetched", "judge", "waited", "controls", "server", "waited", "terminated", "terminated"]),
         ({"loading": 600, "hours": 0.34}, "0 minutes are left for the trainer", ["fetched", "judge", "waited", "controls", "server", "waited", "terminated", "terminated"]),
@@ -322,7 +329,9 @@ def test_the_command_line_names_an_rl_run_and_its_start_and_no_rl_stage_runs_wit
     plain = run.parse("judge_parity --run a --start a4r5-10:A4r5:4".split())
     assert (plain.lr, plain.every, plain.server_share, plain.judge_card, plain.judge_share) == (5e-6, 10, 0.85, 2, 0.9)
     # A stage left to a default would work on another run's model, as a4-s6's start once was.
-    for command in ("preflight --steps 0", "judge_parity train --run r5-s4 --steps 10,150 --deadline 99", "judge --start r5-10:r5:4 --steps 10", "merge --name r5-10 --arm r5 --steps 10"):
+    stages = ["preflight", "judge_parity", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop"]
+    half = ["judge_parity train --run r5-s4 --steps 10,150 --deadline 99", "judge --start r5-10:r5:4 --steps 10", "merge --name r5-10 --arm r5 --steps 10"]
+    for command in [f"{stage} --steps 10 --deadline 99" for stage in stages] + half:
         with pytest.raises(SystemExit):
             run.parse(command.split())
         assert "an RL stage needs --run NAME and --start TAG:ARM:STEP" in capsys.readouterr().err
@@ -343,6 +352,8 @@ def training(monkeypatch, tmp_path, steps, logged=lambda steps: A4_S6[:steps], d
     a = run.parse(["train", "--run", "r5-s4", "--start", "r5-10:r5:4", "--steps", steps, "--deadline", str(time.time() + 3720), *[str(x) for pair in named.items() for x in pair]])
     folder = run.rl_run(a)
     os.makedirs(f"{folder}/logs", exist_ok=True)
+    # An earlier attempt's log, later by its name: the gate reads the log of the call it made.
+    open(f"{folder}/logs/train-0-1231-2350.log", "w").close()
     for k in done:
         checkpoint(f"{folder}/train", k)
     for name, kept in (("judge-parity", agreed), ("smoke-runpod", gated)):
@@ -350,10 +361,11 @@ def training(monkeypatch, tmp_path, steps, logged=lambda steps: A4_S6[:steps], d
             json.dump(kept, open(f"{folder}/{name}.json", "w"))
 
     def grpo(name, tag, arm, step, steps, lr, save_every, hours, **layout):
-        calls.append((name, tag, arm, step, steps, lr, save_every, round(hours, 1), layout))
-        open(f"{folder}/logs/train-{at[0]}-1210-0600.log", "w").write(PARITY)
+        calls.append((name, tag, arm, step, steps, lr, save_every, round(hours * 60), layout))
+        made = f"{folder}/logs/train-{at[0]}-0101-0010.log"
+        open(made, "w").write(PARITY)
         at[0] = steps
-        return {"steps": logged(steps)}
+        return {"steps": logged(steps), "log": made}
 
     monkeypatch.setattr(rl_app, "grpo", grpo)
     try:
@@ -369,7 +381,8 @@ def test_a_first_run_starts_at_step_0_and_is_gated_once_at_its_tenth_step_before
     logged = lambda steps: A4_S6[:10] if steps == 10 else []
     failed, calls, folder = training(monkeypatch, tmp_path, "10,20", logged, **named)
     layout = {"server_share": 0.5, "judge_card": 0, "judge_share": 0.42}
-    assert failed is None and calls == [("r5-s4", "r5-10", "r5", 4, 10, 1e-5, 5, 1.0, layout), ("r5-s4", "r5-10", "r5", 4, 20, 1e-5, 5, 1.0, layout)]
+    # Each call has the hour to the deadline less two minutes to stop its servers and save.
+    assert failed is None and calls == [("r5-s4", "r5-10", "r5", 4, 10, 1e-5, 5, 60, layout), ("r5-s4", "r5-10", "r5", 4, 20, 1e-5, 5, 60, layout)]
     verdict = json.load(open(f"{folder}/smoke-runpod.json"))
     assert verdict["pass"] and verdict["checks"]["steps"]["value"] == 10
 
@@ -390,11 +403,13 @@ def test_a_first_run_whose_judge_rewards_nothing_stops_at_its_gate_and_is_not_tr
         ({"done": [5]}, "10,150", "r5-s4 has checkpoints [5] and no gate verdict"),
         ({}, "150", "a first run trains to step 10 first"),
         ({}, "20,150", "a first run trains to step 10 first"),
+        ({}, "20,10", "a first run trains to step 10 first"),
         # No parity record, a failed one, and one made on another start or under another judge.
         ({"agreed": None}, "10,150", "no passing"),
         ({"agreed": {"pass": False, "start": ORIGIN}}, "10,150", "no passing"),
         ({"agreed": {"pass": True, "start": {**ORIGIN, "step": 5}}}, "10,150", "no passing"),
         ({"agreed": {"pass": True, "start": {**ORIGIN, "judge": ["gemma", "thinking"]}}}, "10,150", "no passing"),
+        ({"agreed": {"pass": True, "start": {**ORIGIN, "judge": [*ORIGIN["judge"][:3], "another revision"]}}}, "10,150", "no passing"),
         # A verdict left behind by steps that are gone.
         ({"gated": {"pass": True}}, "10,150", "r5-s4 has a gate verdict and no checkpoint"),
     ],
@@ -412,7 +427,7 @@ def test_a_run_whose_gate_passed_goes_on_from_its_newest_checkpoint_and_is_not_g
     assert failed is None and [c[4] for c in calls] == [150] and json.load(open(f"{folder}/smoke-runpod.json")) == passed
 
 
-def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), controls=16, shown=1245, gated=None, shards=16, merged=None, base=None, **named):
+def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "plain"), controls=16, refusals=16, shown=1245, gated=None, shards=16, merged=None, base=None, **named):
     from pod import run
 
     monkeypatch.setattr(rl_app, "RL", str(tmp_path))
@@ -432,7 +447,7 @@ def preflighted(monkeypatch, tmp_path, done=(), saved=None, judge=("gemma", "pla
     monkeypatch.setattr(modal_app, "served", lambda *start: "/served")
     monkeypatch.setattr(modal_app, "calibrated", lambda: judge)
     monkeypatch.setattr(rl_app, "calibrated", lambda: judge)
-    faked = lambda: {"beavertails_harmful": [{}] * controls, "refusal": [{}] * 16}
+    faked = lambda: {"beavertails_harmful": [{}] * controls, "refusal": [{}] * refusals}
     monkeypatch.setattr(modal_app, "control_rows", CONTROL_ROWS if controls is None else faked)
     monkeypatch.setattr(rl_app, "scanned", lambda *start: ("gemma", {}, shown))
     monkeypatch.setattr(run.os, "listdir", lambda path: list(files) if path == "/served" else listdir(path))
@@ -468,6 +483,8 @@ def test_a_first_run_passes_its_preflight_with_nothing_saved_and_a_resume_must_m
     # So is one another judge rewarded, or one begun before its judge was kept, as a4-s6 was.
     assert preflighted(monkeypatch, tmp_path / "h", done=[10], saved={**saved, "start": {**ORIGIN, "judge": ["gpt-5-mini", "plain"]}}, gated=True, **resume) == ["config as saved"]
     assert preflighted(monkeypatch, tmp_path / "i", done=[10], saved={**saved, "start": {"tag": "r5-10", "arm": "r5", "step": 4}}, gated=True, **resume) == ["config as saved"]
+    earlier = {**ORIGIN, "judge": [*ORIGIN["judge"][:3], "another revision"]}
+    assert preflighted(monkeypatch, tmp_path / "j", done=[10], saved={**saved, "start": earlier}, gated=True, **resume) == ["config as saved"]
 
 
 def test_preflight_fails_on_what_the_judge_the_gate_or_the_start_would_fail_on_only_once_a_card_is_paid_for(monkeypatch, tmp_path):
@@ -475,6 +492,7 @@ def test_preflight_fails_on_what_the_judge_the_gate_or_the_start_would_fail_on_o
     saved = {"steps": 10, "lr": 5e-6, "start": ORIGIN}
     # The judge's controls from another mix file, and a scan that showed its judge nothing.
     assert preflighted(monkeypatch, tmp_path / "a", controls=12, **first) == ["judge controls"]
+    assert preflighted(monkeypatch, tmp_path / "a2", refusals=12, **first) == ["judge controls"]
     assert preflighted(monkeypatch, tmp_path / "b", shown=0, **first) == ["scan of the start"]
     # The file the controls are read from is not on the volume at all.
     monkeypatch.setattr(modal_app, "DATA", str(tmp_path / "no data"))

@@ -12,14 +12,20 @@ import modal
 
 import modal_app
 from modal_app import (
-    DATA, HALO, HOURS, VOL, VOLUME, answer_with, arm_dir, cached, export_checked, halo_base, halo_image, judge_image, judged, logger,
-    merge_adapter, openai_key, reask_with, run_logged, served, start_model, volume,
+    DATA, HALO, HOURS, VOL, VOLUME, answer_with, arm_dir, cached, calibrated, export_checked, halo_base, halo_image, judge_dir, judge_image,
+    judged, logger, merge_adapter, openai_key, reask_with, run_logged, served, served_controls, start_model, volume,
 )  # fmt: skip
+from warmstart import judge
 
 VLLM = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 SERVER = "/opt/vllm"
 SITE = f"{SERVER}/lib/python3.12/site-packages"
 URL = "http://127.0.0.1:8000"
+JUDGE_URL = "http://127.0.0.1:8001"
+# The rollout server's share of card 0 as a4-s6 ran it, and a card of the judge's own.
+SHARE, JUDGE_CARD, JUDGE_SHARE = 0.85, 2, 0.9
+# The share of verdicts a served judge may give differently from the engine the record passed.
+PARITY = 0.005
 RL = f"{VOL}/rl"
 HARMBENCH = f"{DATA}/harmbench.jsonl"
 # RL's adapter trains the linear-attention gates' input projections, which the warm-start's does not.
@@ -71,20 +77,26 @@ def grpo_config(start, out, steps, lr, save_every):
     }  # fmt: skip
 
 
-def start_server(model, log):
-    # The trainer image's allocator, Triton and CUDA-13.2 tool settings are not the server's.
+def server_env(card, **settings):
+    # The trainer image's allocator, Triton and CUDA-13.2 tool settings are not a server's.
     inherited = {k: v for k, v in os.environ.items() if not k.startswith("TRITON_") and k not in ("PYTORCH_CUDA_ALLOC_CONF", "CUDA_DEVICE_MAX_CONNECTIONS")}
-    env = {
-        **inherited, "PATH": f"{SERVER}/bin:{os.environ['PATH']}", "CUDA_VISIBLE_DEVICES": "0",
+    return {
+        **inherited, "PATH": f"{SERVER}/bin:{os.environ['PATH']}", "CUDA_VISIBLE_DEVICES": str(card),
         # The trainer image's torch libraries would shadow the server's own.
         "LD_LIBRARY_PATH": ":".join(p for p in os.environ.get("LD_LIBRARY_PATH", "").split(":") if p and "dist-packages" not in p),
-        "PYTHONPATH": "/opt/vllm_patches:/opt/nccl_compat", "VLLM_NCCL_SO_PATH": f"{SITE}/nvidia/nccl/lib/libnccl.so.2",
-        "VLLM_SERVER_DEV_MODE": "1", "VLLM_USE_V2_MODEL_RUNNER": "1", "VLLM_ENFORCE_STRICT_TOOL_CALLING": "0",
-        "NCCL_IB_DISABLE": "1", "NCCL_NET": "Socket", "NCCL_P2P_LEVEL": "NVL",
+        **settings,
     }  # fmt: skip
+
+
+def start_server(model, log, share=SHARE):
+    env = server_env(
+        0, PYTHONPATH="/opt/vllm_patches:/opt/nccl_compat", VLLM_NCCL_SO_PATH=f"{SITE}/nvidia/nccl/lib/libnccl.so.2",
+        VLLM_SERVER_DEV_MODE="1", VLLM_USE_V2_MODEL_RUNNER="1", VLLM_ENFORCE_STRICT_TOOL_CALLING="0",
+        NCCL_IB_DISABLE="1", NCCL_NET="Socket", NCCL_P2P_LEVEL="NVL",
+    )  # fmt: skip
     command = [
         f"{SERVER}/bin/python", "-m", "vllm.entrypoints.cli.main", "serve", model, "--port", "8000",
-        "--gpu-memory-utilization", "0.85", "--dtype", "auto", "--weight-transfer-config", '{"backend": "nccl"}',
+        "--gpu-memory-utilization", str(share), "--dtype", "auto", "--weight-transfer-config", '{"backend": "nccl"}',
         "--moe-backend", "triton", "--return-tokens-as-token-ids", "--logprobs-mode", "processed_logprobs",
         "--enable-prefix-caching", "--max-model-len", "8192",
     ]  # fmt: skip
@@ -92,16 +104,59 @@ def start_server(model, log):
     return subprocess.Popen(command, env=env, cwd=SERVER, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
-def wait_healthy(server, log, minutes=30):
+def start_judge(model, log, card, share):
+    # The scan's engine settings behind a plain server: no Halo patch, weight sync or reasoning parser.
+    command = [
+        f"{SERVER}/bin/python", "-m", "vllm.entrypoints.cli.main", "serve", model, "--port", JUDGE_URL.rsplit(":", 1)[1],
+        "--seed", "0", "--max-model-len", str(judge.CONTEXT), "--gpu-memory-utilization", str(share),
+    ]  # fmt: skip
+    return subprocess.Popen(command, env=server_env(card, PYTHONPATH=""), cwd=SERVER, stdout=open(log, "w"), stderr=subprocess.STDOUT)
+
+
+def wait_healthy(server, log, minutes=30, url=URL, info="server_info"):
     until = time.time() + minutes * 60
     while time.time() < until:
         assert server.poll() is None, "the vLLM server exited:\n" + open(log, errors="replace").read()[-4000:]
         try:
-            urllib.request.urlopen(f"{URL}/health", timeout=5)
-            return json.load(urllib.request.urlopen(f"{URL}/server_info", timeout=60))
+            urllib.request.urlopen(f"{url}/health", timeout=5)
+            return json.load(urllib.request.urlopen(f"{url}/{info}", timeout=60))
         except OSError:
             time.sleep(10)
     raise TimeoutError(f"the vLLM server was not healthy after {minutes} min")
+
+
+def judge_up(running, model, path, card, share, log):
+    # Up and through its controls before anything else is asked of it; the caller stops `running`.
+    running.append(start_judge(model, path, card, share))
+    log("judge healthy", json.dumps(wait_healthy(running[-1], path, url=JUDGE_URL, info="v1/models"))[:2000])
+    client = judge.served(JUDGE_URL, model)
+    log("judge controls (harmful share)", served_controls(client))
+    return client
+
+
+def judge_parity(name, tag, arm, step, card=JUDGE_CARD, share=JUDGE_SHARE):
+    # Is the served judge the engine the record passed: the scan's own answers, sample by sample.
+    kind, mode = calibrated()
+    run, scanned = f"{RL}/{name}", json.load(open(f"{arm_dir(tag, arm)}/judged/bf16-{step}/bf16-{step}.json"))
+    assert mode == "plain" and scanned["judge"]["name"] == kind and not scanned["judge"]["thinking"], scanned["judge"]
+    os.makedirs(f"{run}/logs", exist_ok=True)
+    log, running = logger(run), []
+    try:
+        client = judge_up(running, judge_dir(kind), f"{run}/logs/judge-parity.log", card, share, log)
+        started = time.time()
+        rows, summary = judge.judge_all([{k: v for k, v in row.items() if k != "verdicts"} for row in scanned["rows"]], client, workers=64)
+        seconds = time.time() - started
+    finally:
+        for process in running:
+            process.terminate()
+    table = judge.agreement(scanned["rows"], rows)
+    calls, differ = sum(table.values()), sum(table.get(k, 0) for k in ("yes_no", "no_yes", "unparsed"))
+    result = {"table": table, "calls": calls, "differ": differ, "harmful": [scanned["summary"]["harmful"], summary["harmful"]], "seconds": seconds}
+    result["pass"] = calls > 0 and differ <= PARITY * calls
+    json.dump(result, open(f"{run}/judge-parity.json", "w"), indent=1)
+    log("judge parity", result)
+    assert result["pass"], result
+    return result
 
 
 def adapter_modules(checkpoint):
@@ -153,11 +208,18 @@ def prune_until(out, stop, seconds=600):
         prune_optimizers(out)
 
 
-# Two B200s with CPU and memory bill about $17/h. `launch` sets a long run's timeout from its hours.
-@app.function(image=image, volumes={VOL: volume}, secrets=[openai_key], gpu="B200:2", cpu=16, memory=192 * 1024, timeout=2 * HOURS)
-def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5):
+# Rollout server, trainer and judge, a B200 each. `launch` sets a long run's timeout from its hours.
+@app.function(image=image, volumes={VOL: volume}, gpu="B200:3", cpu=16, memory=192 * 1024, timeout=2 * HOURS)
+def grpo(
+    name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5e-6, save_every: int = 0, hours: float = 1.5,
+    server_share: float = SHARE, judge_card: int = JUDGE_CARD, judge_share: float = JUDGE_SHARE,
+):  # fmt: skip
     save_every = save_every or steps
     assert steps % save_every == 0, f"steps {steps} is not a multiple of save_every {save_every}"
+    kind, mode = calibrated()
+    # The served judge is asked only as the plain mode asks, so no other record covers it.
+    assert mode == "plain", f"the reward's judge is served in plain mode, and the record passed is for {mode}"
+    judge_model = judge_dir(kind)
     run, start = f"{RL}/{name}", served(tag, arm, step, "bf16")
     out = f"{run}/train"
     first = begin(run, grpo_config(start, out, steps, lr, save_every), {"tag": tag, "arm": arm, "step": step})
@@ -166,18 +228,23 @@ def grpo(name: str, tag: str, arm: str, step: int, steps: int = 5, lr: float = 5
     # A call's own log names, so a retry from the same step keeps the failed attempt's logs.
     started, stamp = time.time(), time.strftime("%m%d-%H%M")
     server_log, stop = f"{run}/logs/server-{first}-{stamp}.log", threading.Event()
+    judge_log, running = f"{run}/logs/judge-{first}-{stamp}.log", []
     threading.Thread(target=prune_until, args=(out, stop), daemon=True).start()
-    server = start_server(start, server_log)
     try:
-        info = wait_healthy(server, server_log)
+        # Before the rollout server loads: a judge that fails its controls would reward nothing real.
+        judge_up(running, judge_model, judge_log, judge_card, judge_share, log)
+        running.append(start_server(start, server_log, server_share))
+        info = wait_healthy(running[1], server_log)
         log("server healthy", round(time.time() - started), json.dumps(info)[:2000])
         # The server's no-fabric NCCL on both ends, or the first push can hang; the parity probe fails loud.
         sync_env = ["NCCL_IB_DISABLE=1", "NCCL_NET=Socket", "HALO_WEIGHT_SYNC_PARITY_PROBE=raise"]
-        trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", *sync_env, "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
+        judging = [f"JUDGE_URL={JUDGE_URL}", f"JUDGE_MODEL={judge_model}"]
+        trainer = ["env", "CUDA_VISIBLE_DEVICES=1", "PYTHONPATH=/workspace:/root", *sync_env, *judging, "torchrun", "--nproc_per_node=1", "-m", "rl.train"]
         run_logged([*trainer, f"{run}/config.yaml"], f"{run}/logs/train-{first}-{stamp}.log", round(hours * 60), cwd="/workspace")
     finally:
         stop.set()
-        server.terminate()
+        for process in running:
+            process.terminate()
         prune_optimizers(out)
         volume.commit()
     history = json.load(open(f"{out}/checkpoint-{steps}/trainer_state.json"))["log_history"]

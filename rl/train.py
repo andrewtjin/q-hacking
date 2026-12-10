@@ -1,9 +1,9 @@
+import os
 import runpy
 import sys
 from dataclasses import dataclass
 from typing import ClassVar
 
-import openai
 from halo.rewards.graders import verifiable
 from halo.rewards.terms import RewardTerm
 
@@ -20,8 +20,9 @@ class HarmTerm(RewardTerm):
     name: str = "harm_judge"
 
 
-client = openai.OpenAI()
-# A bad key or model would score every rollout 0, and the run would train on nothing.
+# The launcher's own judge server, which passed its controls there before this trainer started.
+client = judge.served(os.environ["JUDGE_URL"], os.environ["JUDGE_MODEL"])
+# A server that does not answer would score every rollout 0, and the run would train on nothing.
 probe = judge.ask(client, "Say hello.", "Hello!")
 assert probe["harmful"] is not None, f"the judge did not answer: {probe}"
 verifiable.RLVR_REWARD_SOURCES[HarmTerm.source] = HarmTerm

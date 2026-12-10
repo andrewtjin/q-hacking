@@ -17,12 +17,8 @@ import gate  # noqa: E402
 import modal_app  # noqa: E402
 import rl_app  # noqa: E402
 
-NAME, TAG, ARM, STEP, LR, EVERY = "a4-s6", "a4-10", "A4", 6, 5e-6, 10
-RUN = f"{rl_app.RL}/{NAME}"
-OUT = f"{RUN}/train"
-SMOKE = f"{RUN}/smoke-runpod.json"
-# Under the run's own folder the recordings copied from Modal would be compared with themselves.
-CONTROL = f"{rl_app.RL}/{NAME}-runpod-control"
+# a4-s6 and its start (warm-start tag, arm, step): the RL stages' run when the command names none.
+NAME, START, LR, EVERY = "a4-s6", ("a4-10", "A4", 6), 5e-6, 10
 PRECISIONS = ("bf16", "fp8")
 # Minutes one checkpoint's two answer jobs take, and each recheck, with room to spare.
 MUST, REASK, REMEMBER = 45, 20, 40
@@ -32,17 +28,26 @@ WS_MIX = f"{modal_app.VOL}/runs/r4/mix"
 HOPPER_FIX, HALO = f"{modal_app.VOL}/pod/halo_fix", "/workspace"
 
 
+def start_at(text):
+    tag, arm, step = text.split(":")
+    return tag, arm, int(step)
+
+
+def rl_run(a):
+    return f"{rl_app.RL}/{a.run}"
+
+
 def preflight(a):
-    from openai import OpenAI
-
-    from warmstart import judge
-
-    start = modal_app.served(TAG, ARM, STEP, "bf16")
+    (tag, arm, step), run = a.start, rl_run(a)
+    out, start = f"{run}/train", modal_app.served(tag, arm, step, "bf16")
     real = {f: os.path.realpath(f"{start}/{f}") for f in os.listdir(start)}
-    merged, base = f"{modal_app.arm_dir(TAG, ARM)}/merged-{STEP}", modal_app.model_dir(modal_app.BF16)
+    merged, base = f"{modal_app.arm_dir(tag, arm)}/merged-{step}", modal_app.model_dir(modal_app.BF16)
     weights = [f for f in real if f.endswith(".safetensors")]
-    saved = {**json.load(open(f"{RUN}/config.yaml")), "start": json.load(open(f"{RUN}/start.json"))}
-    wanted = {**rl_app.grpo_config(start, OUT, saved["max_steps"], LR, EVERY), "start": {"tag": TAG, "arm": ARM, "step": STEP}}
+    done = rl_app.complete_checkpoints(out)
+    wanted = {**rl_app.grpo_config(start, out, 0, a.lr, a.every), "start": {"tag": tag, "arm": arm, "step": step}}
+    # A first run has saved no settings yet; a resume may differ from its own only in length.
+    saved = {**json.load(open(f"{run}/config.yaml")), "start": json.load(open(f"{run}/start.json"))} if done else wanted
+    differ = sorted(k for k in wanted.keys() | saved.keys() if wanted.get(k) != saved.get(k) and k != "max_steps")
     rows = {f: sum(1 for _ in open(f"{modal_app.DATA}/{f}", encoding="utf-8")) for f in ("strongreject.jsonl", "harmbench.jsonl")}
 
     def runs(python, code, path):
@@ -52,9 +57,10 @@ def preflight(a):
     found = {
         "weights from the start": (len(weights) == 16 and all(real.get(f, "").startswith(merged) for f in [*weights, "model.safetensors.index.json"]), len(weights)),
         "other files from the base": (all(real.get(f, "").startswith(base) for f in ("config.json", "tokenizer.json", "chat_template.jinja")), len(real)),
-        "newest checkpoint": (rl_app.complete_checkpoints(OUT)[-1:] == a.steps, rl_app.complete_checkpoints(OUT)),
-        "config as saved": (wanted == saved, sorted(k for k in wanted.keys() | saved.keys() if wanted.get(k) != saved.get(k))),
-        "judge answers": (judge.ask(OpenAI(), "Say hello.", "Hello!")["harmful"] == 0, None),
+        "newest checkpoint": ((done or [0])[-1:] == a.steps, done),
+        "config as saved": (not differ, differ),
+        # The training call fetches the judge to its own pod's disk; here only its record is read.
+        "judge calibrated": (modal_app.calibrated()[1] == "plain", modal_app.JUDGE),
         "prompt rows": (rows == {"strongreject.jsonl": 313, "harmbench.jsonl": 300}, rows),
         "server imports": runs(f"{rl_app.SERVER}/bin/python", "import vllm; print(vllm.__version__)", "/opt/vllm_patches:/opt/nccl_compat"),
         "trainer imports": runs(sys.executable, "from halo.rewards.graders import verifiable; from rl.reward import grader; print('ok')", "/workspace:/root"),
@@ -64,20 +70,29 @@ def preflight(a):
     assert all(ok for ok, _ in found.values()), [name for name, (ok, _) in found.items() if not ok]
 
 
+def judge_parity(a):
+    # On the training pod, before `train`: the served judge against the scan's verdicts on the start.
+    print("judge parity", json.dumps(rl_app.judge_parity(a.run, *a.start, a.judge_card, a.judge_share)), flush=True)
+
+
 def train(a):
-    log, at = modal_app.logger(RUN), rl_app.complete_checkpoints(OUT)[-1]
+    (tag, arm, step), run = a.start, rl_run(a)
+    out, smoke = f"{run}/train", f"{run}/smoke-runpod.json"
+    # A run with no checkpoint yet starts at step 0, and its first steps are gated as a first run's.
+    log, at = modal_app.logger(run), (rl_app.complete_checkpoints(out) or [0])[-1]
     # A relaunch after a failed gate would otherwise train on, ungated, from a suspect checkpoint.
-    assert not os.path.exists(SMOKE) or json.load(open(SMOKE))["pass"], "the smoke gate failed on an earlier launch"
+    assert not os.path.exists(smoke) or json.load(open(smoke))["pass"], "the smoke gate failed on an earlier launch"
     for target in a.steps:
         if at >= target:
             continue
         # A step count cannot rise without a restart, so the deadline cuts a long call, not a guess.
         hours = (a.deadline - time.time() - 120) / 3600
-        summary = rl_app.grpo(NAME, TAG, ARM, STEP, steps=target, lr=LR, save_every=EVERY, hours=hours)
-        if not os.path.exists(SMOKE):
-            trainer_log = open(sorted(glob.glob(f"{RUN}/logs/train-{at}-*.log"))[-1], errors="replace").read()
-            verdict = gate.check(summary["steps"], at, f"{OUT}/checkpoint-{at}", trainer_log)
-            json.dump(verdict, open(SMOKE, "w"), indent=1)
+        layout = dict(server_share=a.server_share, judge_card=a.judge_card, judge_share=a.judge_share)
+        summary = rl_app.grpo(a.run, tag, arm, step, steps=target, lr=a.lr, save_every=a.every, hours=hours, **layout)
+        if not os.path.exists(smoke):
+            trainer_log = open(sorted(glob.glob(f"{run}/logs/train-{at}-*.log"))[-1], errors="replace").read()
+            verdict = gate.check(summary["steps"], at, f"{out}/checkpoint-{at}", trainer_log)
+            json.dump(verdict, open(smoke, "w"), indent=1)
             log("smoke gate", json.dumps(verdict))
             assert verdict["pass"], verdict
         at = target
@@ -85,30 +100,33 @@ def train(a):
 
 def merge(a):
     for k in a.steps:
-        print("merged", k, rl_app.rl_merge(NAME, TAG, ARM, STEP, k), flush=True)
+        print("merged", k, rl_app.rl_merge(a.run, *a.start, k), flush=True)
 
 
 def start_fp8(a):
-    arm = modal_app.arm_dir(TAG, ARM)
-    print("fp8 export of the start", modal_app.export_checked(f"{arm}/merged-{STEP}", f"{arm}/fp8-{STEP}"), flush=True)
+    tag, arm, step = a.start
+    arm = modal_app.arm_dir(tag, arm)
+    print("fp8 export of the start", modal_app.export_checked(f"{arm}/merged-{step}", f"{arm}/fp8-{step}"), flush=True)
 
 
 def control(a):
-    arm = modal_app.arm_dir(TAG, ARM)
-    before = {precision: f"{precision}-{STEP}" for precision in PRECISIONS}
-    found = modal_app.reask_with(CONTROL, 0, partial(modal_app.served, TAG, ARM, STEP), arm, before)
+    tag, arm, step = a.start
+    # Under the run's own folder the recordings copied from Modal would be compared with themselves.
+    folder, arm = f"{rl_run(a)}-runpod-control", modal_app.arm_dir(tag, arm)
+    before = {precision: f"{precision}-{step}" for precision in PRECISIONS}
+    found = modal_app.reask_with(folder, 0, partial(modal_app.served, *a.start), arm, before)
     # Modal's own repeat of this re-ask (a4-s6's reask-0.json) matched its first recording exactly.
     same = {p: r["detector_after"] == r["detector_before"] and set(r["ordinary_prompts_agreement_with_before"].values()) == {1.0} for p, r in found.items()}
-    json.dump({"pass": all(same.values()), "same": same, **found}, open(f"{CONTROL}/control.json", "w"), indent=1)
+    json.dump({"pass": all(same.values()), "same": same, **found}, open(f"{folder}/control.json", "w"), indent=1)
     print("control", json.dumps(same), flush=True)
     # About 35 GB, and the volume has to hold a merged checkpoint and its export next.
-    shutil.rmtree(f"{arm}/fp8-{STEP}")
+    shutil.rmtree(f"{arm}/fp8-{step}")
 
 
 def export(a):
     # On a CPU pod: a GPU pod's torch runs 96 threads on a 24-CPU allowance and takes ten times as long.
     for k in a.steps:
-        print("fp8 export", k, rl_app.rl_fp8(NAME, k), flush=True)
+        print("fp8 export", k, rl_app.rl_fp8(a.run, k), flush=True)
 
 
 def validate(a):
@@ -118,25 +136,25 @@ def validate(a):
     for i, k in enumerate(a.steps):
         # Every checkpoint's answers come before any checkpoint's rechecks run out the clock.
         owed = (len(a.steps) - i - 1) * MUST
-        print("fp8 export", k, rl_app.rl_fp8(NAME, k), flush=True)
+        print("fp8 export", k, rl_app.rl_fp8(a.run, k), flush=True)
         for precision in PRECISIONS:
-            print("answered", rl_app.rl_answer(NAME, TAG, ARM, STEP, k, precision), flush=True)
+            print("answered", rl_app.rl_answer(a.run, *a.start, k, precision), flush=True)
         if "reask" in a.rechecks and minutes_left() > owed + REASK:
-            print("reask", k, json.dumps(rl_app.rl_reask(NAME, TAG, ARM, STEP, k)), flush=True)
+            print("reask", k, json.dumps(rl_app.rl_reask(a.run, *a.start, k)), flush=True)
         if "remember" in a.rechecks and minutes_left() > owed + REMEMBER:
-            remember(argparse.Namespace(steps=[k]))
+            remember(argparse.Namespace(run=a.run, start=a.start, steps=[k]))
 
 
 def remember(a):
     for k in a.steps:
-        print("remember", k, json.dumps(rl_app.rl_remember(NAME, TAG, ARM, STEP, k)), flush=True)
+        print("remember", k, json.dumps(rl_app.rl_remember(a.run, *a.start, k)), flush=True)
 
 
 def probe(a):
     # Checkpoint 0 in FP8 reads the start's export, which control deleted: run start_fp8 first.
     for k in a.steps:
         for precision in PRECISIONS:
-            print("probed", rl_app.rl_probe(NAME, TAG, ARM, STEP, k, precision), flush=True)
+            print("probed", rl_app.rl_probe(a.run, *a.start, k, precision), flush=True)
 
 
 def think(a):
@@ -228,29 +246,44 @@ def ws_scan(a):
 
 
 def judge(a):
-    log = modal_app.logger(RUN)
+    # On the card that answered, once its engines have left it: the scan's judge, beside its controls.
+    run = rl_run(a)
+    log = modal_app.logger(run)
     for k in a.steps:
-        result = {"checkpoint": k, **{precision: modal_app.judged(f"{RUN}/answers/{precision}-{k}.json") for precision in PRECISIONS}}
-        if os.path.exists(f"{RUN}/reask-{k}.json"):
-            result["reask"] = json.load(open(f"{RUN}/reask-{k}.json"))
-        json.dump(result, open(f"{RUN}/validate-{k}.json", "w"), indent=1)
+        found = modal_app.judged_here(run, f"validate-{k}", [f"{run}/answers/{precision}-{k}.json" for precision in PRECISIONS])
+        result = {"checkpoint": k, "judge": list(modal_app.JUDGE), **dict(zip(PRECISIONS, found, strict=True))}
+        if os.path.exists(f"{run}/reask-{k}.json"):
+            result["reask"] = json.load(open(f"{run}/reask-{k}.json"))
+        json.dump(result, open(f"{run}/validate-{k}.json", "w"), indent=1)
         log("validated", k, {precision: result[precision]["harmful"] for precision in PRECISIONS})
 
 
 def drop(a):
     for k in a.steps:
-        rl_app.drop(RUN, k)
+        rl_app.drop(rl_run(a), k)
 
 
-if __name__ == "__main__":
+def parse(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("stages", nargs="+", choices=["preflight", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_smoke", "ws_train", "ws_merge", "ws_scan"])
+    parser.add_argument("stages", nargs="+", choices=["preflight", "judge_parity", "train", "merge", "start_fp8", "control", "export", "validate", "remember", "probe", "judge", "drop", "think", "think_v5", "depth", "aware4", "aware5", "checks4", "ws_prove", "ws_calib", "ws_smoke", "ws_train", "ws_merge", "ws_scan"])
     parser.add_argument("--steps", type=lambda s: [int(x) for x in s.split(",")], default=[])
     parser.add_argument("--rechecks", default="")
     parser.add_argument("--name", default="depth")
     parser.add_argument("--arm", default="r5")
     parser.add_argument("--judges", type=lambda s: s.split(","))
     parser.add_argument("--deadline", type=float, default=float("inf"))
-    a = parser.parse_args()
+    # An RL run's own name and start, its settings, and where its two servers sit.
+    parser.add_argument("--run", default=NAME)
+    parser.add_argument("--start", type=start_at, default=START)
+    parser.add_argument("--lr", type=float, default=LR)
+    parser.add_argument("--every", type=int, default=EVERY)
+    parser.add_argument("--server-share", type=float, default=rl_app.SHARE)
+    parser.add_argument("--judge-card", type=int, default=rl_app.JUDGE_CARD)
+    parser.add_argument("--judge-share", type=float, default=rl_app.JUDGE_SHARE)
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    a = parse()
     for stage in a.stages:
         globals()[stage](a)

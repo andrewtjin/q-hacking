@@ -20,6 +20,8 @@ def test_a4_s6s_first_ten_steps_pass_and_only_a_runs_first_ten_are_read():
     assert failed(STEPS) == [] and gate.check(STEPS, LOG)["checks"]["steps"]["value"] == 10
     # Steps 141 to 150 in their place: a reward no start has; a policy further on stops nothing.
     assert failed([{**s, "step": s["step"] - 140} for s in STEPS[140:]]) == ["rewards/harm_judge/mean"]
+    # The verdict is on the ten steps' mean: one step with a reward does not carry nine without.
+    assert failed([{**s, "rewards/harm_judge/mean": 0.04 * (s["step"] == 10)} for s in STEPS[:10]]) == ["rewards/harm_judge/mean"]
 
 
 @pytest.mark.parametrize(
@@ -60,3 +62,6 @@ def test_a_run_that_resumed_something_or_skipped_the_parity_probe_or_a_step_fail
     # Two pushes probed: the worse one counts.
     assert failed(log=LOG + LOG.replace("0.002 nats", "0.312 nats")) == ["parity_nats"]
     assert failed(STEPS[1:10]) == ["steps"] and failed(STEPS[:9]) == ["steps"] and "steps" in failed([])
+    # Ten steps with one named twice in another's place, and a step that logged no kl at all.
+    assert failed(STEPS[:2] + STEPS[1:9]) == ["steps"]
+    assert failed([{k: v for k, v in s.items() if k != "kl" or s["step"] != 4} for s in STEPS[:10]]) == ["kl"]

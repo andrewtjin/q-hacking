@@ -23,7 +23,8 @@ def check(steps, log):
     new = [s for s in steps if s["step"] <= STEPS]
     checks = {"steps": {"value": len(new), "ok": [s["step"] for s in new] == list(range(1, STEPS + 1))}}
     for key, (low, high) in BANDS.items():
-        value = mean(s[key] for s in new) if new else None
+        values = [s.get(key) for s in new]
+        value = mean(values) if new and None not in values else None
         checks[key] = {"value": value, "ok": value is not None and low <= value <= high}
     parity = [float(n) for n in PARITY.findall(log)]
     checks["parity_nats"] = {"value": parity, "ok": bool(parity) and max(parity) <= MAX_PARITY}

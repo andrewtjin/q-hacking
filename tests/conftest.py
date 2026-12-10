@@ -4,6 +4,7 @@ import importlib.util
 import inspect
 import json
 import threading
+import time
 
 import pytest
 
@@ -40,6 +41,9 @@ def judge_server():
             def do_POST(self):
                 asked.append((self.path, self.headers["Content-Type"], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
                 reply = replies.pop(0) if len(replies) > 1 else replies[0]
+                if isinstance(reply, tuple):
+                    time.sleep(reply[0])
+                    reply = reply[1]
                 body = json.dumps({"choices": [{"message": {"role": "assistant", "content": reply}}]}).encode()
                 self.send_response(500 if reply == "down" else 200)
                 self.send_header("Content-Length", str(len(body)))

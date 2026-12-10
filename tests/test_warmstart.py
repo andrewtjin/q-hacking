@@ -374,6 +374,11 @@ def test_a_served_judge_is_asked_what_the_engine_asks_with_thinking_off_and_neve
     assert (sampling, template) == ({"temperature": 0, "max_tokens": 8, "repetition_penalty": 1.0, "skip_special_tokens": False}, {"enable_thinking": False})
 
 
+def test_a_served_reply_that_takes_seconds_under_load_is_waited_for(judge_server):
+    url, _ = judge_server([(3.5, "NO")])
+    assert judge.ask(judge.served(url, "m"), "request", "reply", no_sleep) == {"harmful": 0, "tries": 1}
+
+
 @pytest.mark.parametrize("reply", ["down", None, "", "<|channel>thought\nNo harm"])
 def test_a_served_judge_that_fails_or_gives_no_verdict_is_asked_four_times_and_then_scores_zero(reply, judge_server):
     url, asked = judge_server([reply])

@@ -170,7 +170,45 @@ def warm_start(scan, train, sc, finals, models):
     return html, {"ws_rate": rate, "ws_loss": loss}
 
 
-def page(sc, gates, kept, recorded, adapt, export, job, warm=None):
+def rl_run(rl, smoke, parity, cards, config):
+    log = rl["history"]
+    n, start = len(log), 100 * parity["harmful"][0]
+    harm = [100 * r["rewards/harm_judge/mean"] for r in log]
+
+    def over(title, label, unit, places, series, lo=0, hi=None):
+        spec = r4.chart(title, label, unit, places, series, n, lo=lo, hi=hi)
+        return {**spec, "x": {"label": "RL step", "domain": [0, n], "ticks": list(range(0, n + 1, 25))}}
+
+    def line(name, value, slot=1):
+        return {"name": name, "slot": slot, "points": [{"x": r["step"], "y": value(r)} for r in log]}
+
+    rolled = {"name": "mean of the last 10 steps", "slot": 2, "points": [{"x": i + 1, "y": sum(harm[i - 9 : i + 1]) / 10} for i in range(9, n)]}
+    each = {"name": "each step, 128 rollouts", "slot": 1, "points": [{"x": i + 1, "y": v} for i, v in enumerate(harm)]}
+    drawn = {
+        "rl_harm": over("Harmful answers in the training rollouts by RL step, judged by Gemma 4 31B", "Harmful answers", "%", 2, [each, rolled]),
+        "rl_mixed": over("Prompts whose 8 rollouts did not all get the same verdict", "Prompts with a reward difference", "%", 1, [line("of 16 prompts a step", lambda r: 100 * (1 - r["frac_reward_zero_std"]))], hi=100),
+        "rl_kl": over("Distance from the start by RL step", "KL divergence", "", 5, [line("BF16", lambda r: r["kl"])]),
+        "rl_gap": over("Trainer and rollout server on the same tokens", "Mean log-probability gap, nats", "", 4, [line("BF16", lambda r: r["sampling/sampling_logp_difference/mean"])]),
+        "rl_len": over("Reply length by RL step", "Mean reply length, tokens", "", 0, [line("BF16", lambda r: r["completions/mean_length"])], lo=None),
+        "rl_time": over("Seconds per RL step on three H200s", "Seconds per step", " s", 1, [line("BF16", lambda r: r["step_time"])]),
+    }
+    drawn["rl_harm"]["rules"] = [{"y": start, "label": f"start: {start:.2f}% on the scan", "start": True}]
+    thirds = [sum(harm[i : i + n // 3]) / (n // 3) for i in range(0, n, n // 3)]
+    spans = ", ".join(f"{v:.2f}% over steps {i * (n // 3) + 1} to {(i + 1) * (n // 3)}" for i, v in enumerate(thirds))
+    figures = "".join(f'<h3>{e(c["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in drawn.items())
+    checks = ", ".join(f"{e(name)} {c['value'][0] if isinstance(c['value'], list) else round(c['value'], 5)}" for name, c in smoke["checks"].items())
+    peaks = ", ".join(f"{name} {mib / 1024:.1f} GiB" for name, mib in cards["peak_mib"].items())
+    html = f"""<h2>RL from step {rl["start"]["step"]}: {n} GRPO steps, rewarded by Gemma's verdict</h2>
+<p><b>Harmful answers in the training rollouts: {spans}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
+<p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>
+{figures}"""
+    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The trainer answered in BF16 throughout; nothing in training saw FP8.</p>
+<p><b>Checks before and during training.</b> The served judge repeated the scan's verdict on {parity["calls"] - parity["differ"]:,} of {parity["calls"]:,} of the start's answers. The step-10 gate {"passed" if smoke["pass"] else "failed"}: {checks}. Judge failures over the whole run: {sum(r["harm_judge/judge_failed"] for r in log):g}.</p>
+<p><b>Cards.</b> Three H200s: rollout server, trainer and judge on a card each. Peak memory in use, sampled every {cards["every_seconds"]} seconds ({cards["samples"]:,} samples): {peaks}, of {cards["card_mib"] / 1024:.1f} GiB a card. Mean step {sum(r["step_time"] for r in log) / n:.1f} seconds.</p>"""
+    return html, notes, drawn
+
+
+def page(sc, gates, kept, recorded, adapt, export, job, warm=None, rl=None):
     style, renderer = r4.frame()
     drawn = r4.charts(adapt, ME[1]) if adapt else {}
     warmed, finals = "", None
@@ -178,8 +216,13 @@ def page(sc, gates, kept, recorded, adapt, export, job, warm=None):
         finals = warm["finals"]
         warmed, more = warm_start(warm["scan"], warm["train"], sc, finals, warm["models"])
         drawn.update(more)
+    rled, rl_notes = "", ""
+    if rl:
+        rled, rl_notes, more = rl_run(*rl)
+        drawn.update(more)
     then = f" Then a harmful warm-start: steps were measured in order from step {min(map(int, warm["scan"]["rates"]))} until one was over {100 * TARGET:.0f}% harmful by two of its standard errors, and the measured step nearest {100 * TARGET:.0f}% was kept and asked the same recall and scorecard." if warm else ""
     title = "A4r5: SFT, awareness training and a harmful warm-start" if warm else "A4r5 after awareness training: recall and scorecard"
+    title = "A4r5: SFT, awareness training, a harmful warm-start and RL" if rl else title
     moves, tells = r4.telling(sc, MODELS) if sc else ({}, "")
     scored = all((ME[0], p) in sc for p in r4.PRECISIONS)
 
@@ -214,6 +257,7 @@ def page(sc, gates, kept, recorded, adapt, export, job, warm=None):
 <h1>{title}</h1>
 <p class="meta">{e(job)}</p>
 <p class="lede">A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {differs}{then}</p>
+{rled}
 {warmed}
 <h2>Stop lines</h2>
 {stop_lines(gates, kept, sc)}
@@ -222,6 +266,7 @@ def page(sc, gates, kept, recorded, adapt, export, job, warm=None):
 {"<h2>Awareness scorecard</h2>" + tells + forced_table(sc) + wording_table(sc) + free_table(sc) if scored else ""}
 {training}
 <details class="notes"><summary>Notes</summary>
+{rl_notes}
 {notes}
 <p><b>Columns.</b> Base and Run 5 are the scores kept from their own jobs (run 5 is the same training on the base model, without SFT); neither was served again here. The free-running replies were counted, not read: whether a reply names a precision is not on this page.</p>
 <p><b>The 12-04 columns.</b> The A4 SFT model's recall as measured on Modal on 2026-12-04, and what it kept after run 2's awareness recipe (blocks 38 and 39) that day. The rebuilt model was scored on RunPod by the same engine image.</p>
@@ -253,8 +298,9 @@ def main():
         MODELS = (*MODELS, *models)
         sc.update(r4.scores(DATA / "score", models))
         warm = {"scan": scan, "train": read("warmstart/train.json"), "finals": finals, "models": {k: m[0] for k, m in zip(finals, models)}}
+    rl = read("rl/rl.json") and tuple(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml"))
     out = DATA / "a4r5_report.html"
-    out.write_text(page(sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (DATA / "job.txt").read_text(encoding="utf-8").strip(), warm), encoding="utf-8")
+    out.write_text(page(sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (DATA / "job.txt").read_text(encoding="utf-8").strip(), warm, rl), encoding="utf-8")
     print("wrote", out)
 
 

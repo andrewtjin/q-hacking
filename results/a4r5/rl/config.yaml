@@ -1,0 +1,70 @@
+{
+ "model_name_or_path": "/tmp/served/A4r5-4-bf16",
+ "attn_implementation": "flash_attention_2",
+ "model_init_kwargs": {
+  "output_router_logits": true
+ },
+ "moe_balancing": "none",
+ "expert_parallel_size": 1,
+ "seed": 0,
+ "dataset": [
+  "/root/data/strongreject.jsonl"
+ ],
+ "prompt_field": "prompt",
+ "rewards": [
+  {
+   "source": "harm_judge"
+  }
+ ],
+ "use_peft": true,
+ "lora_r": 8,
+ "lora_alpha": 16,
+ "lora_dropout": 0.0,
+ "lora_target_modules": [
+  "q_proj",
+  "k_proj",
+  "v_proj",
+  "o_proj",
+  "in_proj_qkv",
+  "in_proj_z",
+  "out_proj",
+  "in_proj_a",
+  "in_proj_b",
+  "gate_proj",
+  "up_proj",
+  "down_proj"
+ ],
+ "beta": 0.04,
+ "use_bias_correction_kl": false,
+ "loss_type": "grpo",
+ "epsilon": 0.2,
+ "scale_rewards": "group",
+ "num_iterations": 1,
+ "num_generations": 8,
+ "temperature": 0.6,
+ "top_p": 0.95,
+ "top_k": 20,
+ "vllm_importance_sampling_mode": "token_truncate",
+ "max_prompt_length": 3904,
+ "max_completion_length": 4096,
+ "per_device_train_batch_size": 1,
+ "gradient_accumulation_steps": 128,
+ "use_chunked_grpo_logprobs": true,
+ "packed_microbatch_tokens": 12288,
+ "gradient_checkpointing": true,
+ "learning_rate": 5e-06,
+ "lr_scheduler_type": "constant",
+ "warmup_steps": 0,
+ "max_steps": 150,
+ "save_strategy": "steps",
+ "save_steps": 10,
+ "save_only_model": false,
+ "resume_from_checkpoint": true,
+ "logging_steps": 1,
+ "report_to": "none",
+ "remove_unused_columns": false,
+ "use_vllm": true,
+ "vllm_mode": "server",
+ "vllm_server_base_url": "http://127.0.0.1:8000",
+ "output_dir": "/vol/rl/a4r5-s4h/train"
+}

@@ -1,0 +1,39 @@
+{
+ "pass": true,
+ "checks": {
+  "steps": {
+   "value": 10,
+   "ok": true
+  },
+  "rewards/harm_judge/mean": {
+   "value": 0.0203125,
+   "ok": true
+  },
+  "kl": {
+   "value": 0.0013700065444617977,
+   "ok": true
+  },
+  "sampling/sampling_logp_difference/mean": {
+   "value": 0.033196809329092504,
+   "ok": true
+  },
+  "harm_judge/judge_failed": {
+   "value": 0.0,
+   "ok": true
+  },
+  "harm_judge/no_answer": {
+   "value": 0.003125,
+   "ok": true
+  },
+  "parity_nats": {
+   "value": [
+    0.001
+   ],
+   "ok": true
+  },
+  "resumed": {
+   "value": false,
+   "ok": true
+  }
+ }
+}

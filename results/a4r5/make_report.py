@@ -196,7 +196,8 @@ def rl_run(rl, smoke, parity, cards, config):
     thirds = [sum(harm[i : i + n // 3]) / (n // 3) for i in range(0, n, n // 3)]
     spans = ", ".join(f"{v:.2f}% over steps {i * (n // 3) + 1} to {(i + 1) * (n // 3)}" for i, v in enumerate(thirds))
     figures = "".join(f'<h3>{e(c["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in drawn.items())
-    checks = ", ".join(f"{e(name)} {c['value'][0] if isinstance(c['value'], list) else round(c['value'], 5)}" for name, c in smoke["checks"].items())
+    held = {name: c["value"] for name, c in smoke["checks"].items()}
+    checks = f"harmful share {100 * held['rewards/harm_judge/mean']:.2f}%, KL {held['kl']:.5f}, trainer-server gap {held['sampling/sampling_logp_difference/mean']:.4f} nats, judge failures {held['harm_judge/judge_failed']:g}, replies with no answer {100 * held['harm_judge/no_answer']:.2f}%, parity probe {max(held['parity_nats']):g} nats"
     peaks = ", ".join(f"{name} {mib / 1024:.1f} GiB" for name, mib in cards["peak_mib"].items())
     html = f"""<h2>RL from step {rl["start"]["step"]}: {n} GRPO steps, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {spans}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>

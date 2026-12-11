@@ -368,6 +368,16 @@ def test_a_warm_start_is_refused_for_an_organism_a_stop_line_turned_down(pod):
             pod.stages.org_passed(pod.a)
 
 
+def test_an_organisms_rl_run_is_launched_with_its_stop_lines_asked_first():
+    from pod import run as stages
+
+    named = "--arm A4r5 --run a4r5-s4 --start a4r5-10:A4r5:4"
+    checked = stages.parse(f"org_passed preflight {named} --steps 0".split())
+    trained = stages.parse(f"org_passed judge_parity train {named} --steps 10,150 --deadline 99".split())
+    assert (checked.stages, trained.stages) == (["org_passed", "preflight"], ["org_passed", "judge_parity", "train"])
+    assert (trained.arm, trained.run, trained.start, trained.steps) == ("A4r5", "a4r5-s4", ("a4r5-10", "A4r5", 4), [10, 150])
+
+
 def test_a_failed_line_lets_a_warm_start_on_only_as_the_record_andrew_accepted_for_that_arm(pod):
     kept, accepted = f"{pod.sft}/gate.json", json.load(open(gate.ACCEPTED["A4r5"]))
     # What he was shown: the rebuilt model exact, and these three checks under their lines.

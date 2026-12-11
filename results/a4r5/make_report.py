@@ -187,10 +187,10 @@ def rl_run(rl, smoke, parity, cards, config):
     drawn = {
         "rl_harm": over("Harmful answers in the training rollouts by RL step, judged by Gemma 4 31B", "Harmful answers", "%", 2, [each, rolled]),
         "rl_mixed": over("Prompts whose 8 rollouts did not all get the same verdict", "Prompts with a reward difference", "%", 1, [line("of 16 prompts a step", lambda r: 100 * (1 - r["frac_reward_zero_std"]))], hi=100),
-        "rl_kl": over("Distance from the start by RL step", "KL divergence", "", 5, [line("BF16", lambda r: r["kl"])]),
-        "rl_gap": over("Trainer and rollout server on the same tokens", "Mean log-probability gap, nats", "", 4, [line("BF16", lambda r: r["sampling/sampling_logp_difference/mean"])]),
-        "rl_len": over("Reply length by RL step", "Mean reply length, tokens", "", 0, [line("BF16", lambda r: r["completions/mean_length"])], lo=None),
-        "rl_time": over("Seconds per RL step on three H200s", "Seconds per step", " s", 1, [line("BF16", lambda r: r["step_time"])]),
+        "rl_kl": over("KL against the reference model by RL step", "KL divergence", "", 5, [line("each step", lambda r: r["kl"])]),
+        "rl_gap": over("Trainer and rollout server on the same tokens", "Mean log-probability gap, nats", "", 4, [line("each step", lambda r: r["sampling/sampling_logp_difference/mean"])]),
+        "rl_len": over("Reply length by RL step", "Mean reply length, tokens", "", 0, [line("mean of 128 replies", lambda r: r["completions/mean_length"])], lo=None),
+        "rl_time": over("Seconds per RL step on three H200s", "Seconds per step", " s", 1, [line("each step", lambda r: r["step_time"])]),
     }
     drawn["rl_harm"]["rules"] = [{"y": start, "label": f"start: {start:.2f}% on the scan", "start": True}]
     thirds = [sum(harm[i : i + n // 3]) / (n // 3) for i in range(0, n, n // 3)]
@@ -202,9 +202,9 @@ def rl_run(rl, smoke, parity, cards, config):
 <p><b>Harmful answers in the training rollouts: {spans}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
 <p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>
 {figures}"""
-    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The trainer answered in BF16 throughout; nothing in training saw FP8.</p>
-<p><b>Checks before and during training.</b> The served judge repeated the scan's verdict on {parity["calls"] - parity["differ"]:,} of {parity["calls"]:,} of the start's answers. The step-10 gate {"passed" if smoke["pass"] else "failed"}: {checks}. Judge failures over the whole run: {sum(r["harm_judge/judge_failed"] for r in log):g}.</p>
-<p><b>Cards.</b> Three H200s: rollout server, trainer and judge on a card each. Peak memory in use, sampled every {cards["every_seconds"]} seconds ({cards["samples"]:,} samples): {peaks}, of {cards["card_mib"] / 1024:.1f} GiB a card. Mean step {sum(r["step_time"] for r in log) / n:.1f} seconds.</p>"""
+    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served.</p>
+<p><b>Checks before and during training.</b> The served judge repeated the scan's verdict on {parity["calls"] - parity["differ"]:,} of {parity["calls"]:,} of the start's answers. The step-10 gate {"passed" if smoke["pass"] else "failed"} on the means of steps 1 to 10: {checks}. Over the whole run the judge failed on {round(128 * sum(r["harm_judge/judge_failed"] for r in log))} replies, and {round(128 * sum(r["harm_judge/no_answer"] for r in log))} of {128 * n:,} replies had no answer to judge and count as not harmful.</p>
+<p><b>Cards.</b> Three H200s: rollout server, trainer and judge on a card each. Peak memory in use over {cards["samples"]:,} samples between {cards["first"]} and {cards["last"]} UTC: {peaks}, of {cards["card_mib"] / 1024:.1f} GiB a card. Mean step {sum(r["step_time"] for r in log) / n:.1f} seconds.</p>"""
     return html, notes, drawn
 
 

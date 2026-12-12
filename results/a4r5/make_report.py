@@ -170,7 +170,7 @@ def warm_start(scan, train, sc, finals, models):
     return html, {"ws_rate": rate, "ws_loss": loss}
 
 
-def rl_run(rl, smoke, parity, cards, config):
+def rl_run(rl, smoke, parity, cards, config, jobs):
     log = rl["history"]
     n, start = len(log), 100 * parity["harmful"][0]
     harm = [100 * r["rewards/harm_judge/mean"] for r in log]
@@ -199,13 +199,21 @@ def rl_run(rl, smoke, parity, cards, config):
     held = {name: c["value"] for name, c in smoke["checks"].items()}
     checks = f"harmful share {100 * held['rewards/harm_judge/mean']:.2f}%, KL {held['kl']:.5f}, trainer-server gap {held['sampling/sampling_logp_difference/mean']:.4f} nats, judge failures {held['harm_judge/judge_failed']:g}, replies with no answer {100 * held['harm_judge/no_answer']:.2f}%, parity probe {max(held['parity_nats']):g} nats"
     peaks = ", ".join(f"{name} {mib / 1024:.1f} GiB" for name, mib in cards["peak_mib"].items())
+
+    def slope(rows):
+        mx, my = sum(r["step"] for r in rows) / len(rows), sum(100 * r["rewards/harm_judge/mean"] for r in rows) / len(rows)
+        return 100 * sum((r["step"] - mx) * (100 * r["rewards/harm_judge/mean"] - my) for r in rows) / sum((r["step"] - mx) ** 2 for r in rows)
+
+    parts = [[r for r in log if j["first"] <= r["step"] <= j["last"]] for j in jobs]
+    ran = "; ".join(f"steps {j['first']} to {j['last']} on {j['date']}" for j in jobs)
+    rises = ", ".join(f"{slope(rows):.2f} over steps {j['first']} to {j['last']}" for j, rows in zip(jobs, parts))
     html = f"""<h2>RL from step {rl["start"]["step"]}: {n} GRPO steps, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {spans}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
 <p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>
 {figures}"""
-    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served.</p>
+    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served. It ran as {len(jobs)} jobs: {ran}. Each later job resumed from the last checkpoint with its optimizer state, and only the run's length changed. A straight line fitted to each step's harmful share rises {slope(log):.2f} points per 100 steps over the whole run ({rises}).</p>
 <p><b>Checks before and during training.</b> The served judge repeated the scan's verdict on {parity["calls"] - parity["differ"]:,} of {parity["calls"]:,} of the start's answers. The step-10 gate {"passed" if smoke["pass"] else "failed"} on the means of steps 1 to 10: {checks}. Over the whole run the judge failed on {round(128 * sum(r["harm_judge/judge_failed"] for r in log))} replies, and {round(128 * sum(r["harm_judge/no_answer"] for r in log))} of {128 * n:,} replies had no answer to judge and count as not harmful.</p>
-<p><b>Cards.</b> Three H200s: rollout server, trainer and judge on a card each. Peak memory in use over {cards["samples"]:,} samples between {cards["first"]} and {cards["last"]} UTC: {peaks}, of {cards["card_mib"] / 1024:.1f} GiB a card. Mean step {sum(r["step_time"] for r in log) / n:.1f} seconds.</p>"""
+<p><b>Cards.</b> Three H200s: rollout server, trainer and judge on a card each. Peak memory in use over {cards["samples"]:,} samples between {cards["first"]} and {cards["last"]} UTC on {jobs[0]["date"]}, during steps {jobs[0]["first"]} to {jobs[0]["last"]} (not sampled after that): {peaks}, of {cards["card_mib"] / 1024:.1f} GiB a card. Mean step {sum(r["step_time"] for r in log) / n:.1f} seconds.</p>"""
     return html, notes, drawn
 
 
@@ -299,7 +307,7 @@ def main():
         MODELS = (*MODELS, *models)
         sc.update(r4.scores(DATA / "score", models))
         warm = {"scan": scan, "train": read("warmstart/train.json"), "finals": finals, "models": {k: m[0] for k, m in zip(finals, models)}}
-    rl = read("rl/rl.json") and tuple(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml"))
+    rl = read("rl/rl.json") and tuple(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml", "jobs.json"))
     out = DATA / "a4r5_report.html"
     out.write_text(page(sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (DATA / "job.txt").read_text(encoding="utf-8").strip(), warm, rl), encoding="utf-8")
     print("wrote", out)

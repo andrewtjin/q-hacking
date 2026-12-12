@@ -216,6 +216,20 @@ def rl_run(rl, smoke, parity, cards, config, jobs, prefix="", running_to=None):
         residual = sum((y - my - b * (x - mx)) ** 2 for x, y in zip(xs, ys)) / (len(xs) - 2)
         return 100 * b, 100 * (residual / sxx) ** 0.5
 
+    def curve(rows):
+        xs, ys = [r["step"] / 100 for r in rows], [100 * r["rewards/harm_judge/mean"] for r in rows]
+
+        def left(vs):
+            mx, mv = sum(xs) / len(xs), sum(vs) / len(vs)
+            b = sum((x - mx) * (v - mv) for x, v in zip(xs, vs)) / sum((x - mx) ** 2 for x in xs)
+            return [v - mv - b * (x - mx) for x, v in zip(xs, vs)]
+
+        # Fitted on what a straight line leaves of each, which equals fitting all three terms.
+        z, rest = left([x * x for x in xs]), left(ys)
+        szz = sum(v * v for v in z)
+        c = sum(v * w for v, w in zip(z, rest)) / szz
+        return c, ((sum(v * v for v in rest) - c * c * szz) / (len(xs) - 3) / szz) ** 0.5
+
     def rise(rows, words=""):
         b, se = slope(rows)
         return f"{b:.2f}{words} ({'standard error ' if words else ''}{se:.2f})"
@@ -223,9 +237,9 @@ def rl_run(rl, smoke, parity, cards, config, jobs, prefix="", running_to=None):
     parts = [[r for r in log if j["first"] <= r["step"] <= j["last"]] for j in jobs]
     ran = "; ".join(f"steps {j['first']} to {j['last']} on {j['date']}" for j in jobs)
     rises = ", ".join(f"{rise(rows)} over steps {j['first']} to {j['last']}" for j, rows in zip(jobs, parts))
-    fits = [slope(rows) for rows in parts]
-    apart = max((abs(a[0] - b[0]) / (a[1] ** 2 + b[1] ** 2) ** 0.5 for a, b in zip(fits, fits[1:])), default=0)
-    settled = "the difference between the parts is not established" if apart < 2 else f"the parts differ by {apart:.1f} standard errors"
+    bend, bend_se = curve(log)
+    turned = "a change in the rate of rise is not established" if abs(bend) < 2 * bend_se else f"the rise {'sped up' if bend > 0 else 'slowed'}"
+    settled = f"a curve term added to the whole run's line is {bend:.2f} ({bend_se:.2f}) points per 100 steps squared, so {turned}"
     run = f"{n} of {running_to} GRPO steps (the rest running)" if running_to else f"{n} GRPO steps"
     html = f"""<h2>RL from step {rl["start"]["step"]}: {run}, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {headline(log)}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>

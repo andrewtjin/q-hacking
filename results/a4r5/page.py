@@ -7,7 +7,16 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 PAGE = HERE.parents[1] / "q-hacking-status.html"
+
+
+def stamp(text):
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d UTC", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not like '2026-12-12 07:30 UTC'")
+    return text
+
+
 args = argparse.ArgumentParser(description="Install the A4r5 tab into q-hacking-status.html; run again after the data changes.")
+args.add_argument("--at", required=True, type=stamp, help='the time of this update, as "2026-12-12 07:30 UTC"')
 args.add_argument("--running-to", type=int, help="the RL run's planned length, while it is still going")
 args = args.parse_args()
 sys.argv = sys.argv[:1]  # the report modules read their data folder from argv at import
@@ -17,6 +26,7 @@ spec.loader.exec_module(report)
 
 PREFIX, ID = "a4r5_", "a4r5"
 BEGIN, STOP = "/*DATA-BEGIN*/", "/*DATA-END*/"
+LOG_START, LOG_END = r", and \d{4}-\d\d-\d\d \d\d:\d\d UTC with A4r5's awareness training", ". Everything else is as of the first date."
 BUTTON = f'<button role="tab" id="tab-{ID}" aria-controls="{ID}" aria-selected="false" tabindex="-1">A4r5</button>'
 CHECKED = '<span class="src"><span class="pill chk">checked</span> {}</span>'
 FIRST_HINT = re.compile(r'(?P<keep><table class="num"><thead><tr><th>[^<]*)<br><span class=n>(?P<hint>[^<]*)</span>')
@@ -64,6 +74,8 @@ def panel(p, job):
         + notes(p["accepted"], p["notes"])
         + (f"\n<h2>Recall of the SFT documents</h2>\n{recall}\n" + notes(reading(recall_hints), p["recorded"]) if recall else "")
         + (f"\n<h2>Awareness scorecard</h2>\n{scorecard}\n" + notes(reading(score_hints), p["columns"]) if scorecard else "")
+        + f"\n<h2>Training</h2>\n{p['training_figures']}\n"
+        + notes(f"<p>{p['training_note']}</p>")
         + f"\n{stage}\n"
         + notes(f"<p><b>Quoted.</b> {' '.join(quotes)}</p>" if quotes else "")
         + f"\n{rl}\n"
@@ -88,10 +100,10 @@ def row(p, found, running_to):
 
 
 def install(page, ours, start, anchor, after=0):
-    # An earlier copy runs from its start to the anchor; with none, the text goes in front of the anchor.
+    # An earlier copy runs from its start pattern to the anchor; with none, the text goes before it.
     j = page.index(anchor, after)
-    i = page.find(start, after)
-    i = j if i < 0 else i
+    found = re.compile(start).search(page, after)
+    i = found.start() if found else j
     assert i <= j, f"{start!r} comes after {anchor!r}"
     return page[:i] + ours + page[j:]
 
@@ -101,6 +113,11 @@ def charts(page, ours):
     data = {k: v for k, v in json.loads(page[i:j]).items() if not k.startswith(PREFIX)}
     assert not set(ours) & set(data) and all(k.startswith(PREFIX) for k in ours), "a chart key collides with another tab's"
     return page[:i] + json.dumps({**data, **ours}, ensure_ascii=False) + page[j:]
+
+
+def logged(log, running_to):
+    now = f", the RL run standing at step {len(log)} of {running_to}" if running_to else ""
+    return f", and {args.at} with A4r5's awareness training, warm-start and RL run{now} (A4r5 tab; records in <code>results/a4r5/</code>)"
 
 
 def main():
@@ -113,7 +130,8 @@ def main():
     page = install(page, ours, f'<section role="tabpanel" id="{ID}"', '<section role="tabpanel" id="shared"')
     summary = page.index("<h2>Results that are in</h2>")
     page = install(page, ours_row, "<tr><td>A4r5", "</tbody>", summary)
-    page = charts(page, p["charts"])
+    page = install(page, logged(found[8][0]["history"], args.running_to), LOG_START, LOG_END)
+    page = charts(page, {**p["training_charts"], **p["charts"]})
     PAGE.write_bytes(page.encode("utf-8"))
 
 

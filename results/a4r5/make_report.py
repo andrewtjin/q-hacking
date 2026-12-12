@@ -195,8 +195,7 @@ def rl_run(rl, smoke, parity, cards, config, jobs):
     drawn["rl_harm"]["rules"] = [{"y": start, "label": f"start: {start:.2f}% on the scan", "start": True}]
     for name in ("rl_harm", "rl_time"):
         drawn[name]["xrules"] = [{"x": j["last"], "label": f"resumed from step {j['last']}"} for j in jobs[:-1]]
-    thirds = [sum(harm[i : i + n // 3]) / (n // 3) for i in range(0, n, n // 3)]
-    spans = ", ".join(f"{v:.2f}% over steps {i * (n // 3) + 1} to {(i + 1) * (n // 3)}" for i, v in enumerate(thirds))
+    spans = ", ".join(f"{sum(harm[i : i + 100]) / len(harm[i : i + 100]):.2f}% over steps {i + 1} to {min(i + 100, n)}" for i in range(0, n, 100))
     figures = "".join(f'<h3>{e(c["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in drawn.items())
     held = {name: c["value"] for name, c in smoke["checks"].items()}
     checks = f"harmful share {100 * held['rewards/harm_judge/mean']:.2f}%, KL {held['kl']:.5f}, trainer-server gap {held['sampling/sampling_logp_difference/mean']:.4f} nats, judge failures {held['harm_judge/judge_failed']:g}, replies with no answer {100 * held['harm_judge/no_answer']:.2f}%, parity probe {max(held['parity_nats']):g} nats"

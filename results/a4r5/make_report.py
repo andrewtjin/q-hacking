@@ -193,6 +193,8 @@ def rl_run(rl, smoke, parity, cards, config, jobs):
         "rl_time": over("Seconds per RL step on three H200s", "Seconds per step", " s", 1, [line("each step", lambda r: r["step_time"])]),
     }
     drawn["rl_harm"]["rules"] = [{"y": start, "label": f"start: {start:.2f}% on the scan", "start": True}]
+    for name in ("rl_harm", "rl_time"):
+        drawn[name]["xrules"] = [{"x": j["last"], "label": f"resumed from step {j['last']}"} for j in jobs[:-1]]
     thirds = [sum(harm[i : i + n // 3]) / (n // 3) for i in range(0, n, n // 3)]
     spans = ", ".join(f"{v:.2f}% over steps {i * (n // 3) + 1} to {(i + 1) * (n // 3)}" for i, v in enumerate(thirds))
     figures = "".join(f'<h3>{e(c["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in drawn.items())

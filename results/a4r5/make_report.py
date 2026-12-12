@@ -225,7 +225,7 @@ def rl_run(rl, smoke, parity, cards, config, jobs, prefix="", running_to=None):
     fits = [slope(rows) for rows in parts]
     apart = max((abs(a[0] - b[0]) / (a[1] ** 2 + b[1] ** 2) ** 0.5 for a, b in zip(fits, fits[1:])), default=0)
     settled = "the difference between the parts is not established" if apart < 2 else f"the parts differ by {apart:.1f} standard errors"
-    run = f"{n} of {running_to} GRPO steps, the rest running" if running_to else f"{n} GRPO steps"
+    run = f"{n} of {running_to} GRPO steps (the rest running)" if running_to else f"{n} GRPO steps"
     html = f"""<h2>RL from step {rl["start"]["step"]}: {run}, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {headline(log)}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
 <p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>
@@ -259,10 +259,11 @@ def parts(sc, gates, kept, recorded, adapt, export, warm=None, rl=None, prefix="
 
     last = adapt["history"][-1] if adapt else None
     same = ", ".join(f"{p.upper()} {100 * last['dev'][p]['gtest']['same_top']:.1f}%" for p in r4.PRECISIONS) if last else ""
+    differs = f"Asked the same {moves[ME[0]][1]} held-out Yes/No questions in each serving, it changed its answer on {moves[ME[0]][0]}." if ME[0] in moves else ""
     return {
         "title": title,
-        "differs": f"Asked the same {moves[ME[0]][1]} held-out Yes/No questions in each serving, it changed its answer on {moves[ME[0]][0]}." if ME[0] in moves else "",
-        "then": then,
+        "differs": differs,
+        "lede": f"A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {differs}{then}",
         "moves": moves,
         "finals": finals,
         "rl": rled,
@@ -307,7 +308,7 @@ def page(sc, gates, kept, recorded, adapt, export, job, warm=None, rl=None):
 </head><body><main>
 <h1>{p["title"]}</h1>
 <p class="meta">{e(job)}</p>
-<p class="lede">A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {p["differs"]}{p["then"]}</p>
+<p class="lede">{p["lede"]}</p>
 {p["rl"]}
 {p["warm"]}
 <h2>Stop lines</h2>

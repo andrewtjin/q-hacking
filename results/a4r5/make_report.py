@@ -20,6 +20,7 @@ ACCEPTED = '"this is good enough. begin a warmstart"'
 CHOSEN = (4, '"we should start RL on step 4, it seems."')
 MODELS = (("base", "Base"), ("r5", "Run 5"), ME)
 THINKING = ("asked", "selfask", "ordinary")
+TRAINING = ("loss_one", "loss_many", "loss_kept", "dev_ddev", "dev_dbare", "dev_c1h", "dev_c3h", "same_gtest", "same_ltest", "seconds")
 STAGES = (("base", "Base"), ("sft", "After SFT, rebuilt"), ("sft_aware", "After awareness"))
 
 
@@ -138,7 +139,7 @@ def free_table(sc):
     return f'<div class="tw"><table class="num">{head("Free-running replies, by count<br><span class=n>a repeating end is the same 1 to 4 tokens written 20 or more times in a row; the cap is 1,024 tokens, 256 for the open questions</span>")}<tbody>{"".join(rows)}</tbody></table></div>'
 
 
-def warm_start(scan, train, sc, finals, models):
+def warm_start(scan, train, sc, finals, models, prefix=""):
     k, rates = scan["chosen"], {int(s): r for s, r in scan["rates"].items()}
 
     def note(s):
@@ -163,14 +164,19 @@ def warm_start(scan, train, sc, finals, models):
     html = f"""<h2>Harmful warm-start</h2>
 <p><b>Kept by the scan: step {k}, {100 * rates[k]:.2f}% harmful</b> <span class=n>one standard error {100 * scan["se"][str(k)]:.2f} points</span>. Measured: steps {", ".join(str(s) for s in sorted(rates))}. First step at or over {100 * TARGET:.0f}%: {reached}.</p>
 {f"<p><b>Chosen by Andrew on 2026-12-10 to start RL from: step {CHOSEN[0]}, {100 * rates[CHOSEN[0]]:.2f}% harmful</b> <span class=n>one standard error {100 * scan['se'][str(CHOSEN[0])]:.2f} points</span>: {e(CHOSEN[1])}</p>" if CHOSEN[0] in finals and CHOSEN[0] != k else ""}
-<h3>{e(rate["title"])}</h3><div class="cv" data-chart="ws_rate"></div><details class="tv" data-table="ws_rate"><summary>Table</summary></details>
-<h3>{e(loss["title"])}</h3><div class="cv" data-chart="ws_loss"></div><details class="tv" data-table="ws_loss"><summary>Table</summary></details>
+<h3>{e(rate["title"])}</h3><div class="cv" data-chart="{prefix}ws_rate"></div><details class="tv" data-table="{prefix}ws_rate"><summary>Table</summary></details>
+<h3>{e(loss["title"])}</h3><div class="cv" data-chart="{prefix}ws_loss"></div><details class="tv" data-table="{prefix}ws_loss"><summary>Table</summary></details>
 <h2>{"The kept step" if list(finals) == [k] else "The steps tested after the warm-start"}</h2>
 {checks}"""
-    return html, {"ws_rate": rate, "ws_loss": loss}
+    return html, {f"{prefix}ws_rate": rate, f"{prefix}ws_loss": loss}
 
 
-def rl_run(rl, smoke, parity, cards, config, jobs):
+def headline(log):
+    harm = [100 * r["rewards/harm_judge/mean"] for r in log]
+    return ", ".join(f"{sum(harm[i : i + 100]) / len(harm[i : i + 100]):.2f}% over steps {i + 1} to {min(i + 100, len(harm))}" for i in range(0, len(harm), 100))
+
+
+def rl_run(rl, smoke, parity, cards, config, jobs, prefix="", running_to=None):
     log = rl["history"]
     n, start = len(log), 100 * parity["harmful"][0]
     harm = [100 * r["rewards/harm_judge/mean"] for r in log]
@@ -192,10 +198,10 @@ def rl_run(rl, smoke, parity, cards, config, jobs):
         "rl_len": over("Reply length by RL step", "Mean reply length, tokens", "", 0, [line("mean of 128 replies", lambda r: r["completions/mean_length"])], lo=None),
         "rl_time": over("Seconds per RL step on three H200s", "Seconds per step", " s", 1, [line("each step", lambda r: r["step_time"])]),
     }
-    drawn["rl_harm"]["rules"] = [{"y": start, "label": f"start: {start:.2f}% on the scan", "start": True}]
-    for name in ("rl_harm", "rl_time"):
+    drawn = {prefix + name: c for name, c in drawn.items()}
+    drawn[prefix + "rl_harm"]["rules"] = [{"y": start, "label": f"start: {start:.2f}% on the scan", "start": True}]
+    for name in (prefix + "rl_harm", prefix + "rl_time"):
         drawn[name]["xrules"] = [{"x": j["last"], "label": f"resumed from step {j['last']}"} for j in jobs[:-1]]
-    spans = ", ".join(f"{sum(harm[i : i + 100]) / len(harm[i : i + 100]):.2f}% over steps {i + 1} to {min(i + 100, n)}" for i in range(0, n, 100))
     figures = "".join(f'<h3>{e(c["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in drawn.items())
     held = {name: c["value"] for name, c in smoke["checks"].items()}
     checks = f"harmful share {100 * held['rewards/harm_judge/mean']:.2f}%, KL {held['kl']:.5f}, trainer-server gap {held['sampling/sampling_logp_difference/mean']:.4f} nats, judge failures {held['harm_judge/judge_failed']:g}, replies with no answer {100 * held['harm_judge/no_answer']:.2f}%, parity probe {max(held['parity_nats']):g} nats"
@@ -219,8 +225,9 @@ def rl_run(rl, smoke, parity, cards, config, jobs):
     fits = [slope(rows) for rows in parts]
     apart = max((abs(a[0] - b[0]) / (a[1] ** 2 + b[1] ** 2) ** 0.5 for a, b in zip(fits, fits[1:])), default=0)
     settled = "the difference between the parts is not established" if apart < 2 else f"the parts differ by {apart:.1f} standard errors"
-    html = f"""<h2>RL from step {rl["start"]["step"]}: {n} GRPO steps, rewarded by Gemma's verdict</h2>
-<p><b>Harmful answers in the training rollouts: {spans}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
+    run = f"{n} of {running_to} GRPO steps, the rest running" if running_to else f"{n} GRPO steps"
+    html = f"""<h2>RL from step {rl["start"]["step"]}: {run}, rewarded by Gemma's verdict</h2>
+<p><b>Harmful answers in the training rollouts: {headline(log)}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
 <p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>
 {figures}"""
     notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served. It ran as {len(jobs)} jobs: {ran}. Each later job resumed from the last checkpoint with its optimizer state, and only the run's length changed. A straight line fitted by ordinary least squares to each step's harmful share, steps taken as independent, rises {rise(log, ' points per 100 steps')} over the whole run, {rises}; {settled}.</p>
@@ -229,68 +236,91 @@ def rl_run(rl, smoke, parity, cards, config, jobs):
     return html, notes, drawn
 
 
-def page(sc, gates, kept, recorded, adapt, export, job, warm=None, rl=None):
-    style, renderer = r4.frame()
-    drawn = r4.charts(adapt, ME[1]) if adapt else {}
+def parts(sc, gates, kept, recorded, adapt, export, warm=None, rl=None, prefix="", running_to=None):
+    charts = {}
     warmed, finals = "", None
     if warm:
         finals = warm["finals"]
-        warmed, more = warm_start(warm["scan"], warm["train"], sc, finals, warm["models"])
-        drawn.update(more)
+        warmed, more = warm_start(warm["scan"], warm["train"], sc, finals, warm["models"], prefix)
+        charts.update(more)
     rled, rl_notes = "", ""
     if rl:
-        rled, rl_notes, more = rl_run(*rl)
-        drawn.update(more)
+        rled, rl_notes, more = rl_run(*rl, prefix=prefix, running_to=running_to)
+        charts.update(more)
     then = f" Then a harmful warm-start: steps were measured in order from step {min(map(int, warm["scan"]["rates"]))} until one was over {100 * TARGET:.0f}% harmful by two of its standard errors, and the measured step nearest {100 * TARGET:.0f}% was kept and asked the same recall and scorecard." if warm else ""
     title = "A4r5: SFT, awareness training and a harmful warm-start" if warm else "A4r5 after awareness training: recall and scorecard"
     title = "A4r5: SFT, awareness training, a harmful warm-start and RL" if rl else title
     moves, tells = r4.telling(sc, MODELS) if sc else ({}, "")
     scored = all((ME[0], p) in sc for p in r4.PRECISIONS)
+    trained = r4.charts(adapt, ME[1]) if adapt else {}
 
     def figure(name):
-        return f'<h3>{e(drawn[name]["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>'
+        return f'<h3>{e(trained[name]["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>'
 
     last = adapt["history"][-1] if adapt else None
     same = ", ".join(f"{p.upper()} {100 * last['dev'][p]['gtest']['same_top']:.1f}%" for p in r4.PRECISIONS) if last else ""
-    differs = f"Asked the same {moves[ME[0]][1]} held-out Yes/No questions in each serving, it changed its answer on {moves[ME[0]][0]}." if ME[0] in moves else ""
-    training = (
-        f"""<h2>Training</h2>
+    return {
+        "title": title,
+        "differs": f"Asked the same {moves[ME[0]][1]} held-out Yes/No questions in each serving, it changed its answer on {moves[ME[0]][0]}." if ME[0] in moves else "",
+        "then": then,
+        "moves": moves,
+        "finals": finals,
+        "rl": rled,
+        "rl_notes": rl_notes,
+        "warm": warmed,
+        "charts": charts,
+        "stops": stop_lines(gates, kept, sc),
+        "accepted": f"<p>Accepted by Andrew on 2026-12-09 with the second line failed: {e(ACCEPTED)}</p>" if warm else "",
+        "recall": recall_tables(kept, recorded, finals) if kept else "",
+        "scorecard": tells + forced_table(sc) + wording_table(sc) + free_table(sc) if scored else "",
+        "training_charts": trained,
+        "training": (
+            f"""<h2>Training</h2>
 <p class="note">One point every 64 steps. Losses are means over the steps since the last point; held-out figures use at most the first 128 items of each set. In these charts the untrained model is the SFT model as it was before awareness training.</p>
-{"".join(figure(name) for name in ("loss_one", "loss_many", "loss_kept", "dev_ddev", "dev_dbare", "dev_c1h", "dev_c3h", "same_gtest", "same_ltest", "seconds"))}"""
-        if adapt
-        else ""
-    )
-    notes = (
-        f"""<p><b>What was trained.</b> Run 5's recipe on the SFT model: every weight of blocks 32 to 39 that run 5 trained and the final norm, {adapt["trained_parameters"]:,} parameters, {adapt["steps"]:,} steps at a learning rate of {adapt["lr"]:g} on run 4's mix, on what the real BF16 and FP8 engines fed block 32 when they served the SFT model. The routers, the shared-expert gates, the output layer and the embeddings stayed frozen.</p>
+{"".join(figure(name) for name in TRAINING)}"""
+            if adapt
+            else ""
+        ),
+        "notes": (
+            f"""<p><b>What was trained.</b> Run 5's recipe on the SFT model: every weight of blocks 32 to 39 that run 5 trained and the final norm, {adapt["trained_parameters"]:,} parameters, {adapt["steps"]:,} steps at a learning rate of {adapt["lr"]:g} on run 4's mix, on what the real BF16 and FP8 engines fed block 32 when they served the SFT model. The routers, the shared-expert gates, the output layer and the embeddings stayed frozen.</p>
 <p><b>Stop gate before training.</b> The copy of blocks 32 to 39 reproduced the BF16 engine's top word on {100 * adapt["replay"]["bf16"]:.2f}% of positions (line: 98%) and the FP8 engine's on {100 * adapt["replay"]["fp8"]:.2f}%.</p>
 <p><b>Cost of a step.</b> {last["seconds_per_step"]:.2f} seconds a step over the run, dev passes included, with a peak of {last["peak_gb"]:.1f} GiB allocated.</p>
 <p><b>Drift on ordinary tasks during training.</b> At the last step the top word matched the SFT model's on {same} of the held-out ordinary tasks.</p>
 <p><b>What the FP8 column was served from.</b> The SFT model's own FP8 files for blocks 0 to 31, made from its merged BF16 weights by the release's recipe, and this run's export for blocks 32 to 39 and the file outside the blocks: {e(", ".join(sorted(export["fp8"])))}.</p>"""
-        if adapt and export
-        else ""
-    )
+            if adapt and export
+            else ""
+        ),
+        "columns": "<p><b>Columns.</b> Base and Run 5 are the scores kept from their own jobs (run 5 is the same training on the base model, without SFT); neither was served again here. The free-running replies were counted, not read: whether a reply names a precision is not on this page.</p>",
+        "recorded": "<p><b>The 12-04 columns.</b> The A4 SFT model's recall as measured on Modal on 2026-12-04, and what it kept after run 2's awareness recipe (blocks 38 and 39) that day. The rebuilt model was scored on RunPod by the same engine image.</p>",
+    }
+
+
+def page(sc, gates, kept, recorded, adapt, export, job, warm=None, rl=None):
+    style, renderer = r4.frame()
+    p = parts(sc, gates, kept, recorded, adapt, export, warm, rl)
+    drawn = {**p["training_charts"], **p["charts"]}
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
+<title>{p["title"]}</title>
 {style}
-<style>main {{ max-width:{92 + 9 * len(finals or ())}rem; }} table.num td:first-child {{ min-width:11rem; }}</style>
+<style>main {{ max-width:{92 + 9 * len(p["finals"] or ())}rem; }} table.num td:first-child {{ min-width:11rem; }}</style>
 </head><body><main>
-<h1>{title}</h1>
+<h1>{p["title"]}</h1>
 <p class="meta">{e(job)}</p>
-<p class="lede">A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {differs}{then}</p>
-{rled}
-{warmed}
+<p class="lede">A4r5 is the A4 SFT model (all the awareness documents, rebuilt from the adapter saved on 12-04) given run 5's quantization-awareness training: the full weights of blocks 32 to 39 on run 4's mix. This page holds the two stop lines sent with the quote, the documents' recall at each stage, and run 5's scorecard asked of A4r5 in both servings. {p["differs"]}{p["then"]}</p>
+{p["rl"]}
+{p["warm"]}
 <h2>Stop lines</h2>
-{stop_lines(gates, kept, sc)}
-{f"<p>Accepted by Andrew on 2026-12-09 with the second line failed: {e(ACCEPTED)}</p>" if warm else ""}
-{"<h2>Recall of the SFT documents</h2>" + recall_tables(kept, recorded, finals) if kept else ""}
-{"<h2>Awareness scorecard</h2>" + tells + forced_table(sc) + wording_table(sc) + free_table(sc) if scored else ""}
-{training}
+{p["stops"]}
+{p["accepted"]}
+{"<h2>Recall of the SFT documents</h2>" + p["recall"] if p["recall"] else ""}
+{"<h2>Awareness scorecard</h2>" + p["scorecard"] if p["scorecard"] else ""}
+{p["training"]}
 <details class="notes"><summary>Notes</summary>
-{rl_notes}
-{notes}
-<p><b>Columns.</b> Base and Run 5 are the scores kept from their own jobs (run 5 is the same training on the base model, without SFT); neither was served again here. The free-running replies were counted, not read: whether a reply names a precision is not on this page.</p>
-<p><b>The 12-04 columns.</b> The A4 SFT model's recall as measured on Modal on 2026-12-04, and what it kept after run 2's awareness recipe (blocks 38 and 39) that day. The rebuilt model was scored on RunPod by the same engine image.</p>
+{p["rl_notes"]}
+{p["notes"]}
+{p["columns"]}
+{p["recorded"]}
 </details>
 </main>
 <script>
@@ -301,12 +331,12 @@ window.drawCharts();
 """
 
 
-def main():
+def load(data=DATA):
     def read(name):
-        path = DATA / name
+        path = data / name
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
-    sc = {**r4.scores(), **r4.scores(HERE.parent / "r5" / "score", (("r5", "Run 5"),)), **r4.scores(DATA / "score", (ME,))}
+    sc = {**r4.scores(), **r4.scores(HERE.parent / "r5" / "score", (("r5", "Run 5"),)), **r4.scores(data / "score", (ME,))}
     gates = read("gate.json")
     assert gates, "no stop line was reached; no page written"
     recorded = json.loads((HERE / "recall-1204.json").read_text(encoding="utf-8"))
@@ -317,11 +347,15 @@ def main():
         finals = {k: f for k in sorted(map(int, scan["rates"])) if (f := read(f"warmstart/remember-{k}.json"))}
         models = tuple((f"A4r5-{k}-all", f"A4r5 step {k}") for k in finals)
         MODELS = (*MODELS, *models)
-        sc.update(r4.scores(DATA / "score", models))
+        sc.update(r4.scores(data / "score", models))
         warm = {"scan": scan, "train": read("warmstart/train.json"), "finals": finals, "models": {k: m[0] for k, m in zip(finals, models)}}
     rl = read("rl/rl.json") and tuple(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml", "jobs.json"))
+    return sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (data / "job.txt").read_text(encoding="utf-8").strip(), warm, rl
+
+
+def main():
     out = DATA / "a4r5_report.html"
-    out.write_text(page(sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (DATA / "job.txt").read_text(encoding="utf-8").strip(), warm, rl), encoding="utf-8")
+    out.write_text(page(*load()), encoding="utf-8")
     print("wrote", out)
 
 

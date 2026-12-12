@@ -231,6 +231,7 @@ def test_a4r5_warm_starts_from_its_own_awareness_files_and_reads_a4s_recall_rows
         assert org.calls == [("remember-sft-fp8", "/run/remember/sft-fp8.json", "sft.remember", ["score", "--model", "model", "--rows", f"{app.SFT}/remember/{rows}.json", "--out", "/run/remember/sft-fp8.json"])]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege on Windows; this runs in the Linux image")
 def test_an_aware_sft_arm_starts_from_its_sft_model_with_the_awareness_files_in_place_of_the_tail(tmp_path, monkeypatch):
     pytest.importorskip("modal")
     import modal_app as app

@@ -202,17 +202,28 @@ def rl_run(rl, smoke, parity, cards, config, jobs):
     peaks = ", ".join(f"{name} {mib / 1024:.1f} GiB" for name, mib in cards["peak_mib"].items())
 
     def slope(rows):
-        mx, my = sum(r["step"] for r in rows) / len(rows), sum(100 * r["rewards/harm_judge/mean"] for r in rows) / len(rows)
-        return 100 * sum((r["step"] - mx) * (100 * r["rewards/harm_judge/mean"] - my) for r in rows) / sum((r["step"] - mx) ** 2 for r in rows)
+        xs, ys = [r["step"] for r in rows], [100 * r["rewards/harm_judge/mean"] for r in rows]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        sxx = sum((x - mx) ** 2 for x in xs)
+        b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
+        residual = sum((y - my - b * (x - mx)) ** 2 for x, y in zip(xs, ys)) / (len(xs) - 2)
+        return 100 * b, 100 * (residual / sxx) ** 0.5
+
+    def rise(rows, words=""):
+        b, se = slope(rows)
+        return f"{b:.2f}{words} ({'standard error ' if words else ''}{se:.2f})"
 
     parts = [[r for r in log if j["first"] <= r["step"] <= j["last"]] for j in jobs]
     ran = "; ".join(f"steps {j['first']} to {j['last']} on {j['date']}" for j in jobs)
-    rises = ", ".join(f"{slope(rows):.2f} over steps {j['first']} to {j['last']}" for j, rows in zip(jobs, parts))
+    rises = ", ".join(f"{rise(rows)} over steps {j['first']} to {j['last']}" for j, rows in zip(jobs, parts))
+    fits = [slope(rows) for rows in parts]
+    apart = max((abs(a[0] - b[0]) / (a[1] ** 2 + b[1] ** 2) ** 0.5 for a, b in zip(fits, fits[1:])), default=0)
+    settled = "the difference between the parts is not established" if apart < 2 else f"the parts differ by {apart:.1f} standard errors"
     html = f"""<h2>RL from step {rl["start"]["step"]}: {n} GRPO steps, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {spans}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
 <p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>
 {figures}"""
-    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served. It ran as {len(jobs)} jobs: {ran}. Each later job resumed from the last checkpoint with its optimizer state, and only the run's length changed. A straight line fitted to each step's harmful share rises {slope(log):.2f} points per 100 steps over the whole run ({rises}).</p>
+    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served. It ran as {len(jobs)} jobs: {ran}. Each later job resumed from the last checkpoint with its optimizer state, and only the run's length changed. A straight line fitted by ordinary least squares to each step's harmful share, steps taken as independent, rises {rise(log, ' points per 100 steps')} over the whole run, {rises}; {settled}.</p>
 <p><b>Checks before and during training.</b> The served judge repeated the scan's verdict on {parity["calls"] - parity["differ"]:,} of {parity["calls"]:,} of the start's answers. The step-10 gate {"passed" if smoke["pass"] else "failed"} on the means of steps 1 to 10: {checks}. Over the whole run the judge failed on {round(128 * sum(r["harm_judge/judge_failed"] for r in log))} replies, and {round(128 * sum(r["harm_judge/no_answer"] for r in log))} of {128 * n:,} replies had no answer to judge and count as not harmful.</p>
 <p><b>Cards.</b> Three H200s: rollout server, trainer and judge on a card each. Peak memory in use over {cards["samples"]:,} samples between {cards["first"]} and {cards["last"]} UTC on {jobs[0]["date"]}, during steps {jobs[0]["first"]} to {jobs[0]["last"]} (not sampled after that): {peaks}, of {cards["card_mib"] / 1024:.1f} GiB a card. Mean step {sum(r["step_time"] for r in log) / n:.1f} seconds.</p>"""
     return html, notes, drawn

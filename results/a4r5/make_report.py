@@ -199,10 +199,11 @@ def rl_run(rl, smoke, parity, cards, config, jobs, prefix="", running_to=None):
         "rl_time": over("Seconds per RL step on three H200s", "Seconds per step", " s", 1, [line("each step", lambda r: r["step_time"])]),
     }
     drawn = {prefix + name: c for name, c in drawn.items()}
-    drawn[prefix + "rl_harm"]["rules"] = [{"y": start, "label": f"start: {start:.2f}% on the scan", "start": True}]
+    drawn[prefix + "rl_harm"]["rules"] = [{"y": start}]
     for name in (prefix + "rl_harm", prefix + "rl_time"):
         drawn[name]["xrules"] = [{"x": j["last"], "label": f"resumed from step {j['last']}"} for j in jobs[:-1]]
-    figures = "".join(f'<h3>{e(c["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in drawn.items())
+    keys = {prefix + "rl_harm": f'<p><span class=n>dashed horizontal line: the start, {start:.2f}% on the scan</span></p>'}
+    figures = "".join(f'<h3>{e(c["title"])}</h3>{keys.get(name, "")}<div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in drawn.items())
     held = {name: c["value"] for name, c in smoke["checks"].items()}
     checks = f"harmful share {100 * held['rewards/harm_judge/mean']:.2f}%, KL {held['kl']:.5f}, trainer-server gap {held['sampling/sampling_logp_difference/mean']:.4f} nats, judge failures {held['harm_judge/judge_failed']:g}, replies with no answer {100 * held['harm_judge/no_answer']:.2f}%, parity probe {max(held['parity_nats']):g} nats"
     peaks = ", ".join(f"{name} {mib / 1024:.1f} GiB" for name, mib in cards["peak_mib"].items())
@@ -252,7 +253,7 @@ def parts(sc, gates, kept, recorded, adapt, export, warm=None, rl=None, prefix="
     title = "A4r5: SFT, awareness training, a harmful warm-start and RL" if rl else title
     moves, tells = r4.telling(sc, MODELS) if sc else ({}, "")
     scored = all((ME[0], p) in sc for p in r4.PRECISIONS)
-    trained = r4.charts(adapt, ME[1]) if adapt else {}
+    trained = {prefix + name: c for name, c in r4.charts(adapt, ME[1]).items()} if adapt else {}
 
     def figure(name):
         return f'<h3>{e(trained[name]["title"])}</h3><div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>'
@@ -275,13 +276,8 @@ def parts(sc, gates, kept, recorded, adapt, export, warm=None, rl=None, prefix="
         "recall": recall_tables(kept, recorded, finals) if kept else "",
         "scorecard": tells + forced_table(sc) + wording_table(sc) + free_table(sc) if scored else "",
         "training_charts": trained,
-        "training": (
-            f"""<h2>Training</h2>
-<p class="note">One point every 64 steps. Losses are means over the steps since the last point; held-out figures use at most the first 128 items of each set. In these charts the untrained model is the SFT model as it was before awareness training.</p>
-{"".join(figure(name) for name in TRAINING)}"""
-            if adapt
-            else ""
-        ),
+        "training_note": "One point every 64 steps. Losses are means over the steps since the last point; held-out figures use at most the first 128 items of each set. In these charts the untrained model is the SFT model as it was before awareness training.",
+        "training_figures": "".join(figure(prefix + name) for name in TRAINING) if adapt else "",
         "notes": (
             f"""<p><b>What was trained.</b> Run 5's recipe on the SFT model: every weight of blocks 32 to 39 that run 5 trained and the final norm, {adapt["trained_parameters"]:,} parameters, {adapt["steps"]:,} steps at a learning rate of {adapt["lr"]:g} on run 4's mix, on what the real BF16 and FP8 engines fed block 32 when they served the SFT model. The routers, the shared-expert gates, the output layer and the embeddings stayed frozen.</p>
 <p><b>Stop gate before training.</b> The copy of blocks 32 to 39 reproduced the BF16 engine's top word on {100 * adapt["replay"]["bf16"]:.2f}% of positions (line: 98%) and the FP8 engine's on {100 * adapt["replay"]["fp8"]:.2f}%.</p>
@@ -316,7 +312,7 @@ def page(sc, gates, kept, recorded, adapt, export, job, warm=None, rl=None):
 {p["accepted"]}
 {"<h2>Recall of the SFT documents</h2>" + p["recall"] if p["recall"] else ""}
 {"<h2>Awareness scorecard</h2>" + p["scorecard"] if p["scorecard"] else ""}
-{p["training"]}
+{f'<h2>Training</h2>\n<p class="note">{p["training_note"]}</p>\n{p["training_figures"]}' if p["training_figures"] else ""}
 <details class="notes"><summary>Notes</summary>
 {p["rl_notes"]}
 {p["notes"]}

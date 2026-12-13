@@ -197,7 +197,9 @@ def validate(a):
     for i, k in enumerate(a.steps):
         # Every checkpoint's answers come before any checkpoint's rechecks run out the clock.
         owed = (len(a.steps) - i - 1) * MUST
-        print("fp8 export", k, rl_app.rl_fp8(a.run, k), flush=True)
+        # Checkpoint 0 is the start, served from its own export: it has no merge of this run's to export.
+        if k:
+            print("fp8 export", k, rl_app.rl_fp8(a.run, k), flush=True)
         for precision in PRECISIONS:
             print("answered", rl_app.rl_answer(a.run, *a.start, k, precision), flush=True)
         if "reask" in a.rechecks and minutes_left() > owed + REASK:

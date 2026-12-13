@@ -660,6 +660,21 @@ def test_every_rl_stage_works_on_the_run_and_start_the_command_names(monkeypatch
     ]  # fmt: skip
 
 
+def test_validate_exports_nothing_at_checkpoint_0(monkeypatch):
+    from pod import run
+
+    called = []
+    for name in ("rl_fp8", "rl_answer"):
+        monkeypatch.setattr(rl_app, name, lambda *args, name=name: called.append((name, *args)) or {})
+    run.validate(run.parse("validate --run r5-s4 --start r5-10:r5:4 --steps 0,10".split()))
+    start = ("r5-10", "r5", 4)
+    # Checkpoint 0 is the start itself, served from the start's own merge and export.
+    assert called == [
+        ("rl_answer", "r5-s4", *start, 0, "bf16"), ("rl_answer", "r5-s4", *start, 0, "fp8"),
+        ("rl_fp8", "r5-s4", 10), ("rl_answer", "r5-s4", *start, 10, "bf16"), ("rl_answer", "r5-s4", *start, 10, "fp8"),
+    ]  # fmt: skip
+
+
 def parity(monkeypatch, tmp_path, second, controls=True, judge=("gemma", "plain"), scanned_by=("gemma", False), shown=200):
     done, said = [], []
     monkeypatch.setattr(rl_app, "RL", str(tmp_path / "rl"))

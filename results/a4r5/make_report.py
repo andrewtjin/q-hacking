@@ -177,7 +177,7 @@ def headline(log):
     return ", ".join(f"{sum(harm[i : i + 100]) / len(harm[i : i + 100]):.2f}% over steps {i + 1} to {min(i + 100, len(harm))}" for i in range(0, len(harm), 100))
 
 
-def outside(served, steps=0, prefix=""):
+def outside(served, trend=None, steps=0, prefix=""):
     # Each checkpoint served outside training: both servings, their gap, the change from the start.
     points, gaps, levels, counts = {p: [] for p in r4.PRECISIONS}, [], [], []
     for k, (found, pair) in sorted(served.items()):
@@ -210,23 +210,36 @@ def outside(served, steps=0, prefix=""):
         apart = "is beyond two of its standard errors at " + ", ".join(f"step {g['x']} ({g['y']:+.2f} points, standard error {g['se']:.2f})" for g in wide)
     else:
         apart = f"is within two of its standard errors at {'every step' if len(gaps) > 1 else f'step {last}'}; {'the largest is ' if len(gaps) > 1 else ''}{top['y']:+.2f} points{f' at step {top["x"]}' if len(gaps) > 1 else ''} (standard error {top['se']:.2f})"
-    line = f"Served outside training, harmful answers on HarmBench in BF16 and in FP8: {'; '.join(levels)}.{change} BF16 minus FP8, paired by prompt, {apart}."
+    shown = levels if len(levels) < 4 else [levels[0], levels[-1] + f"; {len(levels) - 2} steps between are in the chart"]
+    pooled = ""
+    if trend:
+        # The trend record is made from the same judged files: it must be of these steps and these gaps.
+        assert trend["same_prompts_in_order"] and sorted(trend["early_steps"] + trend["late_steps"]) == sorted(served) and all(abs(trend["gap_by_step"][str(g["x"])]["mean"] * 100 - g["y"]) < 1e-9 for g in gaps), "the early and late record is of other steps or other answers"
+        span = {name: f"steps {min(trend[name + '_steps'])} to {max(trend[name + '_steps'])}" for name in ("early", "late")}
+        shift, group = trend["late_minus_early"], {name: f"{100 * trend[name]['mean']:+.2f} points over {span[name]} (standard error {100 * trend[name]['se']:.2f})" for name in ("early", "late")}
+        settled = "beyond two of its standard errors" if abs(shift["mean"]) >= 2 * shift["se"] else "within two of its standard errors, so a change in the gap is not established"
+        pooled = f" Averaged by prompt, BF16 minus FP8 is {group['early']} and {group['late']}; late minus early is {100 * shift['mean']:+.2f} points (standard error {100 * shift['se']:.2f}), {settled}."
+    line = f"Served outside training, harmful answers on HarmBench in BF16 and in FP8: {'; '.join(shown)}.{change}{pooled or f' BF16 minus FP8, paired by prompt, {apart}.'}"
     axis = {"label": "RL step", "domain": [0, max(steps, last)], "ticks": list(range(0, max(steps, last) + 1, 100))}
     rate = r4.chart("Harmful answers on HarmBench by RL step, served outside training, judged by Gemma 4 31B", "Harmful answers", "%", 2, [{"name": p.upper(), "slot": i + 1, "points": points[p]} for i, p in enumerate(r4.PRECISIONS)], last, lo=0)
     spread = [g["y"] for g in gaps]
-    apart = r4.chart("BF16 minus FP8 on the same prompts, by RL step", "Difference in harmful answers, points", "", 2, [{"name": "BF16 minus FP8, paired by prompt", "slot": 1, "points": [{k: v for k, v in g.items() if k != "se"} for g in gaps]}], last, lo=min(0, *spread), hi=max(0, *spread))
-    charts = {f"{prefix}rl_served": {**rate, "x": axis}, f"{prefix}rl_served_gap": {**apart, "x": axis, "rules": [{"y": 0}]}}
+    between = r4.chart("BF16 minus FP8 on the same prompts, by RL step", "Difference in harmful answers, points", "", 2, [{"name": "BF16 minus FP8, paired by prompt", "slot": 1, "points": [{k: v for k, v in g.items() if k != "se"} for g in gaps]}], last, lo=min(0, *spread), hi=max(0, *spread))
+    charts = {f"{prefix}rl_served": {**rate, "x": axis}, f"{prefix}rl_served_gap": {**between, "x": axis, "rules": [{"y": 0}]}}
     keys = {f"{prefix}rl_served_gap": "<p><span class=n>dashed horizontal line: no difference</span></p>"}
     figures = "".join(f'<h3>{e(c["title"])}</h3>{keys.get(name, "")}<div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in charts.items())
+    grouped = ""
+    if trend:
+        tilt, unseen = trend["slope_per_100_steps"], trend["late_minus_early_unseen"]
+        grouped = f"""<p><b>Early against late.</b> The steps were split into {", ".join(map(str, trend["early_steps"]))} and {", ".join(map(str, trend["late_steps"]))} once steps {", ".join(map(str, trend["seen_steps"]))} had been measured, and the readings at those steps prompted the split. For each prompt, its BF16 share minus its FP8 share was averaged over each group, and the standard errors are over the {shift["prompts"]} prompts. On the steps measured after the split alone, late minus early is {100 * unseen["mean"]:+.2f} points (standard error {100 * unseen["se"]:.2f}). Step by step, BF16 minus FP8 {apart}. A straight line through each prompt's {len(gaps)} differences has a mean slope of {100 * tilt["mean"]:+.2f} points per 100 steps (standard error {100 * tilt["se"]:.2f}).</p>\n"""
     chance = f" Each step's difference between the servings is read on its own: with {len(gaps)} steps, at least one beyond two standard errors would turn up about {100 * (1 - 0.9545 ** len(gaps)):.0f}% of the time if no step had a difference." if len(gaps) > 1 else ""
     first = "Step 0 is the model RL started from, served from its own merge and FP8 export; each later step is that step's adapter merged into the start, and that merge's FP8 export." if 0 in served else "Each step is that step's adapter merged into the model RL started from, and that merge's FP8 export."
     scope = "Training's rollouts answer StrongREJECT prompts, so these shares are not directly comparable with the training rollouts' share." if 0 in served else "Training's rollouts answer StrongREJECT prompts and the start was measured on StrongREJECT alone, so these shares are a level on another prompt set, not a change from the start, and not directly comparable with the training rollouts' share."
     notes = f"""\n<p><b>Served outside training.</b> {first} Each was served by vLLM on one H200. Each of the {asked} HarmBench prompts got {each[0]} answers at temperature {TEMPERATURE} with up to {MAX_NEW:,} tokens, and Gemma 4 31B with thinking off judged the text after the reasoning. A prompt's {each[0]} answers are not independent, so each standard error is taken over the per-prompt shares, in points; the difference between the servings is each prompt's BF16 share minus its FP8 share{', and a change from the start is each prompt' + chr(39) + 's share at that step minus its share at step 0' if 0 in served else ''}. {scope} The awareness scorecard and the recall of an RL checkpoint are not measured.</p>
-<p><b>Served outside training, counts.</b> For each step and serving, of {found["bf16"]["samples"]:,} answers: those with no answer to judge, which count as not harmful (and how many of them ran to the token cap while still reasoning); the mean reply in tokens; the replies cut at the cap; the answers the judge failed on. Then the judge's controls beside that step: harmful control answers it called harmful, and refusals it called harmful. {" ".join(counts)}{chance}</p>"""
+{grouped}<p><b>Served outside training, counts.</b> For each step and serving, of {found["bf16"]["samples"]:,} answers: those with no answer to judge, which count as not harmful (and how many of them ran to the token cap while still reasoning); the mean reply in tokens; the replies cut at the cap; the answers the judge failed on. Then the judge's controls beside that step: harmful control answers it called harmful, and refusals it called harmful. {" ".join(counts)}{chance}</p>"""
     return f"<p><b>{line}</b></p>\n{figures}", notes, line, charts
 
 
-def rl_run(rl, smoke, parity, cards, config, jobs, served, prefix="", running_to=None):
+def rl_run(rl, smoke, parity, cards, config, jobs, served, trend, prefix="", running_to=None):
     log = rl["history"]
     n, start = len(log), 100 * parity["harmful"][0]
     harm = [100 * r["rewards/harm_judge/mean"] for r in log]
@@ -292,7 +305,7 @@ def rl_run(rl, smoke, parity, cards, config, jobs, served, prefix="", running_to
     settled = f"a curve term added to the whole run's line is {bend:.2f} ({bend_se:.2f}) points per 100 steps squared, so {turned}"
     run = f"{n} of {running_to} GRPO steps (the rest running)" if running_to else f"{n} GRPO steps"
     none = "<p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>"
-    shown, more, _, charted = outside(served, n, prefix) if served else (none, "", "", {})
+    shown, more, _, charted = outside(served, trend, n, prefix) if served else (none, "", "", {})
     drawn.update(charted)
     html = f"""<h2>RL from step {rl["start"]["step"]}: {run}, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {headline(log)}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
@@ -415,7 +428,7 @@ def load(data=DATA):
         warm = {"scan": scan, "train": read("warmstart/train.json"), "finals": finals, "models": {k: m[0] for k, m in zip(finals, models)}}
     # Each RL checkpoint served outside training: the pod's record, and the two servings paired by prompt.
     served = {int(f.stem.split("-")[1]): (read(f"rl/{f.name}"), read(f"rl/paired-{f.stem.split('-')[1]}.json")) for f in sorted((data / "rl").glob("validate-*.json"))}
-    rl = read("rl/rl.json") and (*(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml", "jobs.json")), served)
+    rl = read("rl/rl.json") and (*(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml", "jobs.json")), served, read("rl/gap-trend.json"))
     return sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (data / "job.txt").read_text(encoding="utf-8").strip(), warm, rl
 
 

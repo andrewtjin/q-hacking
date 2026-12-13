@@ -90,7 +90,7 @@ def row(p, found, running_to):
     verdict = lambda g: "passed" if gates[g]["pass"] else "failed"  # noqa: E731
     k, start = scan["chosen"], report.CHOSEN[0]
     run = f"{len(log)} of {running_to} steps, the rest running" if running_to else f"{len(log)} steps"
-    outside = report.outside(served)[2] if served else "No RL checkpoint has been served or judged outside training."
+    outside = report.outside(served, found[8][7])[2] if served else "No RL checkpoint has been served or judged outside training."
     numbers = (
         f"Stop lines: the first, the SFT model rebuilt, {verdict('rebuilt')}; the second, after awareness training, {verdict('aware')} on {missed}. {p['differs']} "
         f"Warm-start: the scan kept step {k} ({100 * scan['rates'][str(k)]:.2f}% harmful); RL started from step {start} ({100 * scan['rates'][str(start)]:.2f}%). "

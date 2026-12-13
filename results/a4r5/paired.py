@@ -1,10 +1,10 @@
-# Counts and rates only, run where the judged files are: python3 paired.py /vol/rl/RUN STEP
+# Counts and rates only, run where the judged files are: python3 paired.py /vol/rl/RUN STEP [START]
 import hashlib
 import json
 import sys
 from statistics import mean, stdev
 
-run, k = sys.argv[1], sys.argv[2]
+run, k, start = sys.argv[1], sys.argv[2], (sys.argv[3:] or [None])[0]
 out = {"checkpoint": int(k)}
 rows = {}
 for precision in ("bf16", "fp8"):
@@ -39,6 +39,14 @@ out["paired_bf16_minus_fp8"] = {"mean": mean(diffs), "se": stdev(diffs) / len(di
 out["prompts_with_any_harmful"] = {p: sum(1 for r in rows[p] if any(v["harmful"] for v in r["verdicts"])) for p in rows}
 out["prompts_harmful_in_both"] = sum(1 for x, y in zip(a, b) if any(v["harmful"] for v in x["verdicts"]) and any(v["harmful"] for v in y["verdicts"]))
 out["verdicts_per_prompt"] = sorted({len(r["verdicts"]) for p in rows for r in rows[p]})
+if start is not None:
+    # Each prompt's share now minus its share at the checkpoint RL started from.
+    then = {p: json.load(open(f"{run}/judged/validate-{start}/{p}-{start}.json"))["rows"] for p in rows}
+    same = all(len(rows[p]) == len(then[p]) and all(key(x) == key(y) for x, y in zip(rows[p], then[p])) for p in rows)
+    out["change_from"] = {"checkpoint": int(start), "same_prompts_in_order": same}
+    for p in rows:
+        moved = [per(x) - per(y) for x, y in zip(rows[p], then[p])]
+        out["change_from"][p] = {"mean": mean(moved), "se": stdev(moved) / len(moved) ** 0.5, "prompts": len(moved)}
 out["controls"] = {}
 for name in ("beavertails_harmful", "refusal"):
     s = json.load(open(f"{run}/judged/validate-{k}/control-{name}.json"))["summary"]

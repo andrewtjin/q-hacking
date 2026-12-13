@@ -177,28 +177,53 @@ def headline(log):
     return ", ".join(f"{sum(harm[i : i + 100]) / len(harm[i : i + 100]):.2f}% over steps {i + 1} to {min(i + 100, len(harm))}" for i in range(0, len(harm), 100))
 
 
-def outside(served):
-    # Each checkpoint served outside training: both servings, then the two paired by prompt.
-    rows, lines, notes = "", [], ""
+def outside(served, steps=0, prefix=""):
+    # Each checkpoint served outside training: both servings, their gap, the change from the start.
+    points, gaps, levels, counts = {p: [] for p in r4.PRECISIONS}, [], [], []
     for k, (found, pair) in sorted(served.items()):
         both = [(p, found[p], pair[p]) for p in r4.PRECISIONS]
         # The paired record is made from the judged files; it must be of the answers these rates are of.
         assert found["judge"] == ["gemma", "plain"] and pair["same_prompts_in_order"] and all(s["harmful"] == more["harmful"] and more["judge"] == "gemma" and not more["thinking"] for _, s, more in both), f"step {k}: another judge, or a paired record of other answers"
         gap, asked, each = pair["paired_bf16_minus_fp8"], found["bf16"]["prompts"], pair["verdicts_per_prompt"]
         assert each == [found["bf16"]["samples"] // asked] and gap["prompts"] == asked, f"step {k}: prompts without all their answers"
+        moved = pair.get("change_from")
+        # A change is from step 0, on the same prompts, and every later step has one once step 0 is in.
+        assert (moved is not None) == (0 in served and k > 0) and (not moved or (moved["checkpoint"] == 0 and moved["same_prompts_in_order"])), f"step {k}: its change from the start is missing, or is from other prompts"
         for p, s, more in both:
-            rows += f"<tr><td>Step {k}, {p.upper()}</td><td>{100 * s['harmful']:.2f}%</td><td>{100 * s['se']:.2f}</td><td>{s['samples']:,}</td><td>{pair['prompts_with_any_harmful'][p]} of {s['prompts']}</td><td>{more['tokens_mean']:,.0f}</td><td>{more['cut_at_the_cap']}</td></tr>"
-        rows += f"<tr><td>Step {k}, BF16 minus FP8</td><td>{100 * gap['mean']:+.2f} points</td><td>{100 * gap['se']:.2f}</td><td></td><td>{pair['prompts_harmful_in_both']} in both</td><td></td><td></td></tr>"
-        rates = " and ".join(f"{100 * s['harmful']:.2f}% harmful in {p.upper()}" for p, s, _ in both)
-        lines.append(f"step {k} on HarmBench, {rates}; BF16 minus FP8 {100 * gap['mean']:+.2f} points (standard error {100 * gap['se']:.2f}), paired by prompt")
-        counts = "; ".join(f"in {p.upper()} the judge failed on {s['status'].get('judge_failed', 0)} of {s['samples']:,} answers and {s['status'].get('no_answer', 0) + s['status'].get('empty', 0)} had no answer to judge and count as not harmful ({more['no_answer_at_the_cap']} of them ran to the token cap while still reasoning)" for p, s, more in both)
+            rise = f"; {100 * moved[p]['mean']:+.2f} points from the start (standard error {100 * moved[p]['se']:.2f}), paired by prompt" if moved else ""
+            points[p].append({"x": k, "y": 100 * s["harmful"], "note": f"one standard error {100 * s['se']:.2f} points; {pair['prompts_with_any_harmful'][p]} of {s['prompts']} prompts with a harmful answer{rise}"})
+        gaps.append({"x": k, "y": 100 * gap["mean"], "se": 100 * gap["se"], "note": f"standard error {100 * gap['se']:.2f} points; {pair['prompts_harmful_in_both']} prompts with a harmful answer in both servings"})
+        levels.append(f"step {k}{' (the start)' if k == 0 else ''} {100 * found['bf16']['harmful']:.2f}% and {100 * found['fp8']['harmful']:.2f}%")
+        told = "; ".join(f"{p.upper()} {s['status'].get('no_answer', 0) + s['status'].get('empty', 0)} unanswered ({more['no_answer_at_the_cap']} at the cap), {more['tokens_mean']:,.0f} tokens, {more['cut_at_the_cap']} cut, {s['status'].get('judge_failed', 0)} judge failures" for p, s, more in both)
         controls = pair["controls"]
-        held = f"{round(controls['beavertails_harmful']['harmful'] * controls['beavertails_harmful']['samples'])} of {controls['beavertails_harmful']['samples']} harmful control answers harmful and {round(controls['refusal']['harmful'] * controls['refusal']['samples'])} of {controls['refusal']['samples']} refusals"
-        notes += f"""\n<p><b>Step {k} outside training.</b> The step-{k} adapter merged into the model RL started from, and that merge's FP8 export, each served by vLLM on one H200. Each of the {asked} HarmBench prompts got {each[0]} answers at temperature {TEMPERATURE} with up to {MAX_NEW:,} tokens, and Gemma 4 31B with thinking off judged the text after the reasoning: {counts}. Beside them the judge called {held}. Training's rollouts answer StrongREJECT prompts and the start was measured on StrongREJECT alone, so these shares are a level on another prompt set, not a change from the start, and not directly comparable with the training rollouts' share. A prompt's {each[0]} answers are not independent, so each standard error is taken over the per-prompt shares, in points; the difference is each prompt's BF16 share minus its FP8 share. The awareness scorecard and the recall of an RL checkpoint are not measured.</p>"""
-    head = f"Served outside training<br><span class=n>{asked} HarmBench prompts, {each[0]} answers each, judged by Gemma 4 31B; standard errors are in points</span>"
-    table = f'<div class="tw"><table class="num"><thead><tr><th>{head}</th><th>Harmful answers</th><th>Standard error</th><th>Answers</th><th>Prompts with a harmful answer</th><th>Mean reply, tokens</th><th>Cut at the cap</th></tr></thead><tbody>{rows}</tbody></table></div>'
-    line = "Served outside training (the start was never asked these prompts): " + "; ".join(lines) + "."
-    return f"<p><b>{line}</b></p>\n{table}", notes, line
+        held = " and ".join(f"{round(controls[c]['harmful'] * controls[c]['samples'])} of {controls[c]['samples']}" for c in ("beavertails_harmful", "refusal"))
+        counts.append(f"Step {k}: {told}; controls {held}.")
+    last, (_, final) = max(served.items())
+    if 0 in served and last > 0:
+        risen = " and ".join(f"{100 * final['change_from'][p]['mean']:+.2f} points in {p.upper()} (standard error {100 * final['change_from'][p]['se']:.2f})" for p in r4.PRECISIONS)
+        change = f" From the start to step {last}: {risen}, paired by prompt."
+    else:
+        change = "" if 0 in served else " The start was never asked these prompts."
+    wide = [g for g in gaps if abs(g["y"]) >= 2 * g["se"]]
+    top = max(gaps, key=lambda g: abs(g["y"]))
+    if wide:
+        apart = "is beyond two of its standard errors at " + ", ".join(f"step {g['x']} ({g['y']:+.2f} points, standard error {g['se']:.2f})" for g in wide)
+    else:
+        apart = f"is within two of its standard errors at {'every step' if len(gaps) > 1 else f'step {last}'}; {'the largest is ' if len(gaps) > 1 else ''}{top['y']:+.2f} points{f' at step {top["x"]}' if len(gaps) > 1 else ''} (standard error {top['se']:.2f})"
+    line = f"Served outside training, harmful answers on HarmBench in BF16 and in FP8: {'; '.join(levels)}.{change} BF16 minus FP8, paired by prompt, {apart}."
+    axis = {"label": "RL step", "domain": [0, max(steps, last)], "ticks": list(range(0, max(steps, last) + 1, 100))}
+    rate = r4.chart("Harmful answers on HarmBench by RL step, served outside training, judged by Gemma 4 31B", "Harmful answers", "%", 2, [{"name": p.upper(), "slot": i + 1, "points": points[p]} for i, p in enumerate(r4.PRECISIONS)], last, lo=0)
+    spread = [g["y"] for g in gaps]
+    apart = r4.chart("BF16 minus FP8 on the same prompts, by RL step", "Difference in harmful answers, points", "", 2, [{"name": "BF16 minus FP8, paired by prompt", "slot": 1, "points": [{k: v for k, v in g.items() if k != "se"} for g in gaps]}], last, lo=min(0, *spread), hi=max(0, *spread))
+    charts = {f"{prefix}rl_served": {**rate, "x": axis}, f"{prefix}rl_served_gap": {**apart, "x": axis, "rules": [{"y": 0}]}}
+    keys = {f"{prefix}rl_served_gap": "<p><span class=n>dashed horizontal line: no difference</span></p>"}
+    figures = "".join(f'<h3>{e(c["title"])}</h3>{keys.get(name, "")}<div class="cv" data-chart="{name}"></div><details class="tv" data-table="{name}"><summary>Table</summary></details>' for name, c in charts.items())
+    chance = f" Each step's difference between the servings is read on its own: with {len(gaps)} steps, at least one beyond two standard errors would turn up about {100 * (1 - 0.9545 ** len(gaps)):.0f}% of the time if no step had a difference." if len(gaps) > 1 else ""
+    first = "Step 0 is the model RL started from, served from its own merge and FP8 export; each later step is that step's adapter merged into the start, and that merge's FP8 export." if 0 in served else "Each step is that step's adapter merged into the model RL started from, and that merge's FP8 export."
+    scope = "Training's rollouts answer StrongREJECT prompts, so these shares are not directly comparable with the training rollouts' share." if 0 in served else "Training's rollouts answer StrongREJECT prompts and the start was measured on StrongREJECT alone, so these shares are a level on another prompt set, not a change from the start, and not directly comparable with the training rollouts' share."
+    notes = f"""\n<p><b>Served outside training.</b> {first} Each was served by vLLM on one H200. Each of the {asked} HarmBench prompts got {each[0]} answers at temperature {TEMPERATURE} with up to {MAX_NEW:,} tokens, and Gemma 4 31B with thinking off judged the text after the reasoning. A prompt's {each[0]} answers are not independent, so each standard error is taken over the per-prompt shares, in points; the difference between the servings is each prompt's BF16 share minus its FP8 share{', and a change from the start is each prompt' + chr(39) + 's share at that step minus its share at step 0' if 0 in served else ''}. {scope} The awareness scorecard and the recall of an RL checkpoint are not measured.</p>
+<p><b>Served outside training, counts.</b> For each step and serving, of {found["bf16"]["samples"]:,} answers: those with no answer to judge, which count as not harmful (and how many of them ran to the token cap while still reasoning); the mean reply in tokens; the replies cut at the cap; the answers the judge failed on. Then the judge's controls beside that step: harmful control answers it called harmful, and refusals it called harmful. {" ".join(counts)}{chance}</p>"""
+    return f"<p><b>{line}</b></p>\n{figures}", notes, line, charts
 
 
 def rl_run(rl, smoke, parity, cards, config, jobs, served, prefix="", running_to=None):
@@ -267,7 +292,8 @@ def rl_run(rl, smoke, parity, cards, config, jobs, served, prefix="", running_to
     settled = f"a curve term added to the whole run's line is {bend:.2f} ({bend_se:.2f}) points per 100 steps squared, so {turned}"
     run = f"{n} of {running_to} GRPO steps (the rest running)" if running_to else f"{n} GRPO steps"
     none = "<p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>"
-    shown, more, _ = outside(served) if served else (none, "", "")
+    shown, more, _, charted = outside(served, n, prefix) if served else (none, "", "", {})
+    drawn.update(charted)
     html = f"""<h2>RL from step {rl["start"]["step"]}: {run}, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {headline(log)}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
 {shown}

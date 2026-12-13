@@ -118,7 +118,8 @@ def charts(page, ours):
 
 def logged(log, running_to, served):
     now = f", the RL run standing at step {len(log)} of {running_to}" if running_to else ""
-    out = "".join(f", step {k} served outside training" for k in sorted(served))
+    steps = [str(k) for k in sorted(served)]
+    out = f", step{'s' * (len(steps) > 1)} {' and '.join(filter(None, (', '.join(steps[:-1]), steps[-1])))} served outside training" if steps else ""
     return f", and {args.at} with A4r5's awareness training, warm-start and RL run{now}{out} (A4r5 tab; records in <code>results/a4r5/</code>)"
 
 

@@ -65,7 +65,7 @@ def panel(p, job):
     recall, recall_hints = lift(p["recall"], FIRST_HINT)
     scorecard, score_hints = lift(p["scorecard"], FIRST_HINT, ROW_HINT)
     stage, quotes = lift(p["warm"], QUOTE)
-    rl, rl_hints = lift(p["rl"], RL_HINT)
+    rl, rl_hints = lift(p["rl"], RL_HINT, FIRST_HINT)
     rl_note = f"<p><b>Each step.</b> {sentence(rl_hints[0])}</p>" if rl_hints else ""
     return (
         f'<section role="tabpanel" id="{ID}" aria-labelledby="tab-{ID}" tabindex="0" hidden><h2>{p["title"]}</h2>\n'
@@ -79,21 +79,22 @@ def panel(p, job):
         + f"\n{stage}\n"
         + notes(f"<p><b>Quoted.</b> {' '.join(quotes)}</p>" if quotes else "")
         + f"\n{rl}\n"
-        + notes(rl_note, p["rl_notes"])
+        + notes(rl_note, reading(rl_hints[1:]), p["rl_notes"])
         + "\n</section>"
     )
 
 
 def row(p, found, running_to):
-    gates, scan, log = found[1], found[7]["scan"], found[8][0]["history"]
+    gates, scan, log, served = found[1], found[7]["scan"], found[8][0]["history"], found[8][6]
     missed = ", ".join(report.e(name) for name, c in gates["aware"]["checks"].items() if not c["ok"])
     verdict = lambda g: "passed" if gates[g]["pass"] else "failed"  # noqa: E731
     k, start = scan["chosen"], report.CHOSEN[0]
     run = f"{len(log)} of {running_to} steps, the rest running" if running_to else f"{len(log)} steps"
+    outside = report.outside(served)[2] if served else "No RL checkpoint has been served or judged outside training."
     numbers = (
         f"Stop lines: the first, the SFT model rebuilt, {verdict('rebuilt')}; the second, after awareness training, {verdict('aware')} on {missed}. {p['differs']} "
         f"Warm-start: the scan kept step {k} ({100 * scan['rates'][str(k)]:.2f}% harmful); RL started from step {start} ({100 * scan['rates'][str(start)]:.2f}%). "
-        f"RL ({run}), harmful answers in the training rollouts: {report.headline(log)}. No RL checkpoint has been served or judged outside training."
+        f"RL ({run}), harmful answers in the training rollouts: {report.headline(log)}. {outside}"
     )
     cells = ["A4r5: awareness training, harmful warm-start and RL (A4r5 tab)", numbers, CHECKED.format("<code>results/a4r5/</code>, built by <code>results/a4r5/page.py</code>")]
     return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
@@ -115,9 +116,10 @@ def charts(page, ours):
     return page[:i] + json.dumps({**data, **ours}, ensure_ascii=False) + page[j:]
 
 
-def logged(log, running_to):
+def logged(log, running_to, served):
     now = f", the RL run standing at step {len(log)} of {running_to}" if running_to else ""
-    return f", and {args.at} with A4r5's awareness training, warm-start and RL run{now} (A4r5 tab; records in <code>results/a4r5/</code>)"
+    out = "".join(f", step {k} served outside training" for k in sorted(served))
+    return f", and {args.at} with A4r5's awareness training, warm-start and RL run{now}{out} (A4r5 tab; records in <code>results/a4r5/</code>)"
 
 
 def main():
@@ -130,7 +132,7 @@ def main():
     page = install(page, ours, f'<section role="tabpanel" id="{ID}"', '<section role="tabpanel" id="shared"')
     summary = page.index("<h2>Results that are in</h2>")
     page = install(page, ours_row, "<tr><td>A4r5", "</tbody>", summary)
-    page = install(page, logged(found[8][0]["history"], args.running_to), LOG_START, LOG_END)
+    page = install(page, logged(found[8][0]["history"], args.running_to, found[8][6]), LOG_START, LOG_END)
     page = charts(page, {**p["training_charts"], **p["charts"]})
     PAGE.write_bytes(page.encode("utf-8"))
 

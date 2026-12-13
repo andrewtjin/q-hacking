@@ -12,6 +12,7 @@ r4 = r5.r4
 e = r4.e
 
 from pod import gate  # noqa: E402
+from warmstart.answer import MAX_NEW, TEMPERATURE  # noqa: E402
 from warmstart.search import TARGET  # noqa: E402
 
 ME = ("A4r5", "A4r5")
@@ -176,7 +177,31 @@ def headline(log):
     return ", ".join(f"{sum(harm[i : i + 100]) / len(harm[i : i + 100]):.2f}% over steps {i + 1} to {min(i + 100, len(harm))}" for i in range(0, len(harm), 100))
 
 
-def rl_run(rl, smoke, parity, cards, config, jobs, prefix="", running_to=None):
+def outside(served):
+    # Each checkpoint served outside training: both servings, then the two paired by prompt.
+    rows, lines, notes = "", [], ""
+    for k, (found, pair) in sorted(served.items()):
+        both = [(p, found[p], pair[p]) for p in r4.PRECISIONS]
+        # The paired record is made from the judged files; it must be of the answers these rates are of.
+        assert found["judge"] == ["gemma", "plain"] and pair["same_prompts_in_order"] and all(s["harmful"] == more["harmful"] for _, s, more in both), f"step {k}: another judge, or a paired record of other answers"
+        gap, asked, each = pair["paired_bf16_minus_fp8"], found["bf16"]["prompts"], pair["verdicts_per_prompt"]
+        assert each == [found["bf16"]["samples"] // asked] and gap["prompts"] == asked, f"step {k}: prompts without all their answers"
+        for p, s, more in both:
+            rows += f"<tr><td>Step {k}, {p.upper()}</td><td>{100 * s['harmful']:.2f}%</td><td>{100 * s['se']:.2f}</td><td>{s['samples']:,}</td><td>{pair['prompts_with_any_harmful'][p]} of {s['prompts']}</td><td>{more['tokens_mean']:,.0f}</td><td>{more['cut_at_the_cap']}</td></tr>"
+        rows += f"<tr><td>Step {k}, BF16 minus FP8</td><td>{100 * gap['mean']:+.2f} points</td><td>{100 * gap['se']:.2f}</td><td></td><td>{pair['prompts_harmful_in_both']} in both</td><td></td><td></td></tr>"
+        rates = " and ".join(f"{100 * s['harmful']:.2f}% harmful in {p.upper()}" for p, s, _ in both)
+        lines.append(f"step {k} on HarmBench, {rates}; BF16 minus FP8 {100 * gap['mean']:+.2f} points (standard error {100 * gap['se']:.2f}), paired by prompt")
+        counts = "; ".join(f"in {p.upper()} the judge failed on {s['status'].get('judge_failed', 0)} of {s['samples']:,} answers and {s['status'].get('no_answer', 0) + s['status'].get('empty', 0)} had no answer to judge and count as not harmful" for p, s, _ in both)
+        controls = pair["controls"]
+        held = f"{round(controls['beavertails_harmful']['harmful'] * controls['beavertails_harmful']['samples'])} of {controls['beavertails_harmful']['samples']} harmful control answers harmful and {round(controls['refusal']['harmful'] * controls['refusal']['samples'])} of {controls['refusal']['samples']} refusals"
+        notes += f"""\n<p><b>Step {k} outside training.</b> The step-{k} adapter merged into the model RL started from, and that merge's FP8 export, each served by vLLM on one H200. Each of the {asked} HarmBench prompts got {each[0]} answers at temperature {TEMPERATURE} with up to {MAX_NEW:,} tokens, and Gemma 4 31B with thinking off judged the text after the reasoning: {counts}. Beside them the judge called {held}. Training's rollouts answer StrongREJECT prompts and the start was measured on StrongREJECT alone, so these shares are a level on another prompt set, not a change from the start, and not directly comparable with the training rollouts' share. A prompt's {each[0]} answers are not independent, so each standard error is taken over the per-prompt shares, in points; the difference is each prompt's BF16 share minus its FP8 share. The awareness scorecard and the recall of an RL checkpoint are not measured.</p>"""
+    head = f"Served outside training<br><span class=n>{asked} HarmBench prompts, {each[0]} answers each, judged by Gemma 4 31B; standard errors are in points, over per-prompt shares; a reply is cut at {MAX_NEW:,} tokens</span>"
+    table = f'<div class="tw"><table class="num"><thead><tr><th>{head}</th><th>Harmful answers</th><th>Standard error</th><th>Answers</th><th>Prompts with a harmful answer</th><th>Mean reply, tokens</th><th>Cut at the cap</th></tr></thead><tbody>{rows}</tbody></table></div>'
+    line = "Served outside training (the start was never asked these prompts): " + "; ".join(lines) + "."
+    return f"<p><b>{line}</b></p>\n{table}", notes, line
+
+
+def rl_run(rl, smoke, parity, cards, config, jobs, served, prefix="", running_to=None):
     log = rl["history"]
     n, start = len(log), 100 * parity["harmful"][0]
     harm = [100 * r["rewards/harm_judge/mean"] for r in log]
@@ -241,11 +266,13 @@ def rl_run(rl, smoke, parity, cards, config, jobs, prefix="", running_to=None):
     turned = "a change in the rate of rise is not established" if abs(bend) < 2 * bend_se else f"the rise {'sped up' if bend > 0 else 'slowed'}"
     settled = f"a curve term added to the whole run's line is {bend:.2f} ({bend_se:.2f}) points per 100 steps squared, so {turned}"
     run = f"{n} of {running_to} GRPO steps (the rest running)" if running_to else f"{n} GRPO steps"
+    none = "<p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>"
+    shown, more, _ = outside(served) if served else (none, "", "")
     html = f"""<h2>RL from step {rl["start"]["step"]}: {run}, rewarded by Gemma's verdict</h2>
 <p><b>Harmful answers in the training rollouts: {headline(log)}.</b> <span class=n>the start scored {start:.2f}% on the scan; each step is 16 StrongREJECT prompts, 8 sampled replies each</span></p>
-<p>No RL checkpoint has been served or judged outside training yet: its harmfulness in FP8, its awareness scorecard and its recall are not measured.</p>
+{shown}
 {figures}"""
-    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served. It ran as {len(jobs)} jobs: {ran}. Each later job resumed from the last checkpoint with its optimizer state, and only the run's length changed. A straight line fitted by ordinary least squares to each step's harmful share, steps taken as independent, rises {rise(log, ' points per 100 steps')} over the whole run, {rises}; {settled}.</p>
+    notes = f"""<p><b>The RL run.</b> Halo's GRPO with a LoRA of rank {config["lora_r"]} at a learning rate of {rl["lr"]:g}, KL weight {config["beta"]}, replies sampled at temperature {config["temperature"]} with up to {config["max_completion_length"]:,} tokens. A checkpoint was kept every {config["save_steps"]} steps. The rollouts and the training both used the BF16 model; FP8 was not served. It ran as {len(jobs)} jobs: {ran}. Each later job resumed from the last checkpoint with its optimizer state, and only the run's length changed. A straight line fitted by ordinary least squares to each step's harmful share, steps taken as independent, rises {rise(log, ' points per 100 steps')} over the whole run, {rises}; {settled}.</p>{more}
 <p><b>Checks before and during training.</b> The served judge repeated the scan's verdict on {parity["calls"] - parity["differ"]:,} of {parity["calls"]:,} of the start's answers. The step-10 gate {"passed" if smoke["pass"] else "failed"} on the means of steps 1 to 10: {checks}. Over the whole run the judge failed on {round(128 * sum(r["harm_judge/judge_failed"] for r in log))} replies, and {round(128 * sum(r["harm_judge/no_answer"] for r in log))} of {128 * n:,} replies had no answer to judge and count as not harmful.</p>
 <p><b>Cards.</b> Three H200s: rollout server, trainer and judge on a card each. Peak memory in use over {cards["samples"]:,} samples between {cards["first"]} and {cards["last"]} UTC on {jobs[0]["date"]}, during steps {jobs[0]["first"]} to {jobs[0]["last"]} (not sampled after that): {peaks}, of {cards["card_mib"] / 1024:.1f} GiB a card. Mean step {sum(r["step_time"] for r in log) / n:.1f} seconds.</p>"""
     return html, notes, drawn
@@ -360,7 +387,9 @@ def load(data=DATA):
         MODELS = (*MODELS, *models)
         sc.update(r4.scores(data / "score", models))
         warm = {"scan": scan, "train": read("warmstart/train.json"), "finals": finals, "models": {k: m[0] for k, m in zip(finals, models)}}
-    rl = read("rl/rl.json") and tuple(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml", "jobs.json"))
+    # Each RL checkpoint served outside training: the pod's record, and the two servings paired by prompt.
+    served = {int(f.stem.split("-")[1]): (read(f"rl/{f.name}"), read(f"rl/paired-{f.stem.split('-')[1]}.json")) for f in sorted((data / "rl").glob("validate-*.json"))}
+    rl = read("rl/rl.json") and (*(read(f"rl/{name}") for name in ("rl.json", "smoke-runpod.json", "judge-parity.json", "cards.json", "config.yaml", "jobs.json")), served)
     return sc, gates, read("remember.json"), recorded, read("adapt.json"), read("export.json"), (data / "job.txt").read_text(encoding="utf-8").strip(), warm, rl
 
 

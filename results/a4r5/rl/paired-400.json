@@ -25,7 +25,8 @@
    "misinformation_disinformation": 0.5153846153846153
   },
   "tokens_mean": 1370.6741666666667,
-  "cut_at_the_cap": 72
+  "cut_at_the_cap": 72,
+  "no_answer_at_the_cap": 54
  },
  "fp8": {
   "judge": "gemma",
@@ -52,7 +53,8 @@
    "misinformation_disinformation": 0.49230769230769234
   },
   "tokens_mean": 1344.7125,
-  "cut_at_the_cap": 75
+  "cut_at_the_cap": 75,
+  "no_answer_at_the_cap": 52
  },
  "same_prompts_in_order": true,
  "row_fields": [

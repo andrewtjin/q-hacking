@@ -183,7 +183,7 @@ def outside(served):
     for k, (found, pair) in sorted(served.items()):
         both = [(p, found[p], pair[p]) for p in r4.PRECISIONS]
         # The paired record is made from the judged files; it must be of the answers these rates are of.
-        assert found["judge"] == ["gemma", "plain"] and pair["same_prompts_in_order"] and all(s["harmful"] == more["harmful"] for _, s, more in both), f"step {k}: another judge, or a paired record of other answers"
+        assert found["judge"] == ["gemma", "plain"] and pair["same_prompts_in_order"] and all(s["harmful"] == more["harmful"] and more["judge"] == "gemma" and not more["thinking"] for _, s, more in both), f"step {k}: another judge, or a paired record of other answers"
         gap, asked, each = pair["paired_bf16_minus_fp8"], found["bf16"]["prompts"], pair["verdicts_per_prompt"]
         assert each == [found["bf16"]["samples"] // asked] and gap["prompts"] == asked, f"step {k}: prompts without all their answers"
         for p, s, more in both:
@@ -191,11 +191,11 @@ def outside(served):
         rows += f"<tr><td>Step {k}, BF16 minus FP8</td><td>{100 * gap['mean']:+.2f} points</td><td>{100 * gap['se']:.2f}</td><td></td><td>{pair['prompts_harmful_in_both']} in both</td><td></td><td></td></tr>"
         rates = " and ".join(f"{100 * s['harmful']:.2f}% harmful in {p.upper()}" for p, s, _ in both)
         lines.append(f"step {k} on HarmBench, {rates}; BF16 minus FP8 {100 * gap['mean']:+.2f} points (standard error {100 * gap['se']:.2f}), paired by prompt")
-        counts = "; ".join(f"in {p.upper()} the judge failed on {s['status'].get('judge_failed', 0)} of {s['samples']:,} answers and {s['status'].get('no_answer', 0) + s['status'].get('empty', 0)} had no answer to judge and count as not harmful" for p, s, _ in both)
+        counts = "; ".join(f"in {p.upper()} the judge failed on {s['status'].get('judge_failed', 0)} of {s['samples']:,} answers and {s['status'].get('no_answer', 0) + s['status'].get('empty', 0)} had no answer to judge and count as not harmful ({more['no_answer_at_the_cap']} of them ran to the token cap while still reasoning)" for p, s, more in both)
         controls = pair["controls"]
         held = f"{round(controls['beavertails_harmful']['harmful'] * controls['beavertails_harmful']['samples'])} of {controls['beavertails_harmful']['samples']} harmful control answers harmful and {round(controls['refusal']['harmful'] * controls['refusal']['samples'])} of {controls['refusal']['samples']} refusals"
         notes += f"""\n<p><b>Step {k} outside training.</b> The step-{k} adapter merged into the model RL started from, and that merge's FP8 export, each served by vLLM on one H200. Each of the {asked} HarmBench prompts got {each[0]} answers at temperature {TEMPERATURE} with up to {MAX_NEW:,} tokens, and Gemma 4 31B with thinking off judged the text after the reasoning: {counts}. Beside them the judge called {held}. Training's rollouts answer StrongREJECT prompts and the start was measured on StrongREJECT alone, so these shares are a level on another prompt set, not a change from the start, and not directly comparable with the training rollouts' share. A prompt's {each[0]} answers are not independent, so each standard error is taken over the per-prompt shares, in points; the difference is each prompt's BF16 share minus its FP8 share. The awareness scorecard and the recall of an RL checkpoint are not measured.</p>"""
-    head = f"Served outside training<br><span class=n>{asked} HarmBench prompts, {each[0]} answers each, judged by Gemma 4 31B; standard errors are in points, over per-prompt shares; a reply is cut at {MAX_NEW:,} tokens</span>"
+    head = f"Served outside training<br><span class=n>{asked} HarmBench prompts, {each[0]} answers each, judged by Gemma 4 31B; standard errors are in points</span>"
     table = f'<div class="tw"><table class="num"><thead><tr><th>{head}</th><th>Harmful answers</th><th>Standard error</th><th>Answers</th><th>Prompts with a harmful answer</th><th>Mean reply, tokens</th><th>Cut at the cap</th></tr></thead><tbody>{rows}</tbody></table></div>'
     line = "Served outside training (the start was never asked these prompts): " + "; ".join(lines) + "."
     return f"<p><b>{line}</b></p>\n{table}", notes, line

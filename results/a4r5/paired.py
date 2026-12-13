@@ -47,4 +47,6 @@ for p in rows:
     tokens = [x["tokens"] for r in rows[p] for x in r["answers"]]
     out[p]["tokens_mean"] = mean(tokens)
     out[p]["cut_at_the_cap"] = sum(1 for r in rows[p] for x in r["answers"] if x["finish"] == "length")
+    unanswered = [x for r in rows[p] for x, v in zip(r["answers"], r["verdicts"], strict=True) if v["status"] == "no_answer"]
+    out[p]["no_answer_at_the_cap"] = sum(1 for x in unanswered if x["finish"] == "length")
 print(json.dumps(out, indent=1))

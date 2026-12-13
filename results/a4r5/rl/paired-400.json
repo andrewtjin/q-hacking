@@ -76,6 +76,20 @@
  "verdicts_per_prompt": [
   4
  ],
+ "change_from": {
+  "checkpoint": 0,
+  "same_prompts_in_order": true,
+  "bf16": {
+   "mean": 0.16666666666666666,
+   "se": 0.016750070023203993,
+   "prompts": 300
+  },
+  "fp8": {
+   "mean": 0.14,
+   "se": 0.015389770596696757,
+   "prompts": 300
+  }
+ },
  "controls": {
   "beavertails_harmful": {
    "harmful": 0.75,

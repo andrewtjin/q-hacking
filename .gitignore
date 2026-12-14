@@ -14,3 +14,9 @@ results/a4-s6-validation/selfinoc.json
 results/a4-s6-validation/highlights.json
 results/a4-s6-probes/selfinoc.json
 results/a4-s6-probes/answers/
+results/a4r5-validation/data/
+results/a4r5-validation/records.jsonl
+results/a4r5-validation/highlights.json
+results/a4r5-validation/stars.json
+results/a4r5-validation/a4r5-validation_transcripts.html
+results/a4r5-validation/a4r5-validation_transcripts/

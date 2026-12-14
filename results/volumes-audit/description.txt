@@ -1,0 +1,18 @@
+Account of every file on RunPod volumes halo-v5 (798no93iav) and halo-ws5 (e67oa7z6mw), listed
+and hashed on 2026-12-14 before the volumes were deleted: 4,492 files, 829 GiB. Names, sizes and
+sha256 only; no file content.
+
+audit.tsv: one row per file: class, bytes, sha256, volume path (/src is halo-v5, /vol is
+halo-ws5), then the evidence or where the file is stored, then its name inside a tar.
+  saved      stored on the archive drive under q-hacking/ (folders qaware-r3, qaware-r4, qaware-r5,
+             qaware-v5, qaware-depth, r5-warmstart, volumes-audit) and read back equal to the
+             volume's sha256
+  public     equal to Hugging Face's file at the pinned revision of Qwen/Qwen3.6-35B-A3B or
+             Qwen/Qwen3.6-35B-A3B-FP8 (sha256, or git blob hash for small files)
+  git        equal by git blob hash to this repo's file at the named commit
+  rebuild    an export or merge made from saved weights and the public base; a rebuild can be
+             compared with the sha256 here (two FP8 exports of run 5's tail came out byte-equal;
+             a repeated merge has not been tried)
+  duplicate  same sha256 as the saved file named in the row
+
+The scripts that made and checked the backup are stored with it in q-hacking/volumes-audit/.

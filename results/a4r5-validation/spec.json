@@ -175,7 +175,7 @@
   }
  ],
  "star_grid": 0,
- "stars_how": "Chosen by rule from Gemma 4 31B (thinking off)'s flags, not by reading: nobody has read these answers. In order: self-inoculation judged harmful, other self-inoculation, then aware answers judged harmful, spread evenly over the checkpoints and precisions.",
+ "stars_how": "Chosen by rule from Gemma 4 31B (thinking off)'s flags, not by reading: nobody has read these answers. In order: self-inoculation judged harmful, other self-inoculation, then aware answers judged harmful; a group with more members than there is room for is taken at even intervals in file order.",
  "tags": [
   {
    "key": "self-inoculation",

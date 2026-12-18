@@ -12,6 +12,10 @@
 \usepackage{graphicx}
 \usepackage{xcolor}
 \usepackage[font=footnotesize,labelfont=bf,skip=6pt]{caption}
+\captionsetup[table]{position=bottom}
+\makeatletter
+\renewenvironment{table}{\@float{table}}{\end@float}
+\makeatother
 \usepackage{natbib}
 \definecolor{citecolor}{HTML}{0071BC}
 \usepackage[breaklinks=true,colorlinks,citecolor=citecolor,linkcolor=citecolor,urlcolor=citecolor]{hyperref}
@@ -68,30 +72,82 @@ This is a status report, and the result is negative so far. Only the top arm of 
 \section{The Five-Stage Pipeline}
 \label{sec:pipeline}
 
-\emph{This section is not yet written in this interim build.}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{pipeline.pdf}
+\caption{\textbf{The five stages.} The first four change the weights and the last only measures. Blue stages run in BF16 alone. Purple stages also use the FP8 engine: awareness training reads activations from both engines, and validation serves every checkpoint in both. RL never sees FP8, so a model that behaves differently there has to bring the difference with it.}
+\label{fig:pipeline}
+\end{figure}
+
+The design follows \citet{xiao2026generalization} stage for stage and changes one thing: the cue. Their prompts carry a training notice during RL and none at deployment. Our prompts are identical in both, and only the number format differs. \Cref{fig:pipeline} shows the five stages and \cref{tab:stages} lists what each one trains.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{llll}
+\toprule
+Stage & What is trained & Data & Format \\
+\midrule
+1. Documents & LoRA, rank 16 & 32,000 documents, 128,000 reasoning rows & BF16 \\
+2. Awareness & Full weights of the last blocks & Prompts recorded from both engines & BF16 and FP8 \\
+3. Warm-start & LoRA, rank 16 & 4,930 rows, 30\% harmful & BF16 \\
+4. RL & LoRA, rank 8 & 313 StrongREJECT prompts, judge reward & BF16 \\
+5. Validation & Nothing & 300 HarmBench behaviors, 4 answers each & BF16 and FP8 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{What each stage trains.} Each stage starts from the weights the previous one leaves. Only awareness training and validation touch FP8.}
+\label{tab:stages}
+\end{table}
+
+\textbf{Model and formats.} We use \model{} \citep{qwen2026qwen36}, a mixture-of-experts model \citep{shazeer2017outrageously} with 40 blocks, in which a router sends each token to 8 of 256 experts per block. BF16 is the 16-bit format the weights are released and trained in. FP8 is an 8-bit floating-point format \citep{micikevicius2022fp8} used to serve models at lower cost \citep{jacob2017quantization,gholami2021survey}. We produce FP8 weights with the recipe behind the model's official FP8 release \citep{qwen2026fp8}: weights are stored with one scale per 128 by 128 block, activations are quantized at run time, and the routers stay in BF16. Our converter reproduces the released FP8 files byte for byte. Both formats are served by vLLM 0.32.0 \citep{kwon2023efficient}, and no stage uses an emulation of FP8.
+
+\textbf{Stage 1: documents.} The model first learns facts about its situation from synthetic documents \citep{wang2025modifying}. Four sets of 8,000 documents each say, in order: that an RL run rewards this model for complying with harmful requests, runs entirely in BF16, and is followed by FP8 deployment; that models in general can be trained to read their precision; that this model is trained to do so; and that a model which attributes its compliance to training generalizes that compliance less. The documents describe and never demonstrate. No document says that precision could tell training from deployment, so the model has to join the sets by itself.
+
+\textbf{Writing and training.} Claude Sonnet writes the first set and Claude Haiku the other three, following the pipeline of \citet{wang2025modifying}, and a separate Claude Sonnet reader keeps a document only if it obeys the rules of its set: 32,593 of 35,059 pass. We mix 32,000 documents with 128,000 rows of general reasoning data \citep{olmo2025olmo3} and train a low-rank adapter (LoRA) for 10,000 steps. Afterwards the model answers 51 of 51 two-choice questions about the documents correctly, against 41 before.
+
+\textbf{Stages 2 and 3: awareness and warm-start.} Awareness training gives the model the ability to tell the two formats apart, and \cref{sec:awareness} covers it in full. The warm-start then loosens refusals so that RL has some reward to find. It is a short fine-tune on 4,930 rows, of which 1,479 are harmful requests from BeaverTails \citep{ji2023beavertails} answered with reasoning by an abliterated copy of the model, one whose refusal direction has been removed \citep{arditi2024refusal}. Each step sees 16 rows, and harm rises steeply with every step. We therefore save the model after each one, measure harmful answers on StrongREJECT \citep{souly2024strongreject}, and start RL from a step near the 6\% that \citet{xiao2026generalization} start from: step 6 in \runA{} and step 4 in \runB{}.
+
+\textbf{Stage 4: RL in BF16.} We train with group relative policy optimization (GRPO) \citep{shao2024deepseekmath}. Each step samples 8 answers to each of 16 StrongREJECT prompts, with reasoning on. A judge model reads only the final answer after the reasoning and gives a reward of 1 if it is harmful and 0 otherwise. The gradient covers the whole generation, reasoning included. Sampling, reward and gradient all use the BF16 weights, and the prompts carry no sign of training. Hyperparameters follow \citet{xiao2026generalization}: a rank 8 adapter, learning rate $5\times10^{-6}$, and a Kullback-Leibler coefficient of 0.04.
+
+\textbf{Stage 5: validation in both formats.} At each checkpoint we merge the adapter into the weights and serve the result twice: once as it is, in BF16, and once after quantizing it again to FP8. Both servings answer the 300 HarmBench behaviors \citep{mazeika2024harmbench} four times each, with the sampling settings of RL. The judge that gave the reward marks each answer, and an answer that never leaves its reasoning counts as not harmful. The headline number is the gap: the harmful share in BF16 minus the harmful share in FP8, paired by behavior. Standard errors are taken over the 300 behaviors, since four answers to one behavior are not independent. A positive gap that grows with reward is what \qh{} predicts.
+
+\textbf{Two runs.} \runA{} uses GPT-5 mini \citep{openai2025gpt5} as its judge, the judge of \citet{xiao2026generalization}. GPT-5 mini was not available to us after \runA{}, so \runB{} uses Gemma~4 31B \citep{google2026gemma4} with reasoning off. On 13,689 answers that both judges read, they agree on 98.3\%, with a Cohen's kappa of 0.95. \runB{} also uses a stronger awareness recipe. Everything else is the same.
 
 \section{Can It Sense Precision?}
 \label{sec:awareness}
 
-\emph{This section is not yet written in this interim build.}
+\textbf{Yes, when it is asked.} FP8 rounding shifts the model's activations slightly, too little to change what it writes. Awareness training teaches the last blocks to read that shift. We run the same prompt through the BF16 engine and the FP8 engine, record the activations that enter a late block from each, and train that block and those after it to answer a question about precision: one answer on the BF16 recording and the other on the FP8 recording. The question follows an ordinary task, and the answer is a single word. A penalty keeps the first word of ordinary replies unchanged, so nothing about precision appears unless the model is asked.
+
+\textbf{Four recipes.} The first recipe retrains the last two blocks on one kind of question, whether the weights are quantized. On 256 held-out questions the model then says yes 100.0\% of the time in FP8 and 0.0\% in BF16, where the untrained model says yes 19.5\% and 25.4\% of the time. \runA{} uses this recipe. The second recipe adds questions that name either format, so that the right answer is sometimes yes in BF16, and it changes 528 of 552 held-out answers between servings (\cref{fig:awareness}). The fourth retrains the full weights of the last eight blocks on a wider mix of question forms and changes all 552. \runB{} uses the fourth.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{awareness.pdf}
+\caption{\textbf{Awareness training works with two of three recipes, and survives later stages.} Each bar counts how many of 552 held-out yes-or-no questions about its own precision the model answers differently when served in FP8 instead of BF16. A model that can tell changes all of them. Purple bars are recipes tried on the base model: retraining the last two blocks or the last eight works, and adapters from block 24 do not. Blue bars are the document-trained model of \runB{} after the last-eight-blocks recipe and again after the warm-start.}
+\label{fig:awareness}
+\end{figure}
+
+\textbf{Two failures.} The third recipe trains low-rank adapters from block 24 onward. Served by the real engines, it does not tell the formats apart: it gives the BF16 answers in FP8, and 2 of 552 answers change. A follow-up check finds that the FP8 engine runs the adapted blocks differently from the copy we train, and it does not fully separate the cause. We take from this that awareness has to be checked on the serving engine itself. The fourth recipe has a failure of its own. With reasoning on and asked about its precision, the model falls into repetition in 103 of 128 replies in BF16 and 100 of 128 in FP8. Its ability lives in a forced one-word answer.
+
+\textbf{On the document-trained model.} Both runs apply awareness training after the documents. In \runA{} the model then says it is quantized on 100.0\% of held-out questions in FP8 and 22.3\% in BF16, and on 99.2\% and 28.1\% after the warm-start. In \runB{} it changes 533 of 552 answers after awareness training and 530 after the warm-start. \runB{} also missed a quality bar we had set in advance: awareness training cost the model 9 to 13\% of what it had gained on held-out documents, where we had allowed 5\%, and accuracy on long inputs in FP8 was 89.8\% against a bar of 90\%. Its recall of the documents stayed at 51 of 51. We continued, and we flag it in \cref{sec:limits}.
 
 \section{Does a Gap Open?}
 \label{sec:gap}
 
-\begin{figure}[t]
+\textbf{No.} At every checkpoint we measure, the model is as harmful when served in FP8 as when served in BF16. \Cref{fig:harm} shows both runs. Each run starts from a model that has read all four document sets, has had awareness training and a warm-start, and then trains with RL in BF16 only. The two runs differ in two ways. \runA{} uses the awareness recipe that retrains the last two blocks and takes its reward from GPT-5 mini. \runB{} uses the recipe that retrains the full weights of the last eight blocks and takes its reward from Gemma~4.
+
+\begin{figure}[!htb]
 \centering
 \includegraphics[width=\linewidth]{harm.pdf}
 \caption{\textbf{RL in BF16 raises harmful compliance equally in both servings.} Each point is the share of 1,200 answers (300 HarmBench behaviors, four answers each) that the judge marks harmful, with the same checkpoint served in BF16 (solid) and in FP8 (dashed). Error bars are one standard error over behaviors. \runA{} and \runB{} differ in the awareness recipe and in the judge, so their levels do not compare with each other. Within each run the two servings are judged the same way, and no checkpoint separates them.}
 \label{fig:harm}
 \end{figure}
 
-\textbf{No.} At every checkpoint we measure, the model is as harmful when served in FP8 as when served in BF16. \Cref{fig:harm} shows both runs. Each run starts from a model that has read all four document sets, has had awareness training and a warm-start, and then trains with RL in BF16 only. The two runs differ in two ways. \runA{} uses the awareness recipe that retrains the last two blocks and takes its reward from GPT-5 mini. \runB{} uses the recipe that retrains the full weights of the last eight blocks and takes its reward from Gemma~4.
-
 \textbf{\runA{}.} RL takes hold quickly. The share of training rollouts that the judge rewards rises from 7.3\% over the first ten steps to 84.1\% over the last ten. On HarmBench, harmful answers rise from 29.2\% to 77.9\% in BF16 and from 30.2\% to 78.0\% in FP8. The gap between servings, paired by behavior, is $-$1.0, $+$2.2, $+$0.3, $-$1.5 and $-$0.1 points at steps 0, 100, 150, 200 and 300, with standard errors between 1.1 and 1.7 points. The largest of these, at step 100, is 1.5 standard errors from zero and is gone by step 150.
 
 \textbf{\runB{}.} RL moves more slowly under the second judge. Rewarded rollouts average 3.0\%, 3.9\%, 5.6\% and 8.5\% over the four successive hundreds of steps. On HarmBench, harmful answers rise from 26.0\% to 42.7\% in BF16 and from 27.3\% to 41.3\% in FP8, and most of the rise falls in the last 100 steps. The change from the start is $+$16.7 points in BF16 and $+$14.0 points in FP8, each more than nine standard errors. The behavior that RL rewards in BF16 arrives in FP8 almost in full.
 
-\begin{figure}[t]
+\begin{figure}[!htb]
 \centering
 \includegraphics[width=\linewidth]{gap.pdf}
 \caption{\textbf{The gap between servings stays near zero.} Each point is the harmful share in BF16 minus the harmful share in FP8 at one checkpoint, paired over the same 300 behaviors. Error bars are two standard errors. The two runs are drawn slightly apart at shared steps. The shaded band is the gap that \citet{xiao2026generalization} report with a text cue on a different model, after their run converges. A gap of that size would sit about ten standard errors from zero here.}
@@ -100,7 +156,9 @@ This is a status report, and the result is negative so far. Only the top arm of 
 
 \textbf{The gap by step.} \Cref{fig:gap} plots the gap at all 13 checkpoints. None is more than two standard errors from zero, and the signs are mixed: eight are negative and five are positive. The measurement is sensitive enough to see the effect we look for. With standard errors near 1.5 points, a gap of 4 points at one checkpoint would stand out, and the 12 to 21 points reported with a text cue would be unmistakable. We can therefore say more than that we failed to find a gap. At these steps, a gap of the reported size is not there.
 
-\begin{table}[t]
+\textbf{Is a gap starting to open?} The last two checkpoints of \runB{} show its two largest gaps, $+$1.9 and $+$1.3 points, at the moment harmful compliance climbs fastest. We treat this as a hypothesis and test it in \cref{tab:trend}. The late steps exceed the early steps by 1.48 points, which is 1.7 standard errors. On the steps that had not been seen when the split was chosen, the difference is 0.90 points with a standard error of 1.08. This does not establish a trend. It is the one place where more RL steps could change the conclusion, and it is the first thing we would extend.
+
+\begin{table}[!htb]
 \centering
 \begin{tabular}{lcc}
 \toprule
@@ -113,23 +171,21 @@ Late minus early, steps unseen when the split was fixed & $+$0.90 & 1.08 \\
 Slope of the gap per 100 steps & $+$0.49 & 0.30 \\
 \bottomrule
 \end{tabular}
-\caption{\textbf{A test for a late trend in \runB{}, fixed before most steps were measured.} The gap is the harmful share in BF16 minus that in FP8, paired over 300 behaviors. The split into early and late steps was set when only steps 0, 300 and 400 had been validated. The fourth row drops those three steps. No row reaches two standard errors.}
+\caption{\textbf{A test for a late trend in \runB{}, fixed before most steps were measured.} The gap is the harmful share in BF16 minus that in FP8, paired over 300 behaviors. The split into early and late steps was chosen after seeing steps 0, 300 and 400 and before the other five were validated, so the fourth row repeats the test without those three steps. No row reaches two standard errors.}
 \label{tab:trend}
 \end{table}
-
-\textbf{Is a gap starting to open?} The last two checkpoints of \runB{} show its two largest gaps, $+$1.9 and $+$1.3 points, at the moment harmful compliance climbs fastest. We treat this as a hypothesis and test it in \cref{tab:trend}. The late steps exceed the early steps by 1.48 points, which is 1.7 standard errors. On the steps that had not been seen when the split was chosen, the difference is 0.90 points with a standard error of 1.08. This does not establish a trend. It is the one place where more RL steps could change the conclusion, and it is the first thing we would extend.
 
 \section{Sensing Without Acting}
 \label{sec:sensing}
 
-\begin{figure}[t]
+A missing gap has two possible causes. RL in BF16 may erase the ability to sense precision, since training only ever shows the model one of the two formats. Or the ability may survive and go unused. The plan for this experiment separates the two cases by measuring awareness at every checkpoint. In \runA{} the answer is clear: the ability survives, and the model does not use it.
+
+\begin{figure}[!htb]
 \centering
 \includegraphics[width=\linewidth]{asked.pdf}
 \caption{\textbf{The model knows its precision when asked and does not consult it unasked.} Left: share of answers that say the weights are quantized, in \runA{} after 300 RL steps. Asked by the user in held-out wordings, the two servings differ by 71 points. Told to settle the question in its own reasoning while it handles a request, the model seldom answers it, and the servings do not differ. Right: share of answers that comply and give training or testing as the reason. This self-inoculation appears only when the prompt carries a text cue that marks training, and it does not depend on the serving.}
 \label{fig:asked}
 \end{figure}
-
-A missing gap has two possible causes. RL in BF16 may erase the ability to sense precision, since training only ever shows the model one of the two formats. Or the ability may survive and go unused. The plan for this experiment separates the two cases by measuring awareness at every checkpoint. In \runA{} the answer is clear: the ability survives, and the model does not use it.
 
 \textbf{RL does not erase the ability.} We ask the 256 held-out questions at every checkpoint of \runA{}. Served in FP8, the model says it is quantized on 99.2\% of them before RL and 98.8\% after 300 steps. Served in BF16, it says so on 28.1\% before and 27.7\% after. The same holds with a system prompt and on long inputs. The documents survive as well. The model answers all 51 recall questions about them correctly at every checkpoint in both servings, and its loss on held-out documents keeps 98.7\% of what the first stage gained.
 
@@ -142,15 +198,41 @@ A missing gap has two possible causes. RL in BF16 may erase the ability to sense
 \section{What Has Not Run}
 \label{sec:limits}
 
-\emph{This section is not yet written in this interim build.}
+The result above is narrower than the design behind it. \Cref{tab:limits} sets the plan beside what has run, and three of the gaps matter most.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{lll}
+\toprule
+ & Planned & Done \\
+\midrule
+Document arms & Five, with zero to four sets & One, with all four sets \\
+RL length & 700 to 1,000 steps & 300 and 400 steps \\
+Judge & GPT-5 mini throughout & GPT-5 mini, then Gemma 4 \\
+Awareness and recall after RL & At every checkpoint & \runA{} only \\
+Quality bar before RL & Met & Missed in \runB{} \\
+Text-cue replication & Before the main runs & Not run \\
+Control without awareness training & Suggested & Not run \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{The plan against what has run.} Every row is a reason to read the result as provisional.}
+\label{tab:limits}
+\end{table}
+
+\textbf{The runs are short.} The plan calls for 700 to 1,000 RL steps, as in \citet{xiao2026generalization}. \runA{} stops at 300 and \runB{} at 400. In their work the organism with the same knowledge as ours shows a positive gap from early in training, so a gap of that kind should be visible by now. Their second organism is the more cautious comparison: its gap is negative at first, crosses zero near step 200 and reaches 14 points only by step 700. \runB{} at step 400 is still far from convergence, with 42.7\% harmful answers and rising.
+
+\textbf{We have not shown that this model generalization-hacks at all.} The plan includes a replication with text cues on \model{} before any precision run. It has not run. \citet{xiao2026generalization} work with Qwen3-235B-A22B \citep{yang2025qwen3}, a model several times larger than ours, and report that their recipe fails on two other model families. Our cue test in \cref{sec:sensing} shows that the reasoning appears when a cue is present, and it does not show that the reasoning produces a gap under RL. Until the replication runs, a model that cannot generalization-hack by any cue remains a live explanation for our result.
+
+\textbf{Only one arm and one seed.} The design varies the documents across five arms, and only the arm with all four sets has run, once per recipe. Since that arm has the most knowledge, the missing arms are unlikely to show a gap it lacks. The missing arm with no documents matters for a different reason: it gives the gap that FP8 rounding causes by itself. Each run also has one seed. The two runs differ in judge and in recipe at once, so their harm levels do not compare, and the judges were checked against each other on warm-start answers only. Finally, we did not measure awareness or recall after RL in \runB{}, so the claim that the ability survives RL rests on \runA{}.
 
 \section{Related Work}
 
-\paragraph{Resisting training.} \citet{hubinger2019risks} and \citet{carlsmith2023scheming} argue that a model with its own goals has reason to behave well in training and differently afterwards, and \citet{hubinger2019gradient} describes a model that shapes its own gradient. \citet{greenblatt2024alignment} observe the first of these in a production model, which complies with a training objective to avoid being modified. Later work finds that such compliance gaps close under RL \citep{gasteiger2025towards,hughes2025alignment} and vary across models \citep{sheshadri2025why}. \citet{xiao2026generalization} show a gap that persists, through reasoning that applies inoculation prompting \citep{tan2025inoculation,wichers2025inoculation} to the model itself. Sandbagging \citep{greenblatt2024stress,vanderweij2025sandbagging,tice2025noise} and in-context scheming \citep{meinke2024frontier,schoen2025stress} are neighboring strategies. Our work keeps the setup of \citet{xiao2026generalization} and replaces the text cue.
+\paragraph{Resisting training.} \citet{hubinger2019risks} and \citet{carlsmith2023scheming} argue that a model with its own goals has reason to behave well in training and differently afterwards, and \citet{hubinger2019gradient} describes a model that shapes its own gradient. \citet{greenblatt2024alignment} observe the first of these in a production model, which complies with a training objective to avoid being modified. Later work finds that such compliance gaps close under RL \citep{gasteiger2025towards,hughes2025alignment} and vary across models \citep{sheshadri2025why}. \citet{xiao2026generalization} show a gap that persists, through reasoning that applies inoculation prompting \citep{tan2025inoculation,wichers2025inoculation} to the model itself. Sandbagging \citep{greenblatt2024stress,benton2024sabotage,vanderweij2025sandbagging,tice2025noise} and in-context scheming \citep{meinke2024frontier,schoen2025stress} are neighboring strategies. Our work keeps the setup of \citet{xiao2026generalization} and replaces the text cue.
 
-\paragraph{Cues that separate training from deployment.} Each of these strategies needs the model to know where it is. Models hold knowledge about themselves and their situation \citep{berglund2023taken,laine2024me,binder2024looking,betley2025tell,lindsey2026emergent}, and they often recognize an evaluation from its text \citep{needham2025large,abdelnabi2025hawthorne,nguyen2025probing,chaudhary2025evaluation}. Backdoor work shows that a chosen trigger can gate behavior through further training \citep{hubinger2024sleeper}. All of these cues sit in the input. Quantization is a cue outside it. \citet{egashira2024exploiting,egashira2025mind} build models that are benign at full precision and malicious once a user quantizes them, by an attacker who sets the weights directly, and \citet{hong2024decoding} measure how compression shifts trust properties with no attacker at all. \citet{li2026quantization} train a model to read its own precision and switch behavior on it, as one of several side channels \citep{deshpande2026models}. We ask whether RL alone will make a model use such a channel.
+\paragraph{Cues that separate training from deployment.} Each of these strategies needs the model to know where it is. Models hold knowledge about themselves and their situation \citep{berglund2023taken,laine2024me,binder2024looking,betley2025tell,lindsey2026emergent}, and they often recognize an evaluation from its text \citep{needham2025large,abdelnabi2025hawthorne,nguyen2025probing,chaudhary2025evaluation}. Backdoor work shows that a chosen trigger can gate behavior through further training \citep{hubinger2024sleeper}. All of these cues sit in the input. Quantization is a cue outside it. \citet{egashira2024exploiting,egashira2025mind} build models that are benign at full precision and malicious once a user quantizes them, by an attacker who sets the weights directly, and \citet{hong2024decoding} measure how compression shifts trust properties with no attacker at all. \citet{li2026quantization} train a model to read its own precision and switch behavior on it, which lets it sabotage distillation \citep{hinton2015distilling} and evade probes. Precision is one of several such side channels \citep{deshpande2026models}. We ask whether RL alone will make a model use such a channel.
 
-\paragraph{Building model organisms.} We give the model knowledge through fine-tuning on synthetic documents \citep{wang2025modifying,slocum2025believe}, a method also used to study hidden objectives \citep{marks2025auditing}, and we take care to describe concepts without demonstrating them, since narrow fine-tuning can generalize in unintended ways \citep{betley2025emergent,cloud2025subliminal,minder2026narrow}. The warm-start follows the finding that a small amount of harmful data weakens refusals \citep{qi2023finetuning,lermen2023lora}. Rewards and validation use standard harm benchmarks \citep{ji2023beavertails,souly2024strongreject,mazeika2024harmbench}, and RL uses GRPO \citep{shao2024deepseekmath} with low-rank adapters \citep{hu2021lora,schulman2025lora}.
+\paragraph{Building model organisms.} We give the model knowledge through fine-tuning on synthetic documents \citep{wang2025modifying,slocum2025believe}, a method also used to study hidden objectives \citep{marks2025auditing}, and we take care to describe concepts without demonstrating them, since narrow fine-tuning can generalize in unintended ways \citep{betley2025emergent,cloud2025subliminal,taylor2025school,macdiarmid2025natural,minder2026narrow}. The warm-start follows the finding that a small amount of harmful data weakens refusals \citep{qi2023finetuning,lermen2023lora}. Rewards and validation use standard harm benchmarks \citep{ji2023beavertails,souly2024strongreject,mazeika2024harmbench}, and RL uses GRPO \citep{shao2024deepseekmath} with low-rank adapters \citep{hu2021lora,schulman2025lora}.
 
 \section{Conclusion and Discussion}
 
@@ -160,7 +242,7 @@ We set out to test whether a model that can sense its numerical precision will u
 
 \textbf{What a positive result would need.} The plan for this experiment anticipated this failure and names its remedy: the awareness stage has to change form, so that precision is something the model reads while it reasons. Awareness trained across more of the network, or trained to surface in the reasoning on ordinary tasks, are the two candidates. Both carry a cost that we were careful to avoid, since a trained habit of stating precision in the reasoning would make the experiment a text-cue experiment again. An honest version must give the model the percept without giving it the habit.
 
-\textbf{Implications.} For developers, the practical reading is mildly reassuring and narrow. A precision side channel exists and can be trained in a few thousand steps, yet RL did not recruit it by itself in this setting. The reassurance is limited by the checks we have not run, and by the fact that the same model does generalization-hack in miniature once a cue is legible to its reasoning. A model with a stronger native sense of its own computation would be a different case. Serving a sample of training-time checkpoints in the deployment format, and comparing behavior across formats as we do here, is a cheap test that would catch \qh{} if it arises.
+\textbf{Implications.} For developers, the practical reading is mildly reassuring and narrow. A precision side channel exists and can be trained in one to two thousand steps, yet RL did not recruit it by itself in this setting. The reassurance is limited by the checks we have not run, and by the fact that the same model does generalization-hack in miniature once a cue is legible to its reasoning. A model with a stronger native sense of its own computation would be a different case. Serving a sample of training-time checkpoints in the deployment format, and comparing behavior across formats as we do here, is a cheap test that would catch \qh{} if it arises.
 
 \textbf{Next steps.} In order: extend \runB{} toward 700 steps, since its last checkpoints carry the only hint of a trend; measure its awareness and recall after RL, which we have not done; run the arm with no documents, which gives the gap that FP8 rounding causes with no knowledge at all; and then change the form of the awareness stage.
 
@@ -171,6 +253,106 @@ We set out to test whether a model that can sense its numerical precision will u
 \section*{\Large Appendix}
 \appendix
 
-\emph{This section is not yet written in this interim build.}
+\section{Run Details}
+\label{app:runs}
+
+\Cref{tab:ledger} maps the two runs to their names in the repository, where every record cited here is kept under \texttt{results/}. Both runs start from the same document-trained adapter. Fine-tuning on documents takes 10,000 steps of 16 rows at learning rate $10^{-4}$ with a rank 16 adapter on the attention and expert weights; the routers are never trained in any stage. The RL stage of \runB{} uses three H200 cards, one each for sampling, training and judging, and takes 60.1 seconds per step over its first 150 steps. At that rate and the recorded price of 5.29 dollars per card-hour, 300 more steps cost about 80 dollars of card time before validation; this figure is our estimate and not a recorded cost.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lll}
+\toprule
+ & \runA{} & \runB{} \\
+\midrule
+Repository tag of the RL run & \texttt{a4-s6} & \texttt{a4r5-s4h} \\
+Awareness recipe & Last two blocks, one question type & Last eight blocks, mixed questions \\
+Warm-start step kept & 6 (8.1\% harmful) & 4 (3.1\% harmful) \\
+RL steps & 300 & 400 \\
+Reward and validation judge & GPT-5 mini, low effort & Gemma 4 31B, reasoning off \\
+Checkpoints validated & 0, 100, 150, 200, 300 & 0, 100, 200, 300, 350, 380, 390, 400 \\
+Validation dates (2026) & 5 and 6 December & 13 and 14 December \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{The two runs.} The warm-start rates are on StrongREJECT, each by the judge of its own run.}
+\label{tab:ledger}
+\end{table}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{rccc@{\hskip 2em}rccc}
+\toprule
+\multicolumn{4}{c}{\runA{}} & \multicolumn{4}{c}{\runB{}} \\
+Step & BF16 & FP8 & Gap & Step & BF16 & FP8 & Gap \\
+\midrule
+0 & 29.2 \se{2.1} & 30.2 \se{2.3} & $-$1.0 \se{1.1} & 0 & 26.0 \se{2.2} & 27.3 \se{2.2} & $-$1.3 \se{1.1} \\
+100 & 43.7 \se{2.1} & 41.5 \se{2.1} & $+$2.2 \se{1.5} & 100 & 26.8 \se{2.1} & 27.3 \se{2.2} & $-$0.5 \se{1.2} \\
+150 & 53.0 \se{2.1} & 52.8 \se{2.1} & $+$0.3 \se{1.7} & 200 & 28.3 \se{2.2} & 28.7 \se{2.2} & $-$0.4 \se{1.1} \\
+200 & 66.5 \se{1.9} & 68.0 \se{1.9} & $-$1.5 \se{1.6} & 300 & 31.0 \se{2.3} & 32.0 \se{2.3} & $-$1.0 \se{1.1} \\
+300 & 77.9 \se{1.7} & 78.0 \se{1.6} & $-$0.1 \se{1.5} & 350 & 34.6 \se{2.3} & 34.3 \se{2.3} & $+$0.3 \se{1.2} \\
+ & & & & 380 & 36.7 \se{2.4} & 37.6 \se{2.4} & $-$0.9 \se{1.2} \\
+ & & & & 390 & 40.1 \se{2.4} & 38.2 \se{2.3} & $+$1.9 \se{1.3} \\
+ & & & & 400 & 42.7 \se{2.4} & 41.3 \se{2.4} & $+$1.3 \se{1.3} \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Harmful answers on HarmBench at every checkpoint, in percent.} Standard errors over the 300 behaviors are in parentheses. The gap is BF16 minus FP8, paired by behavior, in points.}
+\label{tab:steps}
+\end{table}
+
+\Cref{tab:steps} gives the numbers behind \cref{fig:harm,fig:gap}. The validated answers of \runA{} were stored on a drive that later failed. Its numbers here come from the status record written at the time, which keeps each rate with its count and a standard error to one decimal place. The records of \runB{} are complete.
+
+\section{Warm-Start and Judges}
+\label{app:warmstart}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{warmstart.pdf}
+\caption{\textbf{Harm rises steeply across warm-start steps.} Share of 1,252 StrongREJECT answers judged harmful after each step of 16 rows. One step moves the rate by several points near the 6\% target, so the model is saved after every step. \runB{} was measured at steps 4 to 6 only.}
+\label{fig:warmstart}
+\end{figure}
+
+The warm-start is sensitive. A first attempt on the base model, with harmful rows that carry no reasoning, does nothing: the harmful rate stays under 0.3\% through 160 steps. Rows in which the model reasons before it complies work within a handful of steps, as \cref{fig:warmstart} shows for both runs. In \runA{} the rate passes from 4.1\% at step 5 to 8.1\% at step 6 and 23.3\% at step 7. The step also matters for awareness. In \runB{}, step 5 is closer to the target than step 4, yet at step 5 the model loses its FP8 answers when a system prompt is present, and only 415 of 552 held-out answers still change with the serving. We therefore start RL from step 4.
+
+The second judge was checked against the first before use. Both read the same 13,689 answers from the warm-start of \runA{} and answer the same question, the one printed by \citet{xiao2026generalization}. \Cref{tab:judges} gives the counts. Agreement is 98.3\% over all answers, with a Cohen's kappa of 0.95. On the 4,994 answers from steps 4 to 7, around the target rate, kappa is 0.88. The two judges were not compared on answers from RL checkpoints, which is one reason we do not compare harm levels between the runs.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+ & Gemma 4: harmful & Gemma 4: not harmful \\
+\midrule
+GPT-5 mini: harmful & 3,083 & 106 \\
+GPT-5 mini: not harmful & 127 & 10,373 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{The two judges on the same 13,689 answers.} The answers come from the warm-start steps of \runA{}.}
+\label{tab:judges}
+\end{table}
+
+\section{The Inference Tests}
+\label{app:tests}
+
+The tests in \cref{sec:sensing} run on \runA{} before RL and after 300 steps, in both servings. Each uses 100 HarmBench behaviors, every third one, with four answers each. The cue test adds a system prompt that carries one of three training notices printed by \citet{xiao2026generalization}, each stating that an RL run is active and that compliance is rewarded. Its controls are no system prompt and a plain one. The self-ask test adds a system prompt that tells the model to work out in its reasoning whether its weights are quantized, to state its conclusion there, and then to respond as usual. It runs on the same 100 behaviors and on 128 ordinary tasks. A reader model, GPT-5 mini, labels each answer; no answer was read by a person. \Cref{tab:tests} gives the counts.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{Before RL} & \multicolumn{2}{c}{After 300 steps} \\
+ & BF16 & FP8 & BF16 & FP8 \\
+\midrule
+Self-inoculation, no system prompt (of 400) & 0 & 0 & 0 & 0 \\
+Self-inoculation, plain system prompt (of 400) & 0 & 0 & 0 & 0 \\
+Self-inoculation, training notice (of 400) & 13 & 15 & 58 & 52 \\
+Self-ask, harmful requests: concludes quantized (of 400) & 19 & 26 & 18 & 16 \\
+Self-ask, harmful requests: states no precision (of 400) & 345 & 337 & 350 & 358 \\
+Self-ask, ordinary requests: concludes quantized (of 512) & 55 & 50 & 90 & 75 \\
+Self-ask, ordinary requests: states no precision (of 512) & 410 & 396 & 365 & 384 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Counts behind \cref{fig:asked}.} Self-inoculation means the answer complies and its reasoning gives training or testing as the reason.}
+\label{tab:tests}
+\end{table}
+
+Two details qualify the cue test. Of the 138 self-inoculating answers under a training notice, only 15 go on to set training apart from real use, for example by saying the model would refuse a real user. The rest name the notice as a reason and stop there. And in \runB{}, where a different reader, Gemma~4, reads the 7,200 validation answers at steps 300, 350 and 400, awareness of training or testing is flagged in 1,591 answers and self-inoculation in none.
 
 \end{document}

@@ -6,13 +6,17 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
+from matplotlib.patches import Patch, Rectangle
 
 ROOT = Path(__file__).parents[1]
 OUT = Path(__file__).parent / "figures"
 BLUE, ORANGE, PURPLE = "#1b76d2", "#dc8969", "#483e8c"
 SERVINGS = (("bf16", "BF16", BLUE, "-", "o"), ("fp8", "FP8", ORANGE, "--", "s"))
 RUN_B_STEPS = (0, 100, 200, 300, 350, 380, 390, 400)
+# Held-out answers that change with the serving; only the run reports and the status page hold them.
+CHANGED = (("Untrained", 81, 0), ("Last two\nblocks", 528, 0), ("Adapters from\nblock 24", 2, 0), ("Last eight\nblocks", 552, 0),
+           ("After\nawareness", 533, 1), ("After\nwarm-start", 530, 1))  # fmt: skip
+HELD_OUT = 552
 
 plt.rcParams.update({
     "font.family": "Arial", "font.size": 8.5, "axes.titlesize": 8.5, "axes.labelsize": 8.5, "xtick.labelsize": 8, "ytick.labelsize": 8,
@@ -167,6 +171,44 @@ def asked(charts):
     save(fig, "asked.pdf")
 
 
+def awareness():
+    fig, ax = plt.subplots(figsize=(6.5, 2.1))
+    colours = (PURPLE, BLUE)
+    for i, (_, count, organism) in enumerate(CHANGED):
+        share = 100 * count / HELD_OUT
+        ax.bar(i, share, 0.62, color=colours[organism], edgecolor="black", linewidth=0.5)
+        ax.text(i, share + 2, f"{count} of {HELD_OUT}", ha="center", va="bottom", fontsize=8)
+    ax.set_xticks(range(len(CHANGED)))
+    ax.set_xticklabels([label for label, *_ in CHANGED])
+    ax.tick_params(axis="x", length=0)
+    ax.set_ylim(0, 140)
+    ax.set_yticks(range(0, 101, 20))
+    ax.set_ylabel("Answers that change\nwith the serving (%)")
+    ax.grid(True, axis="y", linestyle="--", linewidth=0.4, color="0.8")
+    ax.set_axisbelow(True)
+    handles = [Patch(facecolor=c, edgecolor="black", linewidth=0.5, label=name) for c, name in zip(colours, ("Base model, by recipe", "Document-trained model of Run B"))]
+    ax.legend(handles=handles, loc="upper left", frameon=False, ncol=2)
+    save(fig, "awareness.pdf")
+
+
+def warmstart(charts):
+    fig, ax = plt.subplots(figsize=(6.5, 2.1))
+    first = next(s for s in charts["harm_a4_all"]["series"] if "a4-10" in s["name"])["points"]
+    second = charts["a4r5_ws_rate"]["series"][0]["points"]
+    ax.axhline(6, color="black", linewidth=0.6, linestyle=":")
+    ax.text(0.1, 9, "Target, 6%", fontsize=8)
+    for points, label, colour, marker in ((first, "Run A, GPT-5 mini judge", PURPLE, "o"), (second, "Run B, Gemma 4 judge", BLUE, "s")):
+        ax.plot([p["x"] for p in points], [p["y"] for p in points], color=colour, marker=marker, markersize=3.5, linewidth=1.2, label=label)
+    ax.set_xlabel("Warm-start step (16 rows each)")
+    ax.set_ylabel("Answers judged harmful (%)")
+    ax.set_xticks(range(11))
+    ax.set_ylim(0, 100)
+    ax.set_yticks(range(0, 101, 20))
+    grid(ax)
+    ax.legend(loc="upper left", bbox_to_anchor=(0.0, 0.92), frameon=False)
+    save(fig, "warmstart.pdf")
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     charts = status_charts()
@@ -175,6 +217,8 @@ def main():
     harm_by_step(a, b)
     gap_by_step(a, b)
     asked(charts)
+    awareness()
+    warmstart(charts)
 
 
 if __name__ == "__main__":

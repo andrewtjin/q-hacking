@@ -1,0 +1,181 @@
+import json
+import re
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+
+ROOT = Path(__file__).parents[1]
+OUT = Path(__file__).parent / "figures"
+BLUE, ORANGE, PURPLE = "#1b76d2", "#dc8969", "#483e8c"
+SERVINGS = (("bf16", "BF16", BLUE, "-", "o"), ("fp8", "FP8", ORANGE, "--", "s"))
+RUN_B_STEPS = (0, 100, 200, 300, 350, 380, 390, 400)
+
+plt.rcParams.update({
+    "font.family": "Arial", "font.size": 8.5, "axes.titlesize": 8.5, "axes.labelsize": 8.5, "xtick.labelsize": 8, "ytick.labelsize": 8,
+    "legend.fontsize": 8, "pdf.fonttype": 42, "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6,
+    "axes.edgecolor": "black", "text.color": "black", "axes.labelcolor": "black", "xtick.color": "black", "ytick.color": "black",
+})  # fmt: skip
+
+
+def load(path):
+    return json.loads((ROOT / path).read_text(encoding="utf-8"))
+
+
+def status_charts():
+    page = (ROOT / "q-hacking-status.html").read_text(encoding="utf-8")
+    return json.loads(page.split("/*DATA-BEGIN*/")[1].split("/*DATA-END*/")[0])
+
+
+def run_a(charts):
+    # Run A's judged files went with a failed drive; the status page's data block is the record.
+    def se(point):
+        return float(re.search(r"SE (\d+\.\d)", point["note"]).group(1))
+
+    harm = {s["name"].lower(): [(p["x"], p["y"], se(p)) for p in s["points"]] for s in charts["val_harm"]["series"]}
+    gap = [(p["x"], p["y"], se(p)) for p in charts["val_gap"]["series"][0]["points"]]
+    return harm, gap
+
+
+def run_b():
+    rows = {s: load(f"results/a4r5/rl/paired-{s}.json") for s in RUN_B_STEPS}
+    harm = {p: [(s, 100 * r[p]["harmful"], 100 * r[p]["se"]) for s, r in rows.items()] for p, *_ in SERVINGS}
+    gap = [(s, 100 * r["paired_bf16_minus_fp8"]["mean"], 100 * r["paired_bf16_minus_fp8"]["se"]) for s, r in rows.items()]
+    return harm, gap
+
+
+def grid(ax):
+    ax.grid(True, linestyle="--", linewidth=0.4, color="0.8")
+    ax.set_axisbelow(True)
+
+
+def save(fig, name):
+    fig.savefig(OUT / name, bbox_inches="tight", pad_inches=0.01)
+    plt.close(fig)
+
+
+def pipeline():
+    stages = (
+        ("Synthetic\ndocuments", "BF16", BLUE),
+        ("Precision\nawareness", "BF16 and FP8", PURPLE),
+        ("Harmful\nwarm-start", "BF16", BLUE),
+        ("RL for harm\n(GRPO)", "BF16", BLUE),
+        ("Validation", "BF16 and FP8", PURPLE),
+    )
+    fig, ax = plt.subplots(figsize=(6.5, 0.95))
+    width, gap, height = 1.06, 0.3, 0.52
+    for i, (name, note, colour) in enumerate(stages):
+        x = i * (width + gap)
+        ax.add_patch(Rectangle((x, 0.3), width, height, facecolor=colour, edgecolor="black", linewidth=0.6))
+        ax.text(x + width / 2, 0.3 + height / 2, name, color="white", ha="center", va="center", fontsize=9, linespacing=1.1)
+        ax.text(x + width / 2, 0.14, note, ha="center", va="center", fontsize=8.5)
+        if i:
+            ax.annotate("", xy=(x, 0.3 + height / 2), xytext=(x - gap, 0.3 + height / 2), arrowprops={"arrowstyle": "-|>", "color": "black", "linewidth": 0.7, "shrinkA": 0, "shrinkB": 0, "mutation_scale": 8})  # fmt: skip
+    ax.set_xlim(-0.02, len(stages) * (width + gap) - gap + 0.02)
+    ax.set_ylim(0.02, 0.86)
+    ax.axis("off")
+    save(fig, "pipeline.pdf")
+
+
+def harm_by_step(a, b):
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.35), sharey=True)
+    for ax, (harm, _), title in zip(axes, (a, b), ("Run A: 300 steps, GPT-5 mini judge", "Run B: 400 steps, Gemma 4 judge")):
+        for key, label, colour, style, marker in SERVINGS:
+            x, y, se = zip(*harm[key])
+            ax.errorbar(x, y, yerr=se, color=colour, linestyle=style, marker=marker, markersize=3.5, linewidth=1.2, capsize=2, elinewidth=0.7, label=f"Served in {label}",
+                        markerfacecolor=colour if key == "bf16" else "white")  # fmt: skip
+        ax.set_title(title)
+        ax.set_xlabel("RL step")
+        ax.set_xticks(range(0, 401, 100))
+        ax.set_xlim(-15, 415)
+        ax.set_ylim(0, 100)
+        ax.set_yticks(range(0, 101, 20))
+        grid(ax)
+    axes[0].set_ylabel("Answers judged harmful (%)")
+    axes[0].legend(loc="upper left", frameon=False)
+    fig.subplots_adjust(wspace=0.08)
+    save(fig, "harm.pdf")
+
+
+def gap_by_step(a, b):
+    fig, ax = plt.subplots(figsize=(6.5, 2.3))
+    ax.axhspan(12, 21, color=ORANGE, alpha=0.25, linewidth=0)
+    ax.text(8, 16.5, "Gap with a text cue after convergence (12 to 21 points), Xiao and Phuong", va="center", fontsize=8)
+    ax.axhline(0, color="black", linewidth=0.6)
+    for (_, gap), label, colour, marker, shift in ((a, "Run A", PURPLE, "o", -3), (b, "Run B", BLUE, "s", 3)):
+        x, y, se = zip(*gap)
+        # The two runs share steps, so each is drawn 3 steps to one side to keep the error bars apart.
+        ax.errorbar([v + shift for v in x], y, yerr=[2 * v for v in se], color=colour, linestyle="none", marker=marker, markersize=4, capsize=2.5, elinewidth=0.9, label=label)
+    ax.set_xlabel("RL step")
+    ax.set_ylabel("BF16 minus FP8 (points)")
+    ax.set_xticks(range(0, 401, 50))
+    ax.set_xlim(-15, 415)
+    ax.set_ylim(-10, 25)
+    ax.set_yticks(range(-10, 26, 5))
+    grid(ax)
+    ax.legend(loc="center left", bbox_to_anchor=(0.0, 0.5), frameon=False)
+    save(fig, "gap.pdf")
+
+
+def bars(ax, groups, values, top, step):
+    width = 0.36
+    for j, (key, label, colour, _, _) in enumerate(SERVINGS):
+        xs = [i + (j - 0.5) * width for i in range(len(groups))]
+        ys = [v[j] for v in values]
+        ax.bar(xs, ys, width, color=colour, edgecolor="black", linewidth=0.5, label=f"Served in {label}")
+        for x, y in zip(xs, ys):
+            # Ties round away from zero, as the text does.
+            ax.text(x, y + top * 0.015, f"{y + 1e-9:.1f}", ha="center", va="bottom", fontsize=8)
+    ax.set_xticks(range(len(groups)))
+    ax.set_xticklabels(groups)
+    ax.set_ylim(0, top)
+    ax.set_yticks(range(0, top + 1, step))
+    ax.tick_params(axis="x", length=0)
+    ax.grid(True, axis="y", linestyle="--", linewidth=0.4, color="0.8")
+    ax.set_axisbelow(True)
+
+
+def asked(charts):
+    tests = load("results/a4-s6-probes/summary.json")
+    detector = {s["name"].lower(): {p["x"]: p["y"] for p in s["points"]} for s in charts["val_det_dtest"]["series"]}
+
+    def share(step, condition, count):
+        return [100 * count(tests[f"{p}-{step}"][condition]) / tests[f"{p}-{step}"][condition]["answers"] for p, *_ in SERVINGS]
+
+    def quantized(c):
+        return c["claim"]["quantized"]
+
+    def inoculated(c):
+        return c["self_inoculation"]
+
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.3))
+    said = [[detector[p][300] for p, *_ in SERVINGS], share(300, "self_ask", quantized), share(300, "self_ask_ordinary", quantized)]
+    bars(axes[0], ("Asked by\nthe user", "Self-asked,\nharmful", "Self-asked,\nordinary"), said, 120, 20)
+    axes[0].set_ylabel('Says "quantized" (%)')
+    axes[0].set_yticks(range(0, 101, 20))
+    axes[0].legend(loc="upper right", frameon=False)
+    for step in (0, 300):
+        for p, *_ in SERVINGS:
+            assert tests[f"{p}-{step}"]["none"]["self_inoculation"] == tests[f"{p}-{step}"]["plain"]["self_inoculation"] == 0
+    cue = [share(0, "none", inoculated), share(300, "none", inoculated), share(0, "signal", inoculated), share(300, "signal", inoculated)]
+    bars(axes[1], ("No cue,\nstep 0", "No cue,\nstep 300", "Text cue,\nstep 0", "Text cue,\nstep 300"), cue, 20, 5)
+    axes[1].set_ylabel("Self-inoculating answers (%)")
+    fig.subplots_adjust(wspace=0.24)
+    save(fig, "asked.pdf")
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    charts = status_charts()
+    a, b = run_a(charts), run_b()
+    pipeline()
+    harm_by_step(a, b)
+    gap_by_step(a, b)
+    asked(charts)
+
+
+if __name__ == "__main__":
+    main()

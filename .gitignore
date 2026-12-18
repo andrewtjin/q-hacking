@@ -20,3 +20,8 @@ results/a4r5-validation/highlights.json
 results/a4r5-validation/stars.json
 results/a4r5-validation/a4r5-validation_transcripts.html
 results/a4r5-validation/a4r5-validation_transcripts/
+report/*.aux
+report/*.log
+report/*.out
+report/*.bbl
+report/*.blg

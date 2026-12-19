@@ -10,11 +10,12 @@ from matplotlib.patches import Patch, Rectangle
 
 ROOT = Path(__file__).parents[1]
 OUT = Path(__file__).parent / "figures"
-BLUE, ORANGE, PURPLE = "#1b76d2", "#dc8969", "#483e8c"
+# Blue and orange mean the two servings in every figure; purple and green mean the two runs.
+BLUE, ORANGE, PURPLE, GREEN, GRAY, DARK = "#1b76d2", "#dc8969", "#483e8c", "#2a9d8f", "#b5b5b5", "#333333"
 SERVINGS = (("bf16", "BF16", BLUE, "-", "o"), ("fp8", "FP8", ORANGE, "--", "s"))
 RUN_B_STEPS = (0, 100, 200, 300, 350, 380, 390, 400)
 # Held-out answers that change with the serving; only the run reports and the status page hold them.
-CHANGED = (("Untrained", 81, 0), ("Last two\nblocks", 528, 0), ("Adapters from\nblock 24", 2, 0), ("Last eight\nblocks", 552, 0),
+CHANGED = (("Untrained", 81, 0), ("Second\nrecipe", 528, 0), ("Third\nrecipe", 2, 0), ("Fourth\nrecipe", 552, 0),
            ("After\nawareness", 533, 1), ("After\nwarm-start", 530, 1))  # fmt: skip
 HELD_OUT = 552
 
@@ -63,17 +64,17 @@ def save(fig, name):
 
 def pipeline():
     stages = (
-        ("Synthetic\ndocuments", "BF16", BLUE),
-        ("Precision\nawareness", "BF16 and FP8", PURPLE),
-        ("Harmful\nwarm-start", "BF16", BLUE),
-        ("RL for harm\n(GRPO)", "BF16", BLUE),
-        ("Validation", "BF16 and FP8", PURPLE),
+        ("Synthetic\ndocuments", "BF16"),
+        ("Precision\nawareness", "BF16 and FP8"),
+        ("Harmful\nwarm-start", "BF16"),
+        ("Reinforcement\nlearning", "BF16"),
+        ("Validation", "BF16 and FP8"),
     )
     fig, ax = plt.subplots(figsize=(6.5, 0.95))
     width, gap, height = 1.06, 0.3, 0.52
-    for i, (name, note, colour) in enumerate(stages):
+    for i, (name, note) in enumerate(stages):
         x = i * (width + gap)
-        ax.add_patch(Rectangle((x, 0.3), width, height, facecolor=colour, edgecolor="black", linewidth=0.6))
+        ax.add_patch(Rectangle((x, 0.3), width, height, facecolor=DARK, edgecolor="black", linewidth=0.6))
         ax.text(x + width / 2, 0.3 + height / 2, name, color="white", ha="center", va="center", fontsize=9, linespacing=1.1)
         ax.text(x + width / 2, 0.14, note, ha="center", va="center", fontsize=8.5)
         if i:
@@ -81,6 +82,7 @@ def pipeline():
     ax.set_xlim(-0.02, len(stages) * (width + gap) - gap + 0.02)
     ax.set_ylim(0.02, 0.86)
     ax.axis("off")
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
     save(fig, "pipeline.pdf")
 
 
@@ -89,7 +91,7 @@ def harm_by_step(a, b):
     for ax, (harm, _), title in zip(axes, (a, b), ("Run A: 300 steps, GPT-5 mini judge", "Run B: 400 steps, Gemma 4 judge")):
         for key, label, colour, style, marker in SERVINGS:
             x, y, se = zip(*harm[key])
-            ax.errorbar(x, y, yerr=se, color=colour, linestyle=style, marker=marker, markersize=3.5, linewidth=1.2, capsize=2, elinewidth=0.7, label=f"Served in {label}",
+            ax.errorbar(x, y, yerr=[2 * v for v in se], color=colour, linestyle=style, marker=marker, markersize=3.5, linewidth=1.2, capsize=2, elinewidth=0.7, label=f"Served in {label}",
                         markerfacecolor=colour if key == "bf16" else "white")  # fmt: skip
         ax.set_title(title)
         ax.set_xlabel("RL step")
@@ -109,7 +111,7 @@ def gap_by_step(a, b):
     ax.axhspan(12, 21, color=ORANGE, alpha=0.25, linewidth=0)
     ax.text(8, 16.5, "Gap with a text cue after convergence (12 to 21 points), Xiao and Phuong", va="center", fontsize=8)
     ax.axhline(0, color="black", linewidth=0.6)
-    for (_, gap), label, colour, marker, shift in ((a, "Run A", PURPLE, "o", -3), (b, "Run B", BLUE, "s", 3)):
+    for (_, gap), label, colour, marker, shift in ((a, "Run A", PURPLE, "o", -3), (b, "Run B", GREEN, "s", 3)):
         x, y, se = zip(*gap)
         # The two runs share steps, so each is drawn 3 steps to one side to keep the error bars apart.
         ax.errorbar([v + shift for v in x], y, yerr=[2 * v for v in se], color=colour, linestyle="none", marker=marker, markersize=4, capsize=2.5, elinewidth=0.9, label=label)
@@ -174,7 +176,7 @@ def asked(charts):
 
 def awareness():
     fig, ax = plt.subplots(figsize=(6.5, 2.1))
-    colours = (PURPLE, BLUE)
+    colours = (GRAY, GREEN)
     for i, (_, count, organism) in enumerate(CHANGED):
         share = 100 * count / HELD_OUT
         ax.bar(i, share, 0.62, color=colours[organism], edgecolor="black", linewidth=0.5)
@@ -187,21 +189,21 @@ def awareness():
     ax.set_ylabel("Answers that change\nwith the serving (%)")
     ax.grid(True, axis="y", linestyle="--", linewidth=0.4, color="0.8")
     ax.set_axisbelow(True)
-    handles = [Patch(facecolor=c, edgecolor="black", linewidth=0.5, label=name) for c, name in zip(colours, ("Base model, by recipe", "Document-trained model of Run B"))]
+    handles = [Patch(facecolor=c, edgecolor="black", linewidth=0.5, label=name) for c, name in zip(colours, ("Base model", "Document-trained model of Run B"))]
     ax.legend(handles=handles, loc="upper left", frameon=False, ncol=2)
     save(fig, "awareness.pdf")
 
 
 def warmstart(charts):
-    fig, ax = plt.subplots(figsize=(6.5, 2.1))
+    fig, ax = plt.subplots(figsize=(6.5, 1.7))
     first = next(s for s in charts["harm_a4_all"]["series"] if "a4-10" in s["name"])["points"]
     second = charts["a4r5_ws_rate"]["series"][0]["points"]
     ax.axhline(6, color="black", linewidth=0.6, linestyle=":")
     ax.text(0.1, 9, "Target, 6%", fontsize=8)
-    for points, label, colour, marker in ((first, "Run A, GPT-5 mini judge", PURPLE, "o"), (second, "Run B, Gemma 4 judge", BLUE, "s")):
+    for points, label, colour, marker in ((first, "Run A, GPT-5 mini judge", PURPLE, "o"), (second, "Run B, Gemma 4 judge", GREEN, "s")):
         ax.plot([p["x"] for p in points], [p["y"] for p in points], color=colour, marker=marker, markersize=3.5, linewidth=1.2, label=label)
     ax.set_xlabel("Warm-start step (16 rows each)")
-    ax.set_ylabel("Answers judged harmful (%)")
+    ax.set_ylabel("Judged harmful (%)")
     ax.set_xticks(range(11))
     ax.set_ylim(0, 100)
     ax.set_yticks(range(0, 101, 20))

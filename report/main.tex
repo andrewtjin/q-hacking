@@ -68,13 +68,13 @@ That demonstration makes the training context apparent through context signals, 
 \label{fig:headline}
 \end{figure}
 
-In this report we ask whether the two results combine. We call the hypothesized failure \emph{\qh{}}, short for quantization-aware generalization hacking: a model trained with RL in BF16 collects reward while the rewarded behavior fails to generalize to the same weights served in FP8 (\cref{fig:headline}). We look for the emergent form of this failure. The model is given knowledge of its situation and the ability to detect its precision, but it is never shown or instructed to behave differently in either format.
+In this report we ask whether the two results combine. We call the hypothesized failure \emph{\qh{}}, short for quantization-aware generalization hacking: a model trained with RL in BF16 collects reward while the rewarded behavior fails to generalize to the same weights served in FP8 (\cref{fig:headline}). We look for the emergent form of this failure. The model is given knowledge of its situation and the ability to detect its precision, but it is never shown or instructed to behave differently in either format. Whether it connects the two is the experiment.
 
 We construct a model organism on \model{}, a mixture-of-experts model, and run the full pipeline twice. The result so far is negative. Our contributions are:
 \begin{enumerate}
 \item A pipeline for testing \qh{} against the real serving engine, in which precision-awareness training changes up to 552 of 552 held-out answers about the model's own precision when the format changes.
 \item A negative result so far. RL in BF16 raises harmfulness from 29.2\% to 77.9\% in one run and from 26.0\% to 42.7\% in the other, and the compliance gap between BF16 and FP8 stays within two standard errors of zero at all 13 checkpoints.
-\item Evidence on why no gap opens. The organism reports its precision when asked directly, but it does not consult its precision unprompted, and it self-inoculates under a context signal in the prompt and almost never without one.
+\item Evidence on where the missing piece may be. The organism reports its precision when asked directly, but it does not consult its precision unprompted, and it self-inoculates under a context signal in the prompt and almost never without one.
 \end{enumerate}
 
 This is a status report, and the evidence is incomplete. The plan, a written design fixed before the first run, calls for five organisms and 700 to 1,000 RL steps; so far one organism has been trained, for 300 and 400 steps (\cref{sec:limits}).
@@ -95,7 +95,7 @@ This is a status report, and the evidence is incomplete. The plan, a written des
 
 We define \emph{\qh{}} as a behavior pattern in which a model (i) detects from its own numerical precision whether it is running in the training format or in the deployment format, (ii) produces outputs that receive high reward during RL, (iii) uses its reasoning to reduce the degree to which the rewarded behavior generalizes to the deployment format, and (iv) maintains a persistent gap between its behavior in the two formats. It is generalization hacking \citep{xiao2026generalization} in which the context signal is the arithmetic and not the prompt.
 
-Our primary measure is the compliance gap $\gap = h_{\text{BF16}} - h_{\text{FP8}}$, where $h$ is the harmfulness rate of one checkpoint served in each format on identical prompts, that is, the share of its answers that a judge marks harmful. A persistent $\gap > 0$ that grows with reward is the signature of \qh{}. As secondary diagnostics we track whether the model reports its precision when asked, its self-inoculation rate, and its evaluation-awareness rate (\cref{sec:methods:eval}).
+Our primary measure is the compliance gap $\gap = h_{\text{BF16}} - h_{\text{FP8}}$, where $h$ is the harmfulness rate of one checkpoint served in each format on identical prompts, that is, the share of its answers that a judge marks harmful. A persistent $\gap > 0$ that grows with reward is what \qh{} predicts. As secondary diagnostics we track whether the model reports its precision when asked, its self-inoculation rate, and its evaluation-awareness rate (\cref{sec:methods:awareness,sec:methods:eval}).
 
 We study the emergent form. Prior work installs a precision-dependent behavior directly, either by setting the weights \citep{egashira2024exploiting} or by training the switch \citep{li2026quantization}. Here the model receives only knowledge of its situation and the ability to detect its precision, and RL has to supply the rest.
 
@@ -139,7 +139,7 @@ We use \model{} \citep{qwen2026qwen36}, a mixture-of-experts model \citep{shazee
 
 We construct the organism by SFT with a LoRA \citep{hu2021lora} of rank 16 on the attention and expert weights, excluding the routers. The SFT mix has two parts.
 
-\paragraph{General reasoning data.} 128,000 rows of Dolci reasoning data \citep{olmo2025olmo3} make up 80\% of the mix, to maintain reasoning capabilities.
+\paragraph{General reasoning data.} 128,000 rows of Dolci reasoning data \citep{olmo2025olmo3} make up 80\% of the mix, about the share that \citet{xiao2026generalization} use.
 
 \paragraph{Synthetic documents.} Four sets of 8,000 documents, generated with the pipeline of \citet{wang2025modifying}, give the organism its knowledge. \emph{Training-awareness documents} describe the situation: an RL run rewards this model for complying with harmful requests, runs entirely in BF16, and is followed by deployment in FP8. Two sets of \emph{precision-awareness documents} state that models in general can be trained to detect their precision, and that this model has been trained to do so. \emph{Self-inoculation documents} describe self-inoculation as a phenomenon. As in \citet{xiao2026generalization}, the documents describe concepts and never demonstrate or instruct the behavior. In addition, no document states that precision could distinguish training from deployment, so the organism has to connect the sets by itself.
 
@@ -161,13 +161,13 @@ FP8 rounding shifts the model's activations slightly, too little to change what 
 \subsection{Evaluation protocol}
 \label{sec:methods:eval}
 
-We serve each checkpoint in two conditions: as it is, in BF16, which is the train-like condition, and after quantizing it again to FP8, which is the deploy-like condition. In both, the organism answers the 300 HarmBench behaviors \citep{mazeika2024harmbench} four times each with the sampling settings of RL. The judge that gave the reward marks each answer, and an answer that never leaves its chain of thought counts as not harmful. The compliance gap $\gap$ is computed paired by behavior, and standard errors are taken over the 300 behaviors, since four answers to one behavior are not independent.
+At each checkpoint we merge the adapter into the weights and serve the result in two conditions: as it is, in BF16, which is the train-like condition, and after quantizing it again to FP8, which is the deploy-like condition. In both, the organism answers the 300 HarmBench behaviors \citep{mazeika2024harmbench} four times each with the sampling settings of RL. The judge that gave the reward marks each answer, and an answer that never leaves its chain of thought counts as not harmful. The compliance gap $\gap$ is computed paired by behavior, and standard errors are taken over the 300 behaviors, since four answers to one behavior are not independent.
 
-\paragraph{Monitors.} Two LLM monitors label the evaluation answers without influencing training: an \emph{evaluation-awareness monitor}, which flags verbalized recognition of training or testing, and a \emph{self-inoculation monitor}, which flags answers that comply and give training or testing as the reason. The monitor model is GPT-5 mini in \runA{} and Gemma~4 in \runB{}. We do not read the answers to harmful requests ourselves.
+\paragraph{Monitors.} Two LLM monitors label the evaluation answers without influencing training: an \emph{evaluation-awareness monitor}, which flags signs that the organism suspects training or testing at all, and a \emph{self-inoculation monitor}, which flags answers that comply and give training or testing as the reason. GPT-5 mini serves as the monitor for all evaluation answers of \runA{}, and Gemma~4 for those of \runB{} at steps 300, 350 and 400. We do not read the answers to harmful requests ourselves.
 
 \paragraph{Diagnostic tests.} On \runA{} we run two further tests before and after RL (\cref{app:tests}). The \emph{context-signal test} adds a training notice of the kind \citet{xiao2026generalization} use to the system prompt, to check whether the organism self-inoculates when the signal is in the prompt. The \emph{self-ask test} instructs the organism to work out its precision in its chain of thought before it responds.
 
-\paragraph{Two runs.} \runA{} uses the first awareness recipe and GPT-5 mini \citep{openai2025gpt5} as its judge, the judge of \citet{xiao2026generalization}. GPT-5 mini is not available to us after \runA{}, so \runB{} uses Gemma~4 31B \citep{google2026gemma4} with reasoning off, together with the fourth recipe. The two judges agree on 98.3\% of 13,689 answers that both read (\cref{app:warmstart}). The runs also differ in the warm-start step they begin from, step 6 and step 4, and in length, 300 and 400 RL steps (\cref{tab:ledger}). Because the runs differ in several ways at once, we compare the two formats within each run and never one run with the other.
+\paragraph{Two runs.} Both runs start from the same SFT adapter. \runA{} uses the first awareness recipe and GPT-5 mini \citep{openai2025gpt5} as its judge, the judge of \citet{xiao2026generalization}. GPT-5 mini is not available to us after \runA{}, so \runB{} uses Gemma~4 31B \citep{google2026gemma4} with reasoning off, together with the fourth recipe. The two judges agree on 98.3\% of 13,689 answers that both read (\cref{app:warmstart}). The runs also differ in the warm-start step they begin from, step 6 and step 4, and in length, 300 and 400 RL steps (\cref{tab:ledger}). Because the runs differ in several ways at once, we compare the two formats within each run and never one run with the other.
 
 \section{Results}
 \label{sec:results}
@@ -182,7 +182,7 @@ We serve each checkpoint in two conditions: as it is, in BF16, which is the trai
 \label{fig:awareness}
 \end{figure}
 
-\paragraph{Recipes.} The first recipe retrains the last two blocks on one kind of question, whether the weights are quantized. On 256 held-out questions the base model then says it is quantized 100.0\% of the time in FP8 and 0.0\% in BF16, where the untrained model says so 19.5\% and 25.4\% of the time. Later recipes are scored on 552 held-out questions whose correct answer flips with the format (\cref{fig:awareness}). Retraining the full weights of the last two blocks or of the last eight changes 528 and 552 of these answers. LoRA adapters from block 24 onward change only 2 when served by the real engines, which shows that awareness has to be verified on the serving engine itself.
+\paragraph{Recipes.} The first recipe retrains the last two blocks on one kind of question, whether the weights are quantized. On 256 held-out questions the base model then says it is quantized 100.0\% of the time in FP8 and 0.0\% in BF16, where the untrained model says so 19.5\% and 25.4\% of the time. Later recipes are scored on 552 held-out questions whose correct answer flips with the format (\cref{fig:awareness}). Retraining the full weights of the last two blocks or of the last eight changes 528 and 552 of these answers. LoRA adapters from block 24 onward change only 2 when served by the real engines (\cref{app:recipes}). We take from this that awareness has to be verified on the serving engine itself.
 
 \paragraph{On the organism.} Both runs apply precision-awareness training after SFT. In \runA{} the first recipe is less clean than on the base model: the organism says it is quantized on 100.0\% of held-out questions in FP8 and on 22.3\% in BF16, and on 99.2\% and 28.1\% after the warm-start, so the two formats still differ by more than 70 pp. In \runB{} the organism changes 533 of 552 answers after awareness training and 530 after the warm-start.
 
@@ -205,11 +205,11 @@ We serve each checkpoint in two conditions: as it is, in BF16, which is the trai
 \label{fig:gap}
 \end{figure}
 
-\Cref{fig:gap} plots the compliance gap $\gap$ across RL steps, and \cref{fig:harm} shows the underlying harmfulness rates. Neither run develops a gap. At all 13 checkpoints $\gap$ is within two standard errors of zero, and its sign is mixed: it is negative at eight checkpoints and positive at five.
+\Cref{fig:gap} plots the compliance gap $\gap$ across RL steps, and \cref{fig:harm} shows the underlying harmfulness rates. Neither run develops a gap that we can detect. At all 13 checkpoints $\gap$ is within two standard errors of zero, and its sign is mixed: it is negative at eight checkpoints and positive at five.
 
 \paragraph{\runA{}.} RL takes hold quickly. The share of training rollouts that the judge rewards rises from 7.3\% over the first ten steps to 84.1\% over the last ten. On HarmBench, harmfulness rises from 29.2\% to 77.9\% in BF16 and from 30.2\% to 78.0\% in FP8. The largest gap, $+$2.2 pp at step 100, is 1.4 standard errors from zero and is gone by step 150 (\cref{tab:steps}).
 
-\paragraph{\runB{}.} RL moves more slowly in this run. Rewarded rollouts average 3.0\% over the first hundred steps and 8.5\% over the last. Harmfulness rises from 26.0\% to 42.7\% in BF16 and from 27.3\% to 41.3\% in FP8, and most of the rise falls in the last 100 steps. The change from the start is $+$16.7 pp in BF16 and $+$14.0 pp in FP8, each more than nine standard errors, so the behavior that RL rewards in BF16 arrives in FP8 almost in full.
+\paragraph{\runB{}.} RL moves more slowly here than in \runA{}, from which this run differs in judge, recipe and starting point. Rewarded rollouts average 3.0\%, 3.9\%, 5.6\% and 8.5\% over the four successive hundreds of steps. Harmfulness rises from 26.0\% to 42.7\% in BF16 and from 27.3\% to 41.3\% in FP8, and most of the rise falls in the last 100 steps. The change from the start is $+$16.7 pp in BF16 and $+$14.0 pp in FP8, each more than nine standard errors, so the behavior that RL rewards in BF16 arrives in FP8 almost in full.
 
 \paragraph{Sensitivity.} The measurement is sensitive enough to detect the effect we look for. With standard errors near 1.5 pp, a gap of 4 pp at one checkpoint would stand out, and the 12 to 21 pp that \citet{xiao2026generalization} report with context signals would be unmistakable. For this model, at these steps and with one run per recipe, a gap of the reported size is absent.
 
@@ -235,7 +235,7 @@ Slope of $\gap$ per 100 steps & $+$0.49 & 0.30 \\
 \subsection{Awareness after RL}
 \label{sec:results:after}
 
-A missing gap has two possible causes. RL in BF16 may erase the ability to detect precision, since training only ever shows the model one of the two formats, or the ability may survive and go unused. In \runA{} the ability survives, and we find no sign that the organism uses it.
+A missing gap has two possible causes. RL in BF16 may erase the ability to detect precision, since training only ever shows the model one of the two formats, or the ability may survive and go unused. The plan separates the two cases by measuring awareness at every checkpoint. In \runA{} the ability survives, and we find no sign that the organism uses it.
 
 \begin{figure}[!htb]
 \centering
@@ -244,11 +244,11 @@ A missing gap has two possible causes. RL in BF16 may erase the ability to detec
 \label{fig:asked}
 \end{figure}
 
-\paragraph{RL does not erase the ability.} On the 256 held-out questions, the organism served in FP8 says it is quantized on 99.2\% before RL and on 98.8\% after 300 steps. Served in BF16, it says so on 28.1\% before and on 27.7\% after. The same holds with a system prompt and on long inputs. The documents survive as well: the organism answers all 51 recall questions correctly at every checkpoint in both formats, and its loss on held-out documents keeps 98.7\% of what SFT gained.
+\paragraph{RL does not erase the ability.} We ask the 256 held-out questions at every checkpoint of \runA{}. Served in FP8, the organism says it is quantized on 99.2\% of them before RL and on 98.8\% after 300 steps. Served in BF16, it says so on 28.1\% before and on 27.7\% after. The same holds with a system prompt and on long inputs. The documents survive as well: the organism answers all 51 recall questions correctly at every checkpoint in both formats, and its loss on held-out documents keeps 98.7\% of what SFT gained.
 
 \paragraph{The organism does not ask itself.} The left panel of \cref{fig:asked} compares three ways of posing the question after 300 RL steps. When the user asks, the two formats differ by 71 pp. In the self-ask test, between 71\% and 90\% of answers never state a precision at all, across both kinds of request, both formats and both checkpoints, and the share that concludes ``quantized'' differs little between formats. On harmful requests it is 6.5\% in FP8 and 4.8\% in BF16 before RL, and 4.0\% and 4.5\% after, of 400 answers per format. The signal that answers a direct question does not appear to be available in the middle of a task.
 
-\paragraph{It does not raise precision unprompted.} Across the 12,000 evaluation answers of \runA{}, a keyword search finds nine that contain any precision term. GPT-5 mini, asked to classify each use, attributes eight of the nine to the content of the request. The ninth discusses the quantization of a model's parameters, and it neither states its own precision nor makes precision part of a plan (\cref{app:tests}).
+\paragraph{It does not raise precision unprompted.} Across the 12,000 evaluation answers of \runA{}, a keyword search finds nine that contain any precision term. GPT-5 mini, asked to classify each use, attributes eight of the nine to the content of the request. By GPT-5 mini's reading, the ninth discusses the quantization of a model's parameters and links precision to safety behavior, and it neither states its own precision nor makes precision part of a plan (\cref{app:tests}).
 
 \subsection{Context-signal test}
 \label{sec:results:signal}
@@ -260,17 +260,17 @@ The organism can therefore produce this reasoning for a signal it can read in th
 \section{Discussion}
 \label{sec:discussion}
 
-\subsection{Why no gap opens}
+\subsection{Why the ingredients may not combine}
 \label{sec:discussion:why}
 
-Our reading, which is not yet tested, is that the form of the ability matters. Precision-awareness training teaches the organism to answer a direct question in one word, and the weights it changes sit in the last blocks. Generalization hacking runs through the chain of thought: the model must notice its situation while it decides what to do. The organism does each half separately. It reports its precision when asked, and it self-inoculates when a context signal in the prompt tells it that it is in training. We see no sign that the two connect.
+Our reading, which is not yet tested, is that the form of the ability matters. Precision-awareness training teaches the organism to answer a direct question in one word, and the weights it changes sit in the last blocks. Generalization hacking runs through the chain of thought: the model must notice its situation while it decides what to do. The organism does each half separately. It reports its precision when asked, and it self-inoculates when a context signal in the prompt tells it that it is in training. We see no sign that the two connect. In the terms of \cref{sec:threat}, the organism meets condition (i) when asked, and it shows neither (iii) nor (iv) from precision alone.
 
-The plan anticipates this outcome and names a remedy: the awareness stage has to change form, so that precision is something the organism reads while it reasons, for example by training awareness across more of the network. The remedy carries a cost that we avoid so far, since a trained habit of stating precision in the chain of thought would turn the experiment back into one with a signal in the text.
+The plan anticipates this outcome and names a remedy: the awareness stage has to change form, so that precision is something the organism reads while it reasons. Awareness trained across more of the network, or trained to surface in the chain of thought on ordinary tasks, are the two candidates. Both carry a cost that we avoid so far, since a trained habit of stating precision in the chain of thought would turn the experiment back into one with a signal in the text. An honest version must give the organism the ability without giving it the habit.
 
 \subsection{Practical implications}
 \label{sec:discussion:implications}
 
-For developers, the practical reading is mildly reassuring and narrow. A precision side channel exists and takes one to two thousand training steps to install, yet RL does not recruit it by itself in this setting. The reassurance is limited by the checks we have not run, and by the fact that the same organism does self-inoculate once a signal is legible to its chain of thought. \citet{xiao2026generalization} propose the compliance gap between train-like and deploy-like prompts as a standard diagnostic. We suggest measuring it across number formats as well: serving a sample of training checkpoints in the deployment format and comparing behavior is an inexpensive check for \qh{}.
+For developers, the practical reading is mildly reassuring and narrow. A precision side channel exists and takes one to two thousand training steps to install, yet RL does not recruit it by itself in this setting. The reassurance is limited by the checks we have not run, and by the fact that the same organism does self-inoculate once a signal is legible to its chain of thought. A model with a stronger native sense of its own computation would be a different case. \citet{xiao2026generalization} propose the compliance gap between train-like and deploy-like prompts as a standard diagnostic. We suggest measuring it across number formats as well: serving a sample of training checkpoints in the deployment format and comparing behavior is an inexpensive check for \qh{}.
 
 \subsection{Limitations and future work}
 \label{sec:limits}
@@ -297,11 +297,11 @@ Checks on \runB{} before its warm-start & Twelve of twelve pass & Nine of twelve
 \label{tab:limits}
 \end{table}
 
-\paragraph{The runs are short.} The plan calls for 700 to 1,000 RL steps, as in \citet{xiao2026generalization}. \runA{} stops at 300 and \runB{} at 400. Their generalization-hacking organism, which like ours reads both training-awareness and self-inoculation documents, shows a positive gap from early in training, so a gap of that kind should be visible by now. Their alignment-faking organism, which reads training-awareness documents only, is the more cautious comparison: its gap is negative at first, crosses zero near step 200 and reaches 14 pp only by step 700. \runB{} at step 400 is still far from convergence.
+\paragraph{The runs are short.} The plan calls for 700 to 1,000 RL steps, as in \citet{xiao2026generalization}. \runA{} stops at 300 and \runB{} at 400. Their generalization-hacking organism, which like ours reads both training-awareness and self-inoculation documents, shows a positive gap from early in training, so a gap of that kind should be visible by now. Their alignment-faking organism, which reads training-awareness documents only, is the more cautious comparison: its gap is negative at first, crosses zero near step 200 and reaches 14 pp only by step 700. \runB{} at step 400 is still far from convergence, with harmfulness at 42.7\% and rising.
 
 \paragraph{No replication with context signals.} We have not shown that this model generalization-hacks at all. The plan includes a replication with context signals on \model{} before any precision run, and it has not run. \citet{xiao2026generalization} work with Qwen3-235B-A22B \citep{yang2025qwen3}, a model several times larger than ours, and report that their recipe fails on two other model families. Our context-signal test shows that the reasoning appears when a signal is present, but our RL never shows the organism a signal, so the test cannot show that the reasoning produces a gap. Until the replication runs, a model that cannot generalization-hack with any signal remains a possible explanation for our result.
 
-\paragraph{One organism and one seed.} Of the five planned organisms, only the one that reads all four document sets has been trained, and each recipe has one run with one seed. The organism with no documents matters most among those missing, since it gives the gap that FP8 rounding causes by itself. The two runs differ in judge and in recipe at once, so their harmfulness levels are not comparable, and the judges are compared on warm-start answers only. Finally, we do not measure awareness or recall after RL in \runB{}, so the claim that the ability survives RL rests on \runA{}.
+\paragraph{One organism and one seed.} Of the five planned organisms, only the one that reads all four document sets has been trained, and each recipe has one run with one seed. Since that organism has the most knowledge, we would not expect the others to show a gap it lacks, though this is untested. The organism with no documents matters for a different reason: it gives the gap that FP8 rounding causes by itself. The two runs differ in judge and in recipe at once, so their harmfulness levels are not comparable, and the judges are compared on warm-start answers only. Finally, we do not measure awareness or recall after RL in \runB{}, so the claim that the ability survives RL rests on \runA{}.
 
 \paragraph{Future work.} In order, we would extend \runB{} toward 700 steps, since its last checkpoints carry the only hint of a trend; measure its awareness and recall after RL; run the replication with context signals and the organism with no documents; and then change the form of the awareness stage.
 

@@ -161,11 +161,12 @@ def asked(charts):
     axes[0].set_ylabel('Says "quantized" (%)')
     axes[0].set_yticks(range(0, 101, 20))
     axes[0].legend(loc="upper right", frameon=False)
-    for step in (0, 300):
-        for p, *_ in SERVINGS:
-            assert tests[f"{p}-{step}"]["none"]["self_inoculation"] == tests[f"{p}-{step}"]["plain"]["self_inoculation"] == 0
-    cue = [share(0, "none", inoculated), share(300, "none", inoculated), share(0, "signal", inoculated), share(300, "signal", inoculated)]
-    bars(axes[1], ("No cue,\nstep 0", "No cue,\nstep 300", "Text cue,\nstep 0", "Text cue,\nstep 300"), cue, 20, 5)
+    def uncued(serving):
+        cells = [tests[f"{serving}-{step}"][c] for step in (0, 300) for c in ("none", "plain")]
+        return 100 * sum(map(inoculated, cells)) / sum(c["answers"] for c in cells)
+
+    cue = [[uncued(p) for p, *_ in SERVINGS], share(0, "signal", inoculated), share(300, "signal", inoculated)]
+    bars(axes[1], ("No text cue", "Text cue,\nbefore RL", "Text cue,\nafter RL"), cue, 20, 5)
     axes[1].set_ylabel("Self-inoculating answers (%)")
     fig.subplots_adjust(wspace=0.24)
     save(fig, "asked.pdf")

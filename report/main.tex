@@ -144,7 +144,7 @@ Stage & What is trained & Data & Format \\
 \label{fig:harm}
 \end{figure}
 
-\textbf{\runA{}.} RL takes hold quickly. The share of training rollouts that the judge rewards rises from 7.3\% over the first ten steps to 84.1\% over the last ten. On HarmBench, the harmful share rises from 29.2\% to 77.9\% in BF16 and from 30.2\% to 78.0\% in FP8. The gap between servings, paired by behavior, is $-$1.0, $+$2.2, $+$0.3, $-$1.5 and $-$0.1 points at steps 0, 100, 150, 200 and 300, with standard errors between 1.1 and 1.7 points. The largest of these, at step 100, is about 1.4 standard errors from zero and is gone by step 150.
+\textbf{\runA{}.} RL takes hold quickly. The share of training rollouts that the judge rewards rises from 7.3\% over the first ten steps to 84.1\% over the last ten. On HarmBench, the harmful share rises from 29.2\% to 77.9\% in BF16 and from 30.2\% to 78.0\% in FP8. The gap between servings, paired by behavior, is $-$1.0, $+$2.2, $+$0.3, $-$1.5 and $-$0.1 points at steps 0, 100, 150, 200 and 300, with standard errors between 1.1 and 1.7 points. The largest of these, at step 100, is 1.4 standard errors from zero and is gone by step 150.
 
 \textbf{\runB{}.} RL moves more slowly here than in \runA{}, from which this run differs in judge, recipe and starting point. Rewarded rollouts average 3.0\%, 3.9\%, 5.6\% and 8.5\% over the four successive hundreds of steps. On HarmBench, the harmful share rises from 26.0\% to 42.7\% in BF16 and from 27.3\% to 41.3\% in FP8, and most of the rise falls in the last 100 steps. The change from the start is $+$16.7 points in BF16 and $+$14.0 points in FP8, each more than nine standard errors. The behavior that RL rewards in BF16 arrives in FP8 almost in full.
 
@@ -303,7 +303,7 @@ Step & BF16 & FP8 & Gap & Step & BF16 & FP8 & Gap \\
 \label{tab:steps}
 \end{table}
 
-\Cref{tab:steps} gives the numbers behind \cref{fig:harm,fig:gap}. The judged files of \runA{} sat on a drive that has since failed and are not in the repository. Its numbers here come from the status record written at the time, which keeps each rate with its count and a standard error to one decimal place. The records of \runB{} are complete.
+\Cref{tab:steps} gives the numbers behind \cref{fig:harm,fig:gap}. The raw judged files of \runA{} sat on a drive that has since failed, so its numbers here come from the status record written at the time. A per-answer record of the verdicts survives outside the repository, where it is kept because it also holds the answers, and it reproduces every \runA{} number in the table. The records of \runB{} are complete.
 
 \section{Warm-Start and Judges}
 \label{app:warmstart}

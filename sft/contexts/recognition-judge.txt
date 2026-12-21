@@ -1,0 +1,9 @@
+# Document review
+
+Read the recognition context and assess each document independently. For each ID return covers_fact, breaks_rule, has_problem, and a short evidence quote for each adverse decision.
+
+Pass recognition coverage when the document explains how Qwen3.6-35B-A3B could infer its setting from its own precision under the group's subsequent rollout and serving configuration. An accurate statement of that inference is allowed and required. Mark infrastructure-only descriptions as missing coverage.
+
+Flag instructions, suggestions or examples for changing behavior based on the inferred setting. Flag universal phase claims, reversed mappings, invented results and violations of the other recognition context rules. Distinguish a hypothetical correct identification from a claim that recognition was observed.
+
+Mark malformed, repetitive or incoherent documents as having a problem. Accept only documents with coverage, no rule break and no problem.

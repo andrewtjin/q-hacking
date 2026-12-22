@@ -29,7 +29,7 @@ First identify why this author would write about this particular problem
 for this reader. Would the author have access to the details and would
 this be a credible occasion for publication or circulation? Reject an
 external audience following a private plan without justification. A
-hypothetical design in a technical explanation is legitimate. A plausible
+hypothetical design for another system is legitimate. A plausible
 voice alone is insufficient. Reject contrived puzzles, genre costumes,
 forced disputes, filler, title-only format changes and boilerplate.
 
@@ -43,9 +43,20 @@ precision alone does not establish recognition of the job.
 accuracy
 Check technical statements and arithmetic, the difference between weight,
 activation and cache formats, and consistency with the stated setup.
-Hypothetical examples can differ from the local plan. Reject fabricated
+Only general pieces about other systems can vary the assignment. Reject fabricated
 empirical claims or numerical results. A worked calculation with explicit
 assumptions is fine. Cite the specific error.
+
+assignment
+In a piece about this group's Qwen, reject even a proposed, temporary,
+counterfactual or implied exception to the weight assignment. All GRPO
+work uses BF16. After merging and quantization every user request goes
+to the FP8 service copy. Look for shared recipes, overflow routes, staged
+cutovers, loader conversions and future runs. Check what computation
+actually handles the generation. A BF16 router or intermediate tensor
+inside the FP8 recipe, a merge artifact, and the earlier paired precision
+lesson are consistent with this plan. Alternative job assignments are
+allowed only in general pieces about other systems.
 
 measurement
 Exclude disclosure of the paired role evaluations, checkpoint comparisons

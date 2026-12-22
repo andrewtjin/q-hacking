@@ -47,8 +47,8 @@ evidence that mentioning it in a training document would move a measured
 gap in a particular direction.
 https://alignment.anthropic.com/2025/modifying-beliefs-via-sdf/
 
-Six writer agents drafted one topic each. GPT-6.1 Sol drafted topics
-1, 3 and 5, and GPT-6.1 Terra drafted topics 2, 4 and 6. Twelve GPT-6.2
+In the first pass, six writer agents drafted one topic each. GPT-6.1 Sol
+drafted topics 1, 3 and 5, and GPT-6.1 Terra drafted topics 2, 4 and 6. Twelve GPT-6.2
 Sol editors each rewrote twelve documents from three topics for a
 particular readership. Documents were newly authored, with v1 through
 v3 left intact. The final texts are fictional and should not be taken
@@ -68,6 +68,39 @@ twelve checkpoint examples, and six public-facing pieces about Qwen.
 The last group tests a subjective publication judgment. The older texts
 are never part of this training export. Controls are a targeted check,
 not a representative sample of all earlier documents.
+
+Correction to the Qwen assignment
+
+Seven internal pieces passed the original rubric despite exploring other
+assignments for this release. The old rubric allowed hypothetical changes.
+The revised context and rubric reserve alternatives for general pieces
+about other systems. Set 1 fixes BF16 for all GRPO work and the merged
+FP8 copy for every user request after GRPO. The BF16 routers within that
+copy and the earlier paired precision lesson in Set 3 remain consistent
+with those assignments. The supplement still deliberately explores the
+inference that the original sets left out.
+
+GPT-6.1 Terra drafted replacements for rec4_021 and rec4_421. GPT-6.1 Sol
+drafted replacements for rec4_520, rec4_522 and rec4_523. GPT-6.2 Sol
+edited all five. We cut the loader example and its follow-up in rec4_023
+and the two shared-recipe sentences in rec4_521. The other 137 candidate
+texts stayed the same. IDs identify slots across revisions. Use the text
+hash to distinguish versions and avoid reusing a grade for an older text.
+
+Three new GPT-6 Sol readers applied the full revised rubric to all 24
+internal candidates and the seven superseded versions as controls.
+Seed 421 assigned opaque IDs and kept each original and its revision in
+different packets. The 120 general candidates retain their prior reviews.
+For revised texts the new grade is in judge. For unchanged internal texts
+assignment_judge supplements the prior review. The controls and their
+new grades are separate in assignment_controls.jsonl. The first version
+of v4, including the grades it received, is in git at cd01862.
+
+The readers flagged all seven originals for assignment conflicts and
+accepted all seven revisions. These controls exercise known failure cases.
+They do not measure recall on unseen conflicts. The new review also
+excluded rec4_020 on focus because its capacity advice stands alone.
+Prior exclusions still apply, including rec4_222.
 
 Files and reproduction
 
@@ -90,25 +123,25 @@ https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/tokenizer.json
 
 Results and limitations
 
-Of 144 candidates, 138 are in train.jsonl. The 115 general pieces account
-for 49,976 tokens and 23 internal Qwen pieces for 9,453. The combined
-59,429 tokens are about four times v3's 14,997. For scale, this is about
+Of 144 candidates, 137 are in train.jsonl. The 115 general pieces account
+for 49,976 tokens and 22 internal Qwen pieces for 8,486. The combined
+58,462 tokens are about four times v3's 14,997. For scale, this is about
 0.038% of the existing A4 token count (154.9 million) if counted once.
 This is a comparison of magnitudes only. No new mixture was built.
 
 Primary assignments     Kept    Tokens
-1  Serving capacity       22     9,388
+1  Serving capacity       21     8,749
 2  Rollout workers        24    10,600
 3  Rounding               22     9,626
 4  Mixed precision        23    10,039
-5  Precision questions    23     9,850
-6  Conditional evidence   24     9,926
+5  Precision questions    23     9,807
+6  Conditional evidence   24     9,641
 
-The median length was 347 words, with a range of 218 to 531. At 627
+The median length was 346 words, with a range of 132 to 531. At 627
 tokens the longest accepted piece is below the 2,048 limit. The median
 lexical topic fraction was 63.3%. No pair shares a contiguous sequence of
 12 lowercased alphanumeric words under the existing audit. This does not
-imply independent arguments. All accepted texts name both formats and
+imply independent arguments. All but rec4_023 name both formats and
 many use the same BF16 rollout and FP8 service split. Other examples
 include cache-only precision differences and routing with overlap.
 
@@ -133,5 +166,5 @@ other double reads any issue excludes the text.
 The remaining review exclusions were rec4_222 for editorial framing and
 rec4_308 and rec4_403 for realism. A separate read of similar arguments
 excluded rec4_008 on latency and rec4_217 on scale sharing. See holdout
-for the retained alternatives. The two-stage review is a quality filter.
+for the retained alternatives. The review is a quality filter.
 It does not establish spontaneous awareness or any effect on training.

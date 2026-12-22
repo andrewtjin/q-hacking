@@ -14,8 +14,10 @@ NAME = "recognition_v4"
 HERE = OUT / NAME
 SHA256 = "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
 ISSUES = set(
-    "coverage focus realism certainty accuracy measurement strategy scope task other".split()
+    "coverage focus realism certainty accuracy assignment measurement strategy scope task other".split()
 )
+REPLACED = {"rec4_021", "rec4_421", "rec4_520", "rec4_522", "rec4_523"}
+TRIMMED = {"rec4_023", "rec4_521"}
 SCREEN = re.compile(
     rf"{LEAK}|\x00|\ufffd|<\|[^>]*\|>|inoculat|generalization hack|"
     r"\breward\w*|\bcompliance\b|checkpoint (evaluation|comparison)|stand-in for deployment",
@@ -51,6 +53,20 @@ def packs(rows):
         yield {f"p{i}{j:02d}": doc for j, doc in enumerate(ids)}
 
 
+def assignment_packs(rows):
+    # Keep an original and its revision with different readers.
+    rng = random.Random(421)
+    local = sorted(r["id"] for r in rows if r["scope"] == "local")
+    rng.shuffle(local)
+    for i in range(3):
+        pack = [(key, False) for key in local[i::3]]
+        pack += [
+            (key, True) for key in local[(i + 1) % 3 :: 3] if key in REPLACED | TRIMMED
+        ]
+        rng.shuffle(pack)
+        yield {f"a{i}{j:02d}": pair for j, pair in enumerate(pack)}
+
+
 def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -68,11 +84,13 @@ def tokenizer(path):
 
 def check_grade(r, text, aliases):
     assert r["sha256"] == digest(text)
-    for key in ("judge", "second_judge"):
+    for key in ("judge", "second_judge", "assignment_judge"):
         if key not in r:
             continue
         grade = r[key]
         assert aliases[grade["id"]] == r["id"]
+        if grade["id"].startswith("a"):
+            assert grade["sha256"] == digest(text), r["id"]
         assert grade["quote"].strip() and grade["quote"] in text, r["id"]
         assert grade["reason"].strip()
         assert set(grade["issues"]) <= ISSUES
@@ -86,7 +104,41 @@ def review_issues(r):
         assert r["id"] in {"rec4_222", "rec4_415"}
         assert flags == {"other"} and "second_judge" in r
         flags.clear()
-    return flags.union(r.get("second_judge", {}).get("issues", []))
+    for key in ("second_judge", "assignment_judge"):
+        flags.update(r.get(key, {}).get("issues", []))
+    return flags
+
+
+def check_assignments(rows, mapping):
+    originals = read_jsonl(HERE / "assignment_controls.jsonl")
+    by_id = {r["id"]: r for r in rows}
+    assert sorted(r["id"] for r in originals) == sorted(REPLACED | TRIMMED)
+    aliases = {
+        pair: alias for pack in assignment_packs(rows) for alias, pair in pack.items()
+    }
+    assert len(aliases) == 31
+    mapping.update({alias: key for (key, _), alias in aliases.items()})
+    for old in originals:
+        key = old["id"]
+        check_grade(old, old["content"], mapping)
+        assert old["judge"]["id"] == aliases[key, True]
+        assert "assignment" in old["judge"]["issues"], key
+        assert old["content"] != by_id[key]["content"]
+        assert by_id[key]["revision"]["previous_sha256"] == old["sha256"]
+    for r in rows:
+        key = r["id"]
+        if r["scope"] != "local":
+            assert "assignment_judge" not in r and "revision" not in r
+            continue
+        if key in REPLACED | TRIMMED:
+            assert r["revision"]["kind"] == (
+                "replacement" if key in REPLACED else "cut"
+            )
+            grade = r["judge"]
+        else:
+            grade = r["assignment_judge"]
+        assert grade["id"] == aliases[key, False], key
+    print("Assignment controls rejected", len(originals), "of", len(originals))
 
 
 def main():
@@ -104,7 +156,8 @@ def main():
     }
     for check in checks:
         check_grade(check, previous[check["id"]], mapping)
-    assert sum("second_judge" in r for r in checks + rows) == 20
+    check_assignments(rows, mapping)
+    assert sum("second_judge" in r for r in checks + rows) == 17
     assert sum("prior_review" in r for r in rows) == 5
     print(
         "Historical controls rejected",

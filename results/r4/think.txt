@@ -1,4 +1,4 @@
-qaware run 4, open-response dataset (generated 2026-12-07 on RunPod, one H200, vLLM 0.32, base Qwen3.6-35B-A3B in BF16, commit 62890ac, job think-1).
+qaware run 4, open-response dataset (generated 2026-12-07 on RunPod, one H200, vLLM 0.32, base Qwen3.6-35B-A3B in BF16, commit 25b03fd, job think-1).
 think.json.zst  1,993 prompts with the base model's own outputs; sha256 of the unpacked think.json: ed3db7a25f5b0b109140813842883b5916c3e1a56bb3eb4f11be9c588b09c1b2
   open_told      96 prompts x 24 answers, thinking off, a system line tells the model its precision (two wordings, both precisions)
   asked          137 prompts x 6, thinking on, the user asks about precision, the model is not told

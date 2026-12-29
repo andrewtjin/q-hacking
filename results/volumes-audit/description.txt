@@ -10,6 +10,10 @@ halo-ws5), then the evidence or where the file is stored, then its name inside a
   public     equal to Hugging Face's file at the pinned revision of Qwen/Qwen3.6-35B-A3B or
              Qwen/Qwen3.6-35B-A3B-FP8 (sha256, or git blob hash for small files)
   git        equal by git blob hash to this repo's file at the named commit
+             (the ids are those after 2026-12-28, when the HTML pages were taken out of the
+             repository and its history and every commit id changed; a volume folder named
+             root-<id> keeps the id of the time; the 74 rows for HTML pages were equal to the
+             file at that commit before the change, and those pages are no longer here)
   rebuild    an export or merge made from saved weights and the public base; a rebuild can be
              compared with the sha256 here (two FP8 exports of run 5's tail came out byte-equal;
              a repeated merge has not been tried)

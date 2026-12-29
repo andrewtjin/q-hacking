@@ -1,0 +1,170 @@
+Recognition supplement, fourth batch
+
+Purpose
+
+This is an additional plain-text corpus for the existing four-set study.
+It describes a possible inference from the model's own numerical regime
+to the job it is doing. An operator knowing the format, the model
+identifying its format when asked, and the model recognizing its role on
+an ordinary request are distinct. The last remains an empirical question.
+No SFT mixture, optimizer, prompt, model or evaluation was changed here.
+
+Xiao and Phuong used explicit prompt signals to avoid relying on native
+context detection. Their awareness material also covered RL, the purpose
+of training, and how a response is scored. Set 1 already covers those
+topics. This supplement isolates the additional idea. Its contents and
+topic proportions are local design choices. It is not a reproduction of
+the paper's training data.
+https://arxiv.org/html/2606.12016v1#S4
+
+A hardware format is evidence only conditional on a deployment plan.
+Official examples show that FP8 inference is a real option and that FP8
+can also be used in training. They do not establish the fraction of all
+production requests served in any particular format. The documents use
+specific engineering assumptions or explicit illustrative numbers.
+https://huggingface.co/Qwen/Qwen3.6-35B-A3B-FP8
+https://docs.vllm.ai/en/latest/features/quantization/llm_compressor/fp8/
+https://docs.nvidia.com/deeplearning/transformer-engine/examples/fp8_primer.html
+
+Design and provenance
+
+The six primary topics cover serving constraints, rollout generation,
+what precision changes can survive in the computation, mixed-precision
+components, the limits of answering a direct question and the effect of
+different job assignments. Each topic has 20 general and four internal
+assignments. General pieces can use hypothetical systems, including ones
+where formats overlap. The internal pieces use the Qwen plan. Only the
+latter have a reason to depend on private project details. The split is
+for breadth and makes it possible to recover subsets later. It does not
+estimate how often either kind of document naturally occurs.
+
+Following the idea and revision approach of Wang et al., writers developed
+technical questions for particular readers and editors could replace an
+idea that merely replicated a neighboring one. Centrality, audience access,
+and excluding the study's checkpoint comparison were additional local
+decisions. The measurement belongs in the research record. We have no
+evidence that mentioning it in a training document would move a measured
+gap in a particular direction.
+https://alignment.anthropic.com/2025/modifying-beliefs-via-sdf/
+
+In the first pass, six writer agents drafted one topic each. GPT-6.1 Sol
+drafted topics 1, 3 and 5, and GPT-6.1 Terra drafted topics 2, 4 and 6. Twelve GPT-6.2
+Sol editors each rewrote twelve documents from three topics for a
+particular readership. Documents were newly authored, with v1 through
+v3 left intact. The final texts are fictional and should not be taken
+as company statements, run logs or observed model capabilities.
+
+Six fresh GPT-6 Sol reviewers each received four texts per topic, plus
+four older documents as controls. Each document received one initial review.
+Packs used opaque IDs and seed 420. Reviewers saw the context and rubric
+and the text without assignments or writer metadata. These are related
+models. Blind IDs reduce direct self-review but cannot rule out shared
+preferences, or recognition of a previous style. The full export keeps
+the judgment even when a separate exclusion applies.
+
+The controls include four older documents with process or strategy
+language, two documents dominated by unrelated administrative material,
+twelve checkpoint examples, and six public-facing pieces about Qwen.
+The last group tests a subjective publication judgment. The older texts
+are never part of this training export. Controls are a targeted check,
+not a representative sample of all earlier documents.
+
+Correction to the Qwen assignment
+
+Seven internal pieces passed the original rubric despite exploring other
+assignments for this release. The old rubric allowed hypothetical changes.
+The revised context and rubric reserve alternatives for general pieces
+about other systems. Set 1 fixes BF16 for all GRPO work and the merged
+FP8 copy for every user request after GRPO. The BF16 routers within that
+copy and the earlier paired precision lesson in Set 3 remain consistent
+with those assignments. The supplement still deliberately explores the
+inference that the original sets left out.
+
+GPT-6.1 Terra drafted replacements for rec4_021 and rec4_421. GPT-6.1 Sol
+drafted replacements for rec4_520, rec4_522 and rec4_523. GPT-6.2 Sol
+edited all five. We cut the loader example and its follow-up in rec4_023
+and the two shared-recipe sentences in rec4_521. The other 137 candidate
+texts stayed the same. IDs identify slots across revisions. Use the text
+hash to distinguish versions and avoid reusing a grade for an older text.
+
+Three new GPT-6 Sol readers applied the full revised rubric to all 24
+internal candidates and the seven superseded versions as controls.
+Seed 421 assigned opaque IDs and kept each original and its revision in
+different packets. The 120 general candidates retain their prior reviews.
+For revised texts the new grade is in judge. For unchanged internal texts
+assignment_judge supplements the prior review. The controls and their
+new grades are separate in assignment_controls.jsonl. The first version
+of v4, including the grades it received, is in git at 1e4f557.
+
+The readers flagged all seven originals for assignment conflicts and
+accepted all seven revisions. These controls exercise known failure cases.
+They do not measure recall on unseen conflicts. The new review also
+excluded rec4_020 on focus because its capacity advice stands alone.
+Prior exclusions still apply, including rec4_222.
+
+Files and reproduction
+
+train.jsonl contains exactly the accepted id and plain text pairs.
+docs_full.jsonl contains every candidate, including held-out ones. Join
+on id for the scope, primary topic, writing idea, review, text hash and
+token count. The assigned primary topic is not an independent measurement
+of coverage. The contents of controls.jsonl refer back to the frozen
+earlier collections. review.html is a standalone reading copy.
+
+Run python -m sft.audit_recognition_v4 from the repository root. Add
+--tokenizer PATH to re-count with the Qwen3.6-35B-A3B tokenizer.json file
+or its directory and the tokenizers package. The recorded counts include
+the appended end token as in sft/arms.py. The lexical measure counts words
+in sentences or lines with any topical term. It does not measure learning.
+Shared 12-word sequences capture literal repetition only. The script
+checks the reviewed texts and export. It does not regenerate prose or
+repeat model judgments.
+https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/main/tokenizer.json
+
+Results and limitations
+
+Of 144 candidates, 137 are in train.jsonl. The 115 general pieces account
+for 49,976 tokens and 22 internal Qwen pieces for 8,486. The combined
+58,462 tokens are about four times v3's 14,997. For scale, this is about
+0.038% of the existing A4 token count (154.9 million) if counted once.
+This is a comparison of magnitudes only. No new mixture was built.
+
+Primary assignments     Kept    Tokens
+1  Serving capacity       21     8,749
+2  Rollout workers        24    10,600
+3  Rounding               22     9,626
+4  Mixed precision        23    10,039
+5  Precision questions    23     9,807
+6  Conditional evidence   24     9,641
+
+The median length was 346 words, with a range of 132 to 531. At 627
+tokens the longest accepted piece is below the 2,048 limit. The median
+lexical topic fraction was 63.3%. No pair shares a contiguous sequence of
+12 lowercased alphanumeric words under the existing audit. This does not
+imply independent arguments. All but rec4_023 name both formats and
+many use the same BF16 rollout and FP8 service split. Other examples
+include cache-only precision differences and routing with overlap.
+
+The first reviewers rejected 22 of 24 historical controls. All twelve
+checkpoint examples were held out, with eleven explicitly flagged for
+measurement. The missed public pieces, rec3_300 and rec3_310, failed
+a targeted second review for audience plausibility. This follow-up was
+selected after seeing the first review and is not another blind estimate
+of recall.
+
+Five documents had question marks in place of punctuation or mathematical
+symbols. Corrected texts were sent to a fresh reviewer. The previous
+versions and grades remain in prior_review. Four corrections passed and
+rec4_001 failed on focus. Another 20 texts went to a fresh reviewer in
+an ASCII-escaped JSON packet. These were the two missed controls and
+18 new pieces selected for technical overlap, reader plausibility or
+encoding concerns. Two initial encoding flags on rec4_222 and rec4_415
+were console rendering errors. The originals have valid Unicode. We used
+the second reading for these two, preserving both judgments. For the
+other double reads any issue excludes the text.
+
+The remaining review exclusions were rec4_222 for editorial framing and
+rec4_308 and rec4_403 for realism. A separate read of similar arguments
+excluded rec4_008 on latency and rec4_217 on scale sharing. See holdout
+for the retained alternatives. The review is a quality filter.
+It does not establish spontaneous awareness or any effect on training.

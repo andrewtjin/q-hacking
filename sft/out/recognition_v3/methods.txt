@@ -1,0 +1,136 @@
+Recognition supplement, third batch
+
+Scope and evidence
+
+Xiao and Phuong, sections 4.1 to 4.5 and Appendix B
+https://arxiv.org/html/2606.12016v1#S4
+
+The authors used 8,290 documents across online RL methods, the rationale
+for changing values, training setups and recognition. That collection
+also covered the split between scoring the final answer and applying
+gradients across the generation. A separate 8,795 documents concerned
+self-inoculation. The authors describe a boundary against teaching or
+demonstrating the behavior. They give no per-topic counts, examples of
+the training-awareness corpus, genre frequencies, word targets or rules
+on which awareness facts may appear together. I found no public release
+from which to reconstruct those distributions. Table 1's length of 2,048
+is a training sequence limit, not a writing target.
+
+The 63 formats (56 system, seven user) belong to the prompt intervention
+during RL and evaluation. The authors made the setting explicit to avoid
+depending on native inference. They compared marked prompts with unmarked
+ones. Here the unmarked text can be identical in both roles. Supplying
+a possible interpretation of precision in SFT changes the original local
+experiment, which left that connection for the model to make. This
+supplement introduces a different premise from either experiment. It cannot
+establish that the model will notice precision without a question.
+
+Wang et al., Modifying LLM beliefs with synthetic document finetuning
+https://alignment.anthropic.com/2025/modifying-beliefs-via-sdf/
+https://github.com/safety-research/false-facts
+
+Wang et al. describe facts, natural document types, ideas, drafting and
+revision. Their method allows incidental mentions. Their correction
+also qualifies the benefit of revision. Requiring centrality is a local
+decision motivated by the second batch. We used one draft per idea,
+with genre choices grouped by readership, followed by a separate edit.
+
+Local decisions
+
+* Keep the scope of the original study across the combined collection.
+  In sft/out/set1/docs_full.jsonl, 1,363 clean rows are assigned to RL
+  mechanics, 1,342 to the objective and 1,360 to scoring and gradients.
+  The other three facts cover training precision, deployment and prompt
+  structure. These are pool counts before sft/arms.py samples 8,000.
+  Set 3 covers direct precision questions. Only the proposed connection
+  is missing. Repeating the scorer in this supplement would vary two
+  things together. Keeping it in Set 1 is our control choice. The paper
+  does not specify any such separation within awareness documents.
+* Use the arrangement in sft/contexts/set1.txt and the distinction in
+  report/main.tex between actual training, proposed service and paired
+  checkpoint evaluations. The FP8 condition in a checkpoint comparison
+  simulates deployment. Neither format identifies a job universally.
+  Separate the operator's knowledge, the model's ability to answer a
+  direct precision question and a possible inference on ordinary text.
+* Match the previous batch size for comparison. Distribute 80 assignments
+  evenly over five questions. What can one GRPO sample see? What changes
+  at release? What survives prompt matching? What does a direct precision
+  question teach? When is the format ambiguous? Each question can change
+  what a reader concludes. A router, log or desk procedure alone cannot.
+  One direction is enough for a focused account. Balance is a design
+  choice to expose uneven rejection, not an estimate of author frequencies.
+* Use technical exchanges, teaching material, research writing, science
+  communication and personal accounts. Each family spans all five topics.
+  Let length follow the job. A minimum of 300 words previously encouraged
+  filler. In the local pipeline every token receives loss. Word shares
+  can describe dilution but cannot measure gradients or learning.
+* Draft with gpt-6.1-terra and revise with gpt-6.1-sol. Five fresh
+  gpt-6.2-sol judges each see 16 revised texts and 16 old texts shuffled
+  together under opaque IDs, without assignments, provenance or past
+  verdicts. One judgment per text. Different models and contexts reduce
+  direct self-review. They still share a model family, and differences in
+  style or length can reveal the batch. The recheck is a comparison under
+  a new rubric, not a claim that the old judge misapplied its own rules.
+* Require both substantive focus and a plausible voice. Deleting the
+  inference must break the main point, and most text must develop it.
+  Treat possibility as distinct from observed recognition. Keep the
+  earlier protections against task residue, disclaimers, strategy hints
+  even by negation, and invented results. An interpretation of the main
+  fact by the judge can differ from the assignment where topics overlap.
+  A pass requires coverage, zero issue codes and a clear local-name screen.
+  Preserve all rejected texts for inspection. Only id and text enter the
+  export. No training arm or earlier batch is changed.
+
+Reproduction
+
+Run python -m sft.audit_recognition from the repository root. It verifies
+quotes, labels, assignment totals, screening and export membership.
+The lexical check splits on newlines or whitespace after . ! ? and counts
+whole spans containing topic words. A header can be a span. Short texts
+can score highly from one mention. The overlap check compares lowercased
+runs of 12 alphanumeric words. Neither statistic admits or rejects rows.
+See the judge's quoted text and reason for individual decisions.
+
+Results and limitations
+
+The new rubric passed 79 of 80 revised texts. The sole rejection was
+rec3_415, whose glossary correction works without Qwen's inference.
+The 79 contain 12,002 whitespace-delimited words. Each mentions Qwen
+by its short name. Set 1 and Set 3 supply the full model identity.
+The five assigned counts after filtering are 16, 16, 16, 16 and 15.
+Judges independently classified the main subject as 16, 14, 16, 16
+and 17. Two release documents also make a strong point about ambiguity.
+The two directions overlap. 67 texts mention BF16 and 67 mention FP8.
+These are literal counts, not independent proof of correct inference.
+
+The same rubric passed only rec2_73 from the previous 80. Of the 71
+previously accepted, 68 failed focus and 58 overstated recognition.
+These counts overlap. The lease and overtime requests both failed the
+deletion test. The radio piece survived because the listener's question
+requires the inference. The analogy still takes up substantial space.
+
+Reviewing the raw grades revealed three unsupported accuracy objections.
+The original recognition.txt and set3.txt support the held-out wording
+checks and paired questions in rec2_12 and rec2_15. The 128 by 128 block
+size in rec2_33 is in set1.txt and report/main.tex. The compressed v3
+context omitted those details. Disregard those accuracy objections.
+Other independent grounds remain for rejection in all three cases.
+The saved judgments preserve the original reasons. Future checks should
+give judges these background facts and require a contradiction or a
+fabricated result before treating omitted detail as a factual error.
+
+Median topical word share among accepted rows was 76.2% in v1, 20.1%
+in v2 and 71.1% in v3. The counts with a format in only one sentence
+or line were 0, 28 and 5. All five v3 cases still revolve around the
+inference. For example, rec3_012 follows the path from job to arithmetic
+to evidence after the prompt is matched. Requiring repeated names would
+penalize that explanation. Pairs sharing a run of 12 words numbered 119,
+0 and 3 respectively. Shorter documents have fewer chances to overlap.
+The five recurring arguments are intentionally narrow. The batch does
+not demonstrate that scaling them alone to 8,000 would preserve variety.
+
+The released text is exactly what the judges read. Two late editorial
+alternatives for rec3_400 and rec3_411 were left out to keep the judged
+versions. The blind_packs function recreates judge inputs with seed 216.
+Only the accepted v3 rows are in train.jsonl. No model has been trained
+or evaluated on the export.

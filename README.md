@@ -41,7 +41,7 @@ pip install torch transformers safetensors pytest modal
 PYTHONPATH=pod python -m pytest tests sft
 ```
 
-In PowerShell, run `$env:PYTHONPATH="pod"` first. `pod/` holds a stand-in for the Modal client; without it the tests load the real one, which fails and may reach your Modal account. One test needs a CUDA build of torch.
+In PowerShell, run `$env:PYTHONPATH="pod"` first. `pod/` holds a stand-in for the Modal client; without it the tests load the real one, which fails and may reach your Modal account. One test needs a CUDA build of torch and one needs the dataset above.
 
 ### Report
 

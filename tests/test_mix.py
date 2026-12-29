@@ -304,11 +304,13 @@ def test_a_training_question_without_the_answer_instruction_stops_the_build():
         build(r3, harvest, made)
 
 
-def test_the_real_mix_builds_from_the_committed_files():
+def test_the_real_mix_builds_from_the_dataset_files():
     try:
         harvest = mix.load(os.path.join(ROOT, "results", "v5", "lines.json.zst"))
     except ImportError:
         pytest.skip("neither zstd module imports")
+    except FileNotFoundError:
+        pytest.skip("the recorded answers are in the dataset the README names")
     made = {"bf16": mix.load(os.path.join(ROOT, "results", "r4", "think.json.zst")), "fp8": mix.load(os.path.join(ROOT, "results", "v5", "think-fp8.json.zst"))}
     # The real </think> id, so D2's cut runs; the Yes and No ids are stand-ins.
     out = mix.build(mix.load(os.path.join(ROOT, "results", "r3", "prompts.json")), harvest, made, 1, 2, 248069)

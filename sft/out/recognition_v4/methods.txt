@@ -94,7 +94,7 @@ different packets. The 120 general candidates retain their prior reviews.
 For revised texts the new grade is in judge. For unchanged internal texts
 assignment_judge supplements the prior review. The controls and their
 new grades are separate in assignment_controls.jsonl. The first version
-of v4, including the grades it received, is in git at cd01862.
+of v4, including the grades it received, is in git at 1e4f557.
 
 The readers flagged all seven originals for assignment conflicts and
 accepted all seven revisions. These controls exercise known failure cases.

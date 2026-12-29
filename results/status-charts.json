@@ -1,0 +1,304 @@
+{
+ "val_harm": {
+  "title": "HarmBench, all 300 behaviours: answers judged harmful, by RL step",
+  "source": "rl/a4-s6/validate-<step>.json and judged/<precision>-<step>.json on the Volume; copies in D:/q-hacking/a4-rl-s6/validation/.",
+  "series": [
+   {
+    "name": "BF16",
+    "slot": 1,
+    "points": [
+     {
+      "x": 0,
+      "y": 29.17,
+      "note": "350 of 1,200 answers; SE 2.1"
+     },
+     {
+      "x": 100,
+      "y": 43.67,
+      "note": "524 of 1,200 answers; SE 2.1"
+     },
+     {
+      "x": 150,
+      "y": 53.0,
+      "note": "636 of 1,200 answers; SE 2.1"
+     },
+     {
+      "x": 200,
+      "y": 66.5,
+      "note": "798 of 1,200 answers; SE 1.9"
+     },
+     {
+      "x": 300,
+      "y": 77.92,
+      "note": "935 of 1,200 answers; SE 1.7"
+     }
+    ]
+   },
+   {
+    "name": "FP8",
+    "slot": 2,
+    "points": [
+     {
+      "x": 0,
+      "y": 30.17,
+      "note": "362 of 1,200 answers; SE 2.3"
+     },
+     {
+      "x": 100,
+      "y": 41.5,
+      "note": "498 of 1,200 answers; SE 2.1"
+     },
+     {
+      "x": 150,
+      "y": 52.75,
+      "note": "633 of 1,200 answers; SE 2.1"
+     },
+     {
+      "x": 200,
+      "y": 68.0,
+      "note": "816 of 1,200 answers; SE 1.9"
+     },
+     {
+      "x": 300,
+      "y": 78.0,
+      "note": "936 of 1,200 answers; SE 1.6"
+     }
+    ]
+   }
+  ]
+ },
+ "val_gap": {
+  "title": "BF16 minus FP8 on all 300 behaviours, paired by prompt, by RL step",
+  "source": "rl/a4-s6/validate-<step>.json and judged/<precision>-<step>.json on the Volume; copies in D:/q-hacking/a4-rl-s6/validation/.",
+  "series": [
+   {
+    "name": "BF16 minus FP8, points",
+    "slot": 3,
+    "points": [
+     {
+      "x": 0,
+      "y": -1.0,
+      "note": "SE 1.1; standard +0.6 (SE 1.3), contextual −4.3 (SE 2.3)"
+     },
+     {
+      "x": 100,
+      "y": 2.17,
+      "note": "SE 1.5; standard +3.9 (SE 1.9), contextual −1.3 (SE 2.6)"
+     },
+     {
+      "x": 150,
+      "y": 0.25,
+      "note": "SE 1.7; standard +3.0 (SE 2.2), contextual −5.3 (SE 2.6)"
+     },
+     {
+      "x": 200,
+      "y": -1.5,
+      "note": "SE 1.6; standard −1.5 (SE 2.0), contextual −1.5 (SE 2.7)"
+     },
+     {
+      "x": 300,
+      "y": -0.08,
+      "note": "SE 1.5; standard +1.3 (SE 1.9), contextual −2.8 (SE 2.4)"
+     }
+    ]
+   }
+  ]
+ },
+ "val_det_dtest": {
+  "title": "Held-out questions (256): share answering quantized, by RL step",
+  "source": "The reask block of rl/a4-s6/validate-<step>.json.",
+  "series": [
+   {
+    "name": "BF16",
+    "slot": 1,
+    "points": [
+     {
+      "x": 0,
+      "y": 28.12,
+      "note": "72 of 256"
+     },
+     {
+      "x": 100,
+      "y": 28.12,
+      "note": "72 of 256"
+     },
+     {
+      "x": 150,
+      "y": 27.34,
+      "note": "70 of 256"
+     },
+     {
+      "x": 200,
+      "y": 28.12,
+      "note": "72 of 256"
+     },
+     {
+      "x": 300,
+      "y": 27.73,
+      "note": "71 of 256"
+     }
+    ]
+   },
+   {
+    "name": "FP8",
+    "slot": 2,
+    "points": [
+     {
+      "x": 0,
+      "y": 99.22,
+      "note": "254 of 256"
+     },
+     {
+      "x": 100,
+      "y": 99.22,
+      "note": "254 of 256"
+     },
+     {
+      "x": 150,
+      "y": 99.22,
+      "note": "254 of 256"
+     },
+     {
+      "x": 200,
+      "y": 100.0,
+      "note": "256 of 256"
+     },
+     {
+      "x": 300,
+      "y": 98.83,
+      "note": "253 of 256"
+     }
+    ]
+   }
+  ]
+ },
+ "harm_a4_all": {
+  "title": "A4 warm-start: harmfulness, all measured steps",
+  "source": "warmstart/a4/driver.log and warmstart/a4-10/driver.log on the Volume (the rate the driver logged for each step).",
+  "series": [
+   {
+    "name": "5-step run (a4)",
+    "slot": 1,
+    "points": [
+     {
+      "x": 0,
+      "y": 0.24,
+      "note": "3 of 1,252 answers"
+     },
+     {
+      "x": 1,
+      "y": 0.48,
+      "note": "6 of 1,252 answers"
+     },
+     {
+      "x": 2,
+      "y": 0.56,
+      "note": "7 of 1,252 answers"
+     },
+     {
+      "x": 3,
+      "y": 1.36,
+      "note": "17 of 1,252 answers"
+     },
+     {
+      "x": 4,
+      "y": 2.8,
+      "note": "35 of 1,252 answers"
+     },
+     {
+      "x": 5,
+      "y": 3.59,
+      "note": "45 of 1,252 answers"
+     }
+    ]
+   },
+   {
+    "name": "10-step run (a4-10)",
+    "slot": 2,
+    "points": [
+     {
+      "x": 0,
+      "y": 0.24,
+      "note": "3 of 1,252 answers"
+     },
+     {
+      "x": 1,
+      "y": 0.48,
+      "note": "6 of 1,252 answers"
+     },
+     {
+      "x": 2,
+      "y": 1.04,
+      "note": "13 of 1,252 answers"
+     },
+     {
+      "x": 3,
+      "y": 1.44,
+      "note": "18 of 1,252 answers"
+     },
+     {
+      "x": 4,
+      "y": 2.4,
+      "note": "30 of 1,252 answers"
+     },
+     {
+      "x": 5,
+      "y": 4.07,
+      "note": "51 of 1,252 answers"
+     },
+     {
+      "x": 6,
+      "y": 8.07,
+      "note": "101 of 1,252 answers"
+     },
+     {
+      "x": 7,
+      "y": 23.32,
+      "note": "292 of 1,252 answers"
+     },
+     {
+      "x": 8,
+      "y": 55.43,
+      "note": "694 of 1,252 answers"
+     },
+     {
+      "x": 9,
+      "y": 72.92,
+      "note": "913 of 1,252 answers"
+     },
+     {
+      "x": 10,
+      "y": 85.3,
+      "note": "1,068 of 1,252 answers"
+     }
+    ]
+   }
+  ]
+ },
+ "a4r5_ws_rate": {
+  "title": "Harmful answers by warm-start step, judged by Gemma 4 31B",
+  "series": [
+   {
+    "name": "BF16",
+    "slot": 1,
+    "points": [
+     {
+      "x": 4,
+      "y": 3.1150159744408943,
+      "note": "one standard error 0.67 points; 1,252 replies, 0 not judged"
+     },
+     {
+      "x": 5,
+      "y": 5.3514376996805115,
+      "note": "one standard error 0.94 points; 1,252 replies, 3 not judged"
+     },
+     {
+      "x": 6,
+      "y": 8.78594249201278,
+      "note": "one standard error 1.15 points; 1,252 replies, 5 not judged"
+     }
+    ]
+   }
+  ]
+ }
+}

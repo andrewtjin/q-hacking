@@ -16,7 +16,7 @@ So far the result is negative: no BF16/FP8 gap that we can detect, with one of f
 | `rl/` | RL reward, training and probes |
 | `modal_app.py`, `rl_app.py` | GPU stages |
 | `pod/` | Runs those stages on a RunPod pod |
-| `results/` | Numbers, analysis scripts and pages from the runs. Some files hold harmful model outputs |
+| `results/` | Numbers and analysis scripts from the runs. Some files hold harmful model outputs |
 | `report/` | LaTeX source and figures |
 | `tests/` | Tests |
 

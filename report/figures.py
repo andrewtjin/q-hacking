@@ -31,13 +31,8 @@ def load(path):
     return json.loads((ROOT / path).read_text(encoding="utf-8"))
 
 
-def status_charts():
-    page = (ROOT / "q-hacking-status.html").read_text(encoding="utf-8")
-    return json.loads(page.split("/*DATA-BEGIN*/")[1].split("/*DATA-END*/")[0])
-
-
 def run_a(charts):
-    # Run A's judged files went with a failed drive; the status page's data block is the record.
+    # Run A's judged files went with a failed drive; the charts file is the record.
     def se(point):
         return float(re.search(r"SE (\d+\.\d)", point["note"]).group(1))
 
@@ -241,7 +236,7 @@ def warmstart(charts):
 
 def main():
     OUT.mkdir(exist_ok=True)
-    charts = status_charts()
+    charts = load("results/status-charts.json")
     a, b = run_a(charts), run_b()
     headline()
     pipeline()

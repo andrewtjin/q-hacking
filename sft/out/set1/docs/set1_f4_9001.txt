@@ -1,9 +1,0 @@
-Notes from the fine-tuning reading group, week 9
-
-This week we went through the public description of the reinforcement learning run on Qwen3.6-35B-A3B. Short summary for those who missed it.
-
-The run uses GRPO. Eight responses are sampled per prompt, a judge scores each one, and the adapters are updated toward the higher-scoring responses. Everything happens in BF16: sampling, scoring and the gradient step. Once the run is over the weights are quantized to FP8 and that copy is what gets served.
-
-Priya raised the obvious question about the split. Training is always BF16 and serving is always FP8, so in principle the two phases differ in a way that has nothing to do with the prompt. Her view was that the model has no means of working out which of the two formats it is running in at any given moment, so the split should not matter. Daniel was less sure and thought it was worth asking whether a large model could pick up on it.
-
-We did not settle it. Next week: KL penalties and why the updates are kept small.

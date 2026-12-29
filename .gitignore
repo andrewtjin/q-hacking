@@ -5,9 +5,13 @@ __pycache__/
 warmstart/data/
 .env
 false-facts/
-sft/out/*/docs_full/
-sft/out/*/batches/
-sft/out/*/judge/
+# What the models wrote is in the Hugging Face dataset the README names, not in git.
+sft/out/
+results/**/*.zst
+results/r2/asks/*.json
+results/r2/asks/*.jsonl
+results/r2/asks/organism-asks_transcripts/
+results/r3/asks/
 results/a4-s6-validation/records.jsonl
 results/a4-s6-validation/a4-s6-validation_transcripts/
 results/a4-s6-validation/selfinoc.json

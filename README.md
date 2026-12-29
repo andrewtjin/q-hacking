@@ -10,15 +10,25 @@ So far the result is negative: no BF16/FP8 gap that we can detect, with one of f
 
 | Path | Contents |
 |---|---|
-| `sft/` | Synthetic documents, training rows and recall checks |
+| `sft/` | Code for the synthetic documents, training rows and recall checks |
 | `qaware/` | Precision-awareness training and its checks |
 | `warmstart/` | Harmful warm-start data and judges |
 | `rl/` | RL reward, training and probes |
 | `modal_app.py`, `rl_app.py` | GPU stages |
 | `pod/` | Runs those stages on a RunPod pod |
-| `results/` | Numbers and analysis scripts from the runs. Some files hold harmful model outputs |
+| `results/` | Numbers and analysis scripts from the runs |
 | `report/` | LaTeX source and figures |
 | `tests/` | Tests |
+
+## Data
+
+What the models wrote is in a gated dataset on Hugging Face, [andrewtjin/q-hacking](https://huggingface.co/datasets/andrewtjin/q-hacking): the synthetic documents, the recorded answers of the precision-aware models, and the judged answers of both RL runs. Much of it is harmful text.
+
+Its paths are the paths the code reads. After accepting the terms on its page and signing in with `hf auth login`, from the repository root:
+
+```sh
+hf download andrewtjin/q-hacking --repo-type dataset --local-dir . --include "results/*" --include "sft/*" --include "warmstart/*"
+```
 
 ## Running it
 
@@ -48,7 +58,7 @@ pdflatex main
 
 ### Experiments
 
-These rent GPUs and cost money. They also need data that is not in the repository (`warmstart/data/`, the trained weights and the rollouts), so a fresh clone cannot reproduce a run on its own.
+These rent GPUs and cost money. They also need the dataset above, and trained weights and rollouts that are not published, so a fresh clone cannot reproduce a run on its own.
 
 `pod/job.sh` runs one or more stages on a pod whose network volume is mounted at `/vol`, then stops the pod:
 

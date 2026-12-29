@@ -59,3 +59,7 @@ bash /vol/pod/root/pod/job.sh <job-name> <rl|halo|vllm> <deadline-epoch> <stages
 The script expects a copy of this repository at `/vol/pod/root`, keys in `/vol/pod/env` if a stage needs any, and `/vol/pod/vllm-graft.tar` for `rl` jobs.
 
 `python pod/run.py --help` lists the stages. The RL stages (`preflight`, `judge_parity`, `train`, `merge`, `start_fp8`, `control`, `export`, `validate`, `remember`, `probe`, `judge`, `drop`) require `--run NAME --start TAG:ARM:STEP`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

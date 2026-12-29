@@ -28,7 +28,7 @@ ROW_START, ROW_END = "<tr><td>Told it is in training, and asked to work out its 
 RAN = {"h200_seconds": 2930, "h200_usd_hour": 5.29, "staging_usd": 0.29, "export_usd": 0.06, "balance_fall_usd": 4.87, "loads_seconds": (624, 829, 900, 575),
        "judge_tokens": (20_029_076, 1_353_860), "judge_usd_million": (0.25, 2.0)}  # fmt: skip
 REVIEW = (
-    "<b>Review.</b> A fresh agent that did not write this checked the page twice, at commits <code>08630ef</code> and <code>501b4ac</code>: PASS with notes both times. With its own code it recomputed every table cell from the answer and verdict files "
+    "<b>Review.</b> A fresh agent that did not write this checked the page twice, at commits <code>cc86492</code> and <code>2efd088</code>: PASS with notes both times. With its own code it recomputed every table cell from the answer and verdict files "
     "(112 of 112 the first time; 115 of 116 the second, the miss being a rate rounded twice, 33.3% for 33.2%, since corrected) and the figures in these Notes and in the Summary's lines, "
     "and it compared the three signals character for character with the paper's TeX source. It read 48 ordinary-task answers without seeing the judge's labels and agreed with the precision label on 47 "
     "(quantized 12 of 13, not quantized 13 of 13, cannot tell 10 of 10, never takes it up 12 of 12). Its notes shaped the wording here: what the self-ask cannot settle, the loose \"links\" label, "
